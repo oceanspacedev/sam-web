@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\Registers;
 
 use App\Exceptions\Api\BadRequestException;
+use App\Filament\Infolists\Components\StorageImageEntry;
 use App\Filament\Resources\Registers\Pages\CreateRegister;
 use App\Filament\Resources\Registers\Pages\EditRegister;
 use App\Filament\Resources\Registers\Pages\ListRegisters;
@@ -32,7 +33,6 @@ use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\ToggleButtons;
-use Filament\Infolists\Components\ImageEntry;
 use Filament\Infolists\Components\TextEntry;
 use Filament\Notifications\Notification;
 use Filament\Resources\Resource;
@@ -735,26 +735,16 @@ class RegisterResource extends Resource
                                         'default' => 1,
                                         'md' => 2,
                                     ])->schema([
-                                        ImageEntry::make('poto_shop_sign')
-                                            ->label('Foto Tanda Toko')
-                                            ->disk(StorageDisk::default())
-                                            ->checkFileExistence(false),
-                                        ImageEntry::make('poto_depan')
-                                            ->label('Foto Depan')
-                                            ->disk(StorageDisk::default())
-                                            ->checkFileExistence(false),
-                                        ImageEntry::make('poto_kiri')
-                                            ->label('Foto Kiri')
-                                            ->disk(StorageDisk::default())
-                                            ->checkFileExistence(false),
-                                        ImageEntry::make('poto_kanan')
-                                            ->label('Foto Kanan')
-                                            ->disk(StorageDisk::default())
-                                            ->checkFileExistence(false),
-                                        ImageEntry::make('poto_ktp')
-                                            ->label('Foto KTP Pemilik')
-                                            ->disk(StorageDisk::default())
-                                            ->checkFileExistence(false),
+                                        StorageImageEntry::make('poto_shop_sign')
+                                            ->label('Foto Tanda Toko'),
+                                        StorageImageEntry::make('poto_depan')
+                                            ->label('Foto Depan'),
+                                        StorageImageEntry::make('poto_kiri')
+                                            ->label('Foto Kiri'),
+                                        StorageImageEntry::make('poto_kanan')
+                                            ->label('Foto Kanan'),
+                                        StorageImageEntry::make('poto_ktp')
+                                            ->label('Foto KTP Pemilik'),
                                         TextEntry::make('video')
                                             ->label('Video Toko')
                                             ->formatStateUsing(fn ($state) => filled($state) && $state !== '-' ? new HtmlString('<a href="'.StorageDisk::url($state).'" target="_blank" class="text-primary-600 hover:underline">Lihat Video</a>') : '-')

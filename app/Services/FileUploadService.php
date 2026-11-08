@@ -25,7 +25,7 @@ class FileUploadService
         $this->defaultDisk = StorageDisk::default();
 
         $this->disk = $disk ?? $this->defaultDisk;
-        $this->temporaryDisk = $temporaryDisk ?? $this->defaultDisk;
+        $this->temporaryDisk = $temporaryDisk ?? StorageDisk::temporary();
         $this->filenameGenerator = $filenameGenerator ?? new FilenameGeneratorService;
     }
 

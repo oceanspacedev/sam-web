@@ -20,6 +20,7 @@ use App\Observers\PlanVisitObserver;
 use App\Observers\RegisterObserver;
 use App\Observers\UserObserver;
 use App\Observers\VisitObserver;
+use App\Support\StorageDisk;
 use App\Support\WhatsAppNumber;
 use Dedoc\Scramble\Scramble;
 use Dedoc\Scramble\Support\Generator\OpenApi;
@@ -51,6 +52,7 @@ class AppServiceProvider extends ServiceProvider
     public function boot(): void
     {
         Livewire::component('phone-login', PhoneLogin::class);
+        $this->configureTemporaryUploads();
         $this->configureRateLimiting();
         $this->registerObservers();
         $this->configureScramble();
@@ -62,6 +64,13 @@ class AppServiceProvider extends ServiceProvider
     {
         View::prependNamespace('filament-panels', resource_path('views/vendor/filament-panels'));
         View::prependNamespace('mekaya', resource_path('views/vendor/mekaya'));
+    }
+
+    protected function configureTemporaryUploads(): void
+    {
+        config([
+            'livewire.temporary_file_upload.disk' => StorageDisk::temporary(),
+        ]);
     }
 
     /**

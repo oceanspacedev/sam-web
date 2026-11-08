@@ -60,7 +60,7 @@ class ListOutlets extends ListRecords
                         ->required(),
                     FileUpload::make('file_create')
                         ->label('File (.xlsx/.csv)')
-                        ->disk(StorageDisk::default())
+                        ->disk(StorageDisk::temporary())
                         ->directory('import')
                         ->preserveFilenames()
                         ->acceptedFileTypes([
@@ -98,7 +98,7 @@ class ListOutlets extends ListRecords
                         ]),
                     FileUpload::make('file_update')
                         ->label('File (.xlsx/.csv)')
-                        ->disk(StorageDisk::default())
+                        ->disk(StorageDisk::temporary())
                         ->directory('import')
                         ->preserveFilenames()
                         ->acceptedFileTypes([
@@ -139,7 +139,7 @@ class ListOutlets extends ListRecords
                 ->modalHeading('Import Data Outlet')
                 ->button('Import')
                 ->action(function (array $data) {
-                    $disk = StorageDisk::default();
+                    $disk = StorageDisk::temporary();
                     $mode = $data['mode'] ?? 'create';
                     $relativePath = $mode === 'create'
                         ? ltrim((string) ($data['file_create'] ?? ''), '/')

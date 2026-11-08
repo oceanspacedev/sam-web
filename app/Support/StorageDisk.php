@@ -14,22 +14,31 @@ class StorageDisk
         return (string) config('filesystems.default', 'public');
     }
 
+    public static function temporary(): string
+    {
+        $disk = trim((string) config('filesystems.temporary', ''));
+
+        return $disk !== '' ? $disk : self::default();
+    }
+
     public static function url(?string $path): string
     {
         $relativePath = ltrim((string) ($path ?? ''), '/');
-        $disk = self::default();
+        $suffix = $relativePath !== '' ? '/'.$relativePath : '/';
 
         try {
-            $archiveDisk = self::archiveFallbackDisk($disk, $relativePath);
+            if (self::shouldUseSignedLocalRoute(self::default())) {
+                return self::urlFromDisk(self::default(), $relativePath);
+            }
+
+            $archiveDisk = self::archiveFallbackDisk(self::default(), $relativePath);
 
             if ($archiveDisk !== null) {
                 return self::archiveUrlFromDisk($archiveDisk, $relativePath);
             }
 
-            return self::urlFromDisk($disk, $relativePath);
+            return asset('storage'.$suffix);
         } catch (Throwable) {
-            $suffix = $relativePath !== '' ? '/'.$relativePath : '/';
-
             return asset('storage'.$suffix);
         }
     }
@@ -120,7 +129,7 @@ class StorageDisk
 
         $disks = array_values(array_unique(array_filter(array_merge(
             [$sourceDisk],
-            self::archiveFallbackDisksForSource($sourceDisk),
+            self::readDisks(),
         ))));
 
         $deleted = false;
@@ -134,6 +143,29 @@ class StorageDisk
         }
 
         return $deleted;
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    public static function readDisks(): array
+    {
+        $default = self::default();
+        $sourceDisk = trim((string) config('filesystems.archive.source_disk', 'public'));
+        $disks = [$default];
+
+        if ($sourceDisk !== '') {
+            $disks[] = $sourceDisk;
+        }
+
+        foreach (self::archiveFallbackDisksForSource($sourceDisk !== '' ? $sourceDisk : $default) as $fallbackDisk) {
+            $disks[] = $fallbackDisk;
+        }
+
+        return array_values(array_unique(array_filter(
+            $disks,
+            fn (string $disk): bool => $disk !== '',
+        )));
     }
 
     public static function archiveFallbackDisksForSource(string $sourceDisk): array

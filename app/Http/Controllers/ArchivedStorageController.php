@@ -178,25 +178,18 @@ class ArchivedStorageController extends Controller
         }
 
         $sourceDisk = (string) config('filesystems.archive.source_disk', 'public');
-        try {
-            if ($sourceDisk !== '' && Storage::disk($sourceDisk)->exists($path)) {
-                return $sourceDisk;
-            }
-        } catch (Throwable) {
-            //
-        }
 
-        foreach (StorageDisk::archiveFallbackDisksForSource($sourceDisk) as $fallbackDisk) {
+        foreach (StorageDisk::readDisks() as $candidateDisk) {
             try {
-                if (Storage::disk($fallbackDisk)->exists($path)) {
-                    return $fallbackDisk;
+                if (Storage::disk($candidateDisk)->exists($path)) {
+                    return $candidateDisk;
                 }
             } catch (Throwable) {
                 //
             }
         }
 
-        return $sourceDisk;
+        return $sourceDisk !== '' ? $sourceDisk : StorageDisk::default();
     }
 
     protected function mimeType(string $disk, string $path): string

@@ -12,6 +12,7 @@ abstract class TestCase extends BaseTestCase
 
         config([
             'filesystems.default' => 'public',
+            'filesystems.temporary' => 'public',
         ]);
     }
 }

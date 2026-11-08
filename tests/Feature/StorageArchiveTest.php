@@ -618,3 +618,101 @@ test('storage clone disk verification retries direct target checks when target i
 
     $filesystem->deleteDirectory($root);
 });
+
+test('storage urls stay on the app storage route when default disk is s3', function (): void {
+    Storage::fake('public');
+    Storage::fake('s3');
+
+    configureStorageArchive([
+        'filesystems.default' => 's3',
+        'filesystems.archive.enabled' => false,
+        'filesystems.archive.read_fallback' => [
+            'nas' => [
+                'enabled' => true,
+                'disk' => 'nas_sftp',
+            ],
+            's3' => [
+                'enabled' => true,
+                'disk' => 's3',
+            ],
+        ],
+    ]);
+
+    Storage::disk('s3')->put('documents/s3-photo.jpg', 's3-content');
+
+    expect(StorageDisk::url('documents/s3-photo.jpg'))
+        ->toBe('http://localhost/storage/documents/s3-photo.jpg');
+});
+
+test('legacy storage url checks default s3 before public and nas fallbacks', function (): void {
+    Storage::fake('public');
+    Storage::fake('nas_sftp');
+    Storage::fake('s3');
+
+    configureStorageArchive([
+        'filesystems.default' => 's3',
+        'filesystems.archive.enabled' => false,
+        'filesystems.archive.read_fallback' => [
+            'nas' => [
+                'enabled' => true,
+                'disk' => 'nas_sftp',
+            ],
+            's3' => [
+                'enabled' => true,
+                'disk' => 's3',
+            ],
+        ],
+    ]);
+
+    Storage::disk('s3')->put('documents/s3-only-report.jpg', 's3-content');
+    Storage::disk('public')->put('documents/public-only-report.jpg', 'public-content');
+    Storage::disk('nas_sftp')->put('documents/nas-only-report.jpg', 'nas-content');
+    Storage::disk('s3')->put('documents/shared-report.jpg', 's3-shared');
+    Storage::disk('nas_sftp')->put('documents/shared-report.jpg', 'nas-shared');
+
+    $s3Response = $this->get('/storage/documents/s3-only-report.jpg');
+    $publicResponse = $this->get('/storage/documents/public-only-report.jpg');
+    $nasResponse = $this->get('/storage/documents/nas-only-report.jpg');
+    $sharedResponse = $this->get('/storage/documents/shared-report.jpg');
+
+    $s3Response->assertOk();
+    $publicResponse->assertOk();
+    $nasResponse->assertOk();
+    $sharedResponse->assertOk();
+
+    expect($s3Response->streamedContent())->toBe('s3-content')
+        ->and($publicResponse->streamedContent())->toBe('public-content')
+        ->and($nasResponse->streamedContent())->toBe('nas-content')
+        ->and($sharedResponse->streamedContent())->toBe('s3-shared');
+});
+
+test('storage disk delete removes copies from s3 public and nas when default is s3', function (): void {
+    Storage::fake('public');
+    Storage::fake('nas_sftp');
+    Storage::fake('s3');
+
+    configureStorageArchive([
+        'filesystems.default' => 's3',
+        'filesystems.archive.enabled' => false,
+        'filesystems.archive.read_fallback' => [
+            'nas' => [
+                'enabled' => true,
+                'disk' => 'nas_sftp',
+            ],
+            's3' => [
+                'enabled' => true,
+                'disk' => 's3',
+            ],
+        ],
+    ]);
+
+    Storage::disk('s3')->put('documents/photo.jpg', 's3-content');
+    Storage::disk('public')->put('documents/photo.jpg', 'public-content');
+    Storage::disk('nas_sftp')->put('documents/photo.jpg', 'nas-content');
+
+    expect(StorageDisk::delete('documents/photo.jpg'))->toBeTrue();
+
+    Storage::disk('s3')->assertMissing('documents/photo.jpg');
+    Storage::disk('public')->assertMissing('documents/photo.jpg');
+    Storage::disk('nas_sftp')->assertMissing('documents/photo.jpg');
+});

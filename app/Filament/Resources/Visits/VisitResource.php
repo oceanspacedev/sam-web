@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\Visits;
 
+use App\Filament\Infolists\Components\StorageImageEntry;
 use App\Filament\Resources\Visits\Pages\CreateVisit;
 use App\Filament\Resources\Visits\Pages\EditVisit;
 use App\Filament\Resources\Visits\Pages\ListVisits;
@@ -33,7 +34,6 @@ use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\ToggleButtons;
-use Filament\Infolists\Components\ImageEntry;
 use Filament\Infolists\Components\TextEntry;
 use Filament\Resources\Resource;
 use Filament\Schemas\Components\Grid;
@@ -401,15 +401,11 @@ class VisitResource extends Resource
                         Group::make([
                             Section::make('Files')
                                 ->schema([
-                                    ImageEntry::make('picture_visit_in')
+                                    StorageImageEntry::make('picture_visit_in')
                                         ->label('Picture at Start of Visit')
-                                        ->disk(StorageDisk::default())
-                                        ->checkFileExistence(false)
                                         ->columnSpanFull(),
-                                    ImageEntry::make('picture_visit_out')
+                                    StorageImageEntry::make('picture_visit_out')
                                         ->label('Picture at End of Visit')
-                                        ->disk(StorageDisk::default())
-                                        ->checkFileExistence(false)
                                         ->columnSpanFull(),
                                 ]),
                             Section::make('Transaction Information')

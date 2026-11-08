@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\Outlets;
 
+use App\Filament\Infolists\Components\StorageImageEntry;
 use App\Filament\Resources\Outlets\Pages\CreateOutlet;
 use App\Filament\Resources\Outlets\Pages\EditOutlet;
 use App\Filament\Resources\Outlets\Pages\ListOutlets;
@@ -25,7 +26,6 @@ use Filament\Forms\Components\FileUpload;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
-use Filament\Infolists\Components\ImageEntry;
 use Filament\Infolists\Components\TextEntry;
 use Filament\Notifications\Notification;
 use Filament\Resources\Resource;
@@ -331,26 +331,16 @@ class OutletResource extends Resource
                                         'default' => 1,
                                         'md' => 2,
                                     ])->schema([
-                                        ImageEntry::make('poto_shop_sign')
-                                            ->label('Foto Tanda Toko')
-                                            ->disk(StorageDisk::default())
-                                            ->checkFileExistence(false),
-                                        ImageEntry::make('poto_depan')
-                                            ->label('Foto Depan')
-                                            ->disk(StorageDisk::default())
-                                            ->checkFileExistence(false),
-                                        ImageEntry::make('poto_kiri')
-                                            ->label('Foto Kiri')
-                                            ->disk(StorageDisk::default())
-                                            ->checkFileExistence(false),
-                                        ImageEntry::make('poto_kanan')
-                                            ->label('Foto Kanan')
-                                            ->disk(StorageDisk::default())
-                                            ->checkFileExistence(false),
-                                        ImageEntry::make('poto_ktp')
-                                            ->label('Foto KTP Pemilik')
-                                            ->disk(StorageDisk::default())
-                                            ->checkFileExistence(false),
+                                        StorageImageEntry::make('poto_shop_sign')
+                                            ->label('Foto Tanda Toko'),
+                                        StorageImageEntry::make('poto_depan')
+                                            ->label('Foto Depan'),
+                                        StorageImageEntry::make('poto_kiri')
+                                            ->label('Foto Kiri'),
+                                        StorageImageEntry::make('poto_kanan')
+                                            ->label('Foto Kanan'),
+                                        StorageImageEntry::make('poto_ktp')
+                                            ->label('Foto KTP Pemilik'),
                                         TextEntry::make('video')
                                             ->label('Video Toko')
                                             ->formatStateUsing(function ($state) {

@@ -25,43 +25,47 @@ class ImportSpreadsheetValidator
             throw new InvalidArgumentException('Berkas tidak ditemukan di server. Silakan unggah ulang dan coba lagi.');
         }
 
-        $absolutePath = Storage::disk($disk)->path($relativePath);
+        [$absolutePath, $temporaryPath] = StoragePathResolver::resolveForLocalAccess($disk, $relativePath);
 
         try {
-            $reader = IOFactory::createReaderForFile($absolutePath);
-            $reader->setReadDataOnly(true);
-            $spreadsheet = $reader->load($absolutePath);
-        } catch (Throwable $exception) {
-            throw new InvalidArgumentException(
-                'File tidak dapat dibaca. Pastikan format .xlsx/.csv valid dan tidak sedang dibuka di Excel.',
-                previous: $exception,
-            );
-        }
-
-        $sheet = $spreadsheet->getSheet(0);
-        $highestColumn = $sheet->getHighestDataColumn();
-        $headingRow = $sheet->rangeToArray("A1:{$highestColumn}1", null, true, false)[0] ?? [];
-        $normalizedHeadings = self::normalizeHeadings($headingRow);
-
-        $missing = [];
-
-        foreach ($requiredHeadings as $heading) {
-            if (! in_array(self::normalizeHeading($heading), $normalizedHeadings, true)) {
-                $missing[] = $heading;
+            try {
+                $reader = IOFactory::createReaderForFile($absolutePath);
+                $reader->setReadDataOnly(true);
+                $spreadsheet = $reader->load($absolutePath);
+            } catch (Throwable $exception) {
+                throw new InvalidArgumentException(
+                    'File tidak dapat dibaca. Pastikan format .xlsx/.csv valid dan tidak sedang dibuka di Excel.',
+                    previous: $exception,
+                );
             }
-        }
 
-        if ($missing !== []) {
-            throw new InvalidArgumentException(
-                'Kolom wajib tidak ditemukan: '.implode(', ', $missing).'. '
-                .'Gunakan template resmi dan pastikan sheet pertama berisi data import (bukan sheet referensi).'
-            );
-        }
+            $sheet = $spreadsheet->getSheet(0);
+            $highestColumn = $sheet->getHighestDataColumn();
+            $headingRow = $sheet->rangeToArray("A1:{$highestColumn}1", null, true, false)[0] ?? [];
+            $normalizedHeadings = self::normalizeHeadings($headingRow);
 
-        if (! self::sheetHasDataRows($sheet)) {
-            throw new InvalidArgumentException(
-                'File tidak memiliki baris data. Isi minimal satu baris setelah header sebelum import.'
-            );
+            $missing = [];
+
+            foreach ($requiredHeadings as $heading) {
+                if (! in_array(self::normalizeHeading($heading), $normalizedHeadings, true)) {
+                    $missing[] = $heading;
+                }
+            }
+
+            if ($missing !== []) {
+                throw new InvalidArgumentException(
+                    'Kolom wajib tidak ditemukan: '.implode(', ', $missing).'. '
+                    .'Gunakan template resmi dan pastikan sheet pertama berisi data import (bukan sheet referensi).'
+                );
+            }
+
+            if (! self::sheetHasDataRows($sheet)) {
+                throw new InvalidArgumentException(
+                    'File tidak memiliki baris data. Isi minimal satu baris setelah header sebelum import.'
+                );
+            }
+        } finally {
+            StoragePathResolver::cleanupTemporaryPath($temporaryPath);
         }
     }
 

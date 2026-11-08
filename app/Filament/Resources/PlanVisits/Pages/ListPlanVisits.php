@@ -61,7 +61,7 @@ class ListPlanVisits extends ListRecords
                         ->required(),
                     FileUpload::make('file_daily')
                         ->label('File (.xlsx/.csv)')
-                        ->disk(StorageDisk::default())
+                        ->disk(StorageDisk::temporary())
                         ->directory('import')
                         ->preserveFilenames()
                         ->acceptedFileTypes([
@@ -99,7 +99,7 @@ class ListPlanVisits extends ListRecords
                         ]),
                     FileUpload::make('file_weekly')
                         ->label('File (.xlsx/.csv)')
-                        ->disk(StorageDisk::default())
+                        ->disk(StorageDisk::temporary())
                         ->directory('import')
                         ->preserveFilenames()
                         ->acceptedFileTypes([
@@ -140,7 +140,7 @@ class ListPlanVisits extends ListRecords
                 ->modalHeading('Import Data Plan Visit')
                 ->button('Import')
                 ->action(function (array $data) {
-                    $disk = StorageDisk::default();
+                    $disk = StorageDisk::temporary();
                     $scope = $data['scope'] ?? 'daily';
                     $scope = $scope === 'weekly' ? 'weekly' : 'daily';
                     $relativePath = $scope === 'weekly'

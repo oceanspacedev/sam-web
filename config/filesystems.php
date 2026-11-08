@@ -15,6 +15,8 @@ return [
 
     'default' => env('FILESYSTEM_DISK', env('FILESYSTEM_DRIVER', 'local')),
 
+    'temporary' => env('FILESYSTEM_TEMPORARY_DISK', env('FILESYSTEM_DISK', env('FILESYSTEM_DRIVER', 'local'))),
+
     /*
     |--------------------------------------------------------------------------
     | Storage Archive

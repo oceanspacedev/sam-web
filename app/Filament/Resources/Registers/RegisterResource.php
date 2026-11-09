@@ -10,6 +10,7 @@ use App\Filament\Resources\Registers\Pages\ListRegisters;
 use App\Filament\Resources\Registers\Pages\ViewRegister;
 use App\Models\Outlet;
 use App\Models\Register;
+use App\Models\RegisterAttribute;
 use App\Models\User;
 use App\Services\FilenameGeneratorService;
 use App\Services\RegisterApprovalService;
@@ -701,23 +702,41 @@ class RegisterResource extends Resource
         return User::query()->whereKey($id)->value('nama_lengkap');
     }
 
-    public static function customAttributesHtml(Register $record): HtmlString
+    /**
+     * Native infolist entries for the register's custom attributes:
+     * text values in a two-column grid, images as thumbnails below.
+     *
+     * @return array<int, Grid>
+     */
+    public static function customAttributeEntries(?Register $record): array
     {
-        $rows = collect($record->presentedCustomAttributes())
-            ->map(function (array $item): string {
-                $label = e($item['label']);
-                $value = $item['type'] === 'image'
-                    ? '<a href="'.e($item['display_value']).'" target="_blank" class="text-primary-600 hover:underline">Lihat foto</a>'
-                    : e($item['display_value']);
+        $items = collect($record?->presentedCustomAttributes() ?? []);
 
-                return '<div class="flex justify-between gap-4 py-1.5 border-b border-gray-100 dark:border-white/5 last:border-0">'
-                    .'<dt class="text-sm text-gray-500 dark:text-gray-400">'.$label.'</dt>'
-                    .'<dd class="text-sm font-medium text-gray-950 dark:text-white text-right">'.$value.'</dd>'
-                    .'</div>';
-            })
-            ->implode('');
+        [$images, $texts] = $items->partition(fn (array $item): bool => $item['type'] === RegisterAttribute::TYPE_IMAGE);
 
-        return new HtmlString('<dl class="w-full">'.$rows.'</dl>');
+        $grids = [];
+
+        if ($texts->isNotEmpty()) {
+            $grids[] = Grid::make(['default' => 1, 'md' => 2])
+                ->schema($texts->map(fn (array $item): TextEntry => TextEntry::make('custom_attribute_'.$item['key'])
+                    ->label($item['label'])
+                    ->state($item['display_value'])
+                    ->placeholder('-'))
+                    ->values()
+                    ->all());
+        }
+
+        if ($images->isNotEmpty()) {
+            $grids[] = Grid::make(['default' => 1, 'md' => 2])
+                ->schema($images->map(fn (array $item): StorageImageEntry => StorageImageEntry::make('custom_attribute_'.$item['key'])
+                    ->label($item['label'])
+                    ->state(filled($item['value']) ? (string) $item['value'] : null)
+                    ->placeholder('-'))
+                    ->values()
+                    ->all());
+        }
+
+        return $grids;
     }
 
     public static function infolist(Schema $schema): Schema
@@ -790,12 +809,7 @@ class RegisterResource extends Resource
                                 ->columns(2),
                             Section::make('Atribut Tambahan')
                                 ->visible(fn (Register $record): bool => filled($record->custom_attributes))
-                                ->schema([
-                                    TextEntry::make('custom_attributes_view')
-                                        ->hiddenLabel()
-                                        ->state(fn (Register $record): HtmlString => self::customAttributesHtml($record))
-                                        ->html(),
-                                ]),
+                                ->schema(fn (?Register $record): array => self::customAttributeEntries($record)),
                         ])
                             ->columnSpan(['default' => 12, 'xl' => 8]),
                         Group::make([

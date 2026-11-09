@@ -43,42 +43,7 @@ class ViewRegister extends ViewRecord
     {
         return [
             EditAction::make(),
-            Action::make('update_ktp')
-                ->label('Update KTP')
-                ->icon('heroicon-o-identification')
-                ->color('primary')
-                ->visible(fn ($record) => strtoupper((string) $record->type) === 'LEAD' && Gate::allows('Upgrade:Register'))
-                ->form([
-                    TextInput::make('ktp_outlet')
-                        ->label('Nomor KTP Outlet')
-                        ->required()
-                        ->default(fn ($record) => $record->ktp_outlet)
-                        ->maxLength(255),
-                    FileUpload::make('poto_ktp')
-                        ->label('Foto KTP')
-                        ->image()
-                        ->disk(StorageDisk::default())
-                        ->fetchFileInformation(false)
-                        ->required()
-                        ->getUploadedFileNameForStorageUsing(function (UploadedFile $file, $get) {
-                            $userId = Auth::id();
-                            $filenameGenerator = new FilenameGeneratorService;
-
-                            return $filenameGenerator->generate($file, 'register-ktp', $userId);
-                        }),
-                ])
-                ->action(function ($record, $data): void {
-                    $record->update([
-                        'ktp_outlet' => $data['ktp_outlet'],
-                        'poto_ktp' => $data['poto_ktp'],
-                        'type' => 'NOO',
-                    ]);
-
-                    Notification::make()
-                        ->title('KTP Updated')
-                        ->success()
-                        ->send();
-                }),
+            RegisterResource::updateKtpAction(),
             Action::make('approve')
                 ->label('Approve')
                 ->icon('heroicon-o-check-circle')

@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\Registers\Pages;
 
 use App\Filament\Resources\Registers\RegisterResource;
+use App\Support\RegisterAttributeFormFields;
 use Filament\Resources\Pages\CreateRecord;
 
 class CreateRegister extends CreateRecord
@@ -15,6 +16,6 @@ class CreateRegister extends CreateRecord
         $data['poto_ktp'] = $data['poto_ktp'] ?? '-';
         $data['kode_outlet'] = $data['kode_outlet'] ?? null;
 
-        return $data;
+        return RegisterAttributeFormFields::applyToData($data);
     }
 }

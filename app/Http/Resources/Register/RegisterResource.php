@@ -85,6 +85,7 @@ class RegisterResource extends JsonResource
             'samsung' => $this->samsung,
             'xiaomi' => $this->xiaomi,
             'fl' => $this->fl,
+            'custom_attributes' => $this->resource->presentedCustomAttributes(),
             'limit' => $this->limit,
             'status' => $this->status,
             'type' => $this->type,

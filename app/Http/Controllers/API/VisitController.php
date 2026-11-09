@@ -12,16 +12,17 @@ use App\Http\Requests\API\CheckoutVisitRequest;
 use App\Http\Resources\Visit\VisitCompactResource;
 use App\Http\Resources\Visit\VisitResource;
 use App\Models\Outlet;
-use App\Models\PlanVisit;
 use App\Models\Register;
 use App\Models\Visit;
 use App\Services\FileUploadService;
 use App\Services\SystemSettingResolver;
 use App\Support\PlanVisitMatcher;
 use Carbon\Carbon;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 
@@ -361,7 +362,22 @@ class VisitController extends Controller
         ]);
     }
 
+    /**
+     * Check-ins of one user run one at a time: a double submit used to pass
+     * the "active visit" and "already visited today" checks twice and create
+     * two visits in the same second.
+     */
     public function checkin(CheckinVisitRequest $request)
+    {
+        try {
+            return Cache::lock('visit-checkin:'.Auth::id(), 60)
+                ->block((int) config('plan_visit.checkin_lock_wait_seconds', 10), fn () => $this->performCheckin($request));
+        } catch (LockTimeoutException) {
+            throw new BadRequestException('Check-in sebelumnya masih diproses. Coba lagi sebentar.');
+        }
+    }
+
+    protected function performCheckin(CheckinVisitRequest $request)
     {
         $temporaryFiles = [];
         $mediaQueue = [];

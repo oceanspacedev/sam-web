@@ -43,7 +43,9 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
-        //
+        // One resolver per request/job: list cells and API resources reuse the
+        // loaded settings; SystemSetting events flush it after a change.
+        $this->app->scoped(\App\Services\SystemSettingResolver::class);
     }
 
     /**

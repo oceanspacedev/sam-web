@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\RegisterAttributeService;
 use App\Services\SystemSettingResolver;
 use App\Traits\CleansUpMedia;
 use App\Traits\HasOrganizationalScope;
@@ -32,6 +33,7 @@ class Register extends Model
 
     protected $casts = [
         'type' => 'string',
+        'custom_attributes' => 'array',
     ];
 
     protected array $mediaCleanupFields = [
@@ -53,6 +55,16 @@ class Register extends Model
                 $register->video = '-';
             }
         });
+    }
+
+    /**
+     * Custom attribute values as a display list (see RegisterAttributeService::present).
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function presentedCustomAttributes(): array
+    {
+        return app(RegisterAttributeService::class)->present($this->custom_attributes);
     }
 
     public function scopeActive(Builder $query): Builder

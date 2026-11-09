@@ -3,6 +3,8 @@
 namespace App\Observers;
 
 use App\Models\PlanVisit;
+use App\Models\Visit;
+use App\Support\PlanVisitMatcher;
 use Illuminate\Validation\ValidationException;
 
 class PlanVisitObserver
@@ -28,10 +30,49 @@ class PlanVisitObserver
             $plan->fill(PlanVisit::schedulePayload($plan->tanggal_visit ?? now(), $plan->schedule_scope ?? 'daily'));
         }
 
-        if ($plan->isDirty(['user_id', 'visitable_type', 'visitable_id', 'schedule_scope', 'period_start'])) {
+        if ($plan->isDirty(self::PERIOD_KEY)) {
             $this->assertUniquePeriodKey($plan);
+
+            // A realization belongs to the old user/target/period. Keeping it
+            // would mark the new period done and reopen the old one.
+            if ($plan->realized_visit_id || $plan->realized_at) {
+                $plan->realized_visit_id = null;
+                $plan->realized_at = null;
+            }
         }
     }
+
+    /**
+     * The visit that realized the plan before it moved is matched again:
+     * it takes another open plan of its period, or stops being PLANNED.
+     */
+    public function updated(PlanVisit $plan): void
+    {
+        $previousVisitId = $plan->getOriginal('realized_visit_id');
+
+        if (! $previousVisitId || $plan->realized_visit_id || ! $plan->wasChanged(self::PERIOD_KEY)) {
+            return;
+        }
+
+        $visit = Visit::query()->find($previousVisitId);
+
+        if (! $visit || strtoupper((string) $visit->tipe_visit) !== 'PLANNED') {
+            return;
+        }
+
+        // Still realizes another plan: it stays PLANNED and takes nothing more.
+        if (PlanVisit::query()->where('realized_visit_id', $visit->id)->exists()) {
+            return;
+        }
+
+        if (PlanVisitMatcher::realizeMatchingPlans($visit)->isNotEmpty()) {
+            return;
+        }
+
+        Visit::withoutEvents(fn () => $visit->forceFill(['tipe_visit' => 'EXTRACALL'])->save());
+    }
+
+    private const PERIOD_KEY = ['user_id', 'visitable_type', 'visitable_id', 'schedule_scope', 'period_start'];
 
     protected function assertUniquePeriodKey(PlanVisit $plan): void
     {

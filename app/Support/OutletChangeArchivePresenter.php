@@ -29,6 +29,7 @@ class OutletChangeArchivePresenter
         'latlong' => 'Latitude/Longitude',
         'status_outlet' => 'Status Outlet',
         'register_id' => 'Register',
+        'custom_attributes' => 'Atribut Tambahan',
         'last_reset_at' => 'Terakhir Reset',
         'reset_count_yearly' => 'Jumlah Reset Tahunan',
     ];
@@ -104,6 +105,12 @@ class OutletChangeArchivePresenter
 
         if ($field === 'register_id') {
             return 'Register #'.(string) $value;
+        }
+
+        if ($field === 'custom_attributes' && is_array($value)) {
+            return collect(app(\App\Services\RegisterAttributeService::class)->present($value))
+                ->map(fn (array $item): string => $item['label'].': '.($item['type'] === \App\Models\RegisterAttribute::TYPE_IMAGE ? 'Ada' : $item['display_value']))
+                ->implode('; ');
         }
 
         if ($field === 'last_reset_at') {

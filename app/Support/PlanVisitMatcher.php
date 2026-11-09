@@ -65,13 +65,15 @@ class PlanVisitMatcher
      * Whether check-in should be typed as PLANNED for this target/date.
      *
      * Rejects when the weekly/daily period is already consumed by a realized sibling
-     * plan or an existing PLANNED visit in that period.
+     * plan or an existing PLANNED visit in that period. `$ignoreVisitId` is the
+     * visit being edited, which must not count against itself.
      */
     public static function shouldMarkPlanned(
         int $userId,
         string $visitableType,
         int $visitableId,
         Carbon|string $visitDate,
+        ?int $ignoreVisitId = null,
     ): bool {
         $candidates = static::unrealizedPlansForVisit($userId, $visitableType, $visitableId, $visitDate);
 
@@ -82,7 +84,7 @@ class PlanVisitMatcher
         $visitDate = Carbon::parse($visitDate)->startOfDay();
 
         foreach ($candidates as $candidate) {
-            if (static::periodAlreadyConsumed($candidate, $visitDate)) {
+            if (static::periodAlreadyConsumed($candidate, $visitDate, $ignoreVisitId)) {
                 continue;
             }
 
@@ -108,7 +110,7 @@ class PlanVisitMatcher
             (string) $visit->visitable_type,
             (int) $visit->visitable_id,
             $visit->tanggal_visit,
-        )->filter(fn (PlanVisit $plan) => ! static::periodAlreadyConsumed($plan, Carbon::parse($visit->tanggal_visit)));
+        )->filter(fn (PlanVisit $plan) => ! static::periodAlreadyConsumed($plan, Carbon::parse($visit->tanggal_visit), (int) $visit->id));
 
         if ($candidates->isEmpty()) {
             return collect();
@@ -136,7 +138,13 @@ class PlanVisitMatcher
         return $periodKeyPlans;
     }
 
-    public static function periodAlreadyConsumed(PlanVisit $plan, Carbon $visitDate): bool
+    /**
+     * Whether the plan's period is already used by a realized sibling plan or
+     * by another PLANNED visit in the period. Only `$ignoreVisitId` (the visit
+     * being matched) is left out; other PLANNED visits on the same day count,
+     * so a second visit that day can never take the period too.
+     */
+    public static function periodAlreadyConsumed(PlanVisit $plan, Carbon $visitDate, ?int $ignoreVisitId = null): bool
     {
         $periodStart = Carbon::parse($plan->period_start)->toDateString();
         $periodEnd = Carbon::parse($plan->period_end ?? $plan->period_start)->toDateString();
@@ -161,7 +169,7 @@ class PlanVisitMatcher
             ->where('tipe_visit', 'PLANNED')
             ->whereDate('tanggal_visit', '>=', $periodStart)
             ->whereDate('tanggal_visit', '<=', $periodEnd)
-            ->whereDate('tanggal_visit', '<>', $visitDate->toDateString())
+            ->when($ignoreVisitId, fn (Builder $query) => $query->whereKeyNot($ignoreVisitId))
             ->whereNotExists(function ($sub) use ($plan, $periodStart): void {
                 $sub->selectRaw('1')
                     ->from('plan_visits')

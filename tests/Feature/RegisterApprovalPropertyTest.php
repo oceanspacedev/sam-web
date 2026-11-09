@@ -471,6 +471,7 @@ test('approval can override existing outlet and archives previous values', funct
         'divisi_id' => $hierarchy['div']->id,
         'region_id' => $hierarchy['reg']->id,
         'cluster_id' => $hierarchy['clus']->id,
+        'custom_attributes' => ['brand' => ['label' => 'Brand', 'type' => 'text', 'value' => 'Oppo']],
     ]);
 
     $register = createConfirmedRegister($hierarchy, $user->id, $user->id);
@@ -479,6 +480,7 @@ test('approval can override existing outlet and archives previous values', funct
         'nama_outlet' => 'Outlet Baru',
         'alamat_outlet' => 'Alamat Baru',
         'nama_pemilik_outlet' => 'Pemilik Baru',
+        'custom_attributes' => null,
     ])->save();
 
     $this->actingAs($user, 'sanctum')
@@ -500,5 +502,7 @@ test('approval can override existing outlet and archives previous values', funct
         ->and($archive->action)->toBe(OutletChangeArchive::ACTION_APPROVAL_OVERRIDE)
         ->and($archive->old_values['nama_outlet'])->toBe('Outlet Lama')
         ->and($archive->new_values['nama_outlet'])->toBe('Outlet Baru')
-        ->and($archive->changed_fields)->toContain('nama_outlet', 'alamat_outlet', 'register_id');
+        ->and($archive->changed_fields)->toContain('nama_outlet', 'alamat_outlet', 'register_id', 'custom_attributes')
+        ->and($archive->old_values['custom_attributes']['brand']['value'])->toBe('Oppo')
+        ->and(Outlet::restorableValues($archive->old_values))->toHaveKey('custom_attributes');
 });

@@ -84,6 +84,17 @@ return new class extends Migration
         }
     }
 
+    /**
+     * Demotes duplicate PLANNED visits of a user/target in one week that no
+     * plan points to (double check-ins, orphans).
+     *
+     * A PLANNED visit that is the realization of a plan is never touched:
+     * daily plans legitimately give several PLANNED visits in one week, and
+     * a weekly plan can be added after a daily one was realized. The first
+     * version of this repair demoted those and re-linked weekly plans to the
+     * earliest visit; re-running it on 2026-11-09 showed the damage (78 of 82
+     * demoted visits were daily-plan realizations). Plan links are left as is.
+     */
     private function fixDoublePlannedVisits(): void
     {
         $driver = Schema::getConnection()->getDriverName();
@@ -122,38 +133,30 @@ return new class extends Migration
                 ->whereDate('tanggal_visit', '<=', $weekEnd)
                 ->orderBy('tanggal_visit')
                 ->orderBy('id')
-                ->get(['id', 'tanggal_visit', 'check_in_time']);
+                ->get(['id']);
 
             if ($visits->count() < 2) {
                 continue;
             }
 
-            $keeper = $visits->first();
-
-            foreach ($visits->slice(1) as $extra) {
-                DB::table('visits')->where('id', $extra->id)->update([
-                    'tipe_visit' => 'EXTRACALL',
-                    'updated_at' => now(),
-                ]);
-            }
-
-            $plan = DB::table('plan_visits')
-                ->where('user_id', $pair->user_id)
-                ->where('visitable_type', $pair->visitable_type)
-                ->where('visitable_id', $pair->visitable_id)
-                ->where('schedule_scope', 'weekly')
-                ->whereDate('period_start', $weekStart)
+            $linkedIds = DB::table('plan_visits')
+                ->whereIn('realized_visit_id', $visits->pluck('id'))
                 ->whereNull('deleted_at')
-                ->orderBy('id')
-                ->first();
+                ->pluck('realized_visit_id')
+                ->map(fn ($id) => (int) $id)
+                ->all();
 
-            if (! $plan) {
+            $unlinked = $visits->reject(fn ($visit) => in_array((int) $visit->id, $linkedIds, true));
+
+            // With no linked visit at all, the earliest one stays PLANNED.
+            $toDemote = $linkedIds === [] ? $unlinked->slice(1) : $unlinked;
+
+            if ($toDemote->isEmpty()) {
                 continue;
             }
 
-            DB::table('plan_visits')->where('id', $plan->id)->update([
-                'realized_visit_id' => $keeper->id,
-                'realized_at' => $keeper->check_in_time ?: ($keeper->tanggal_visit.' 00:00:00'),
+            DB::table('visits')->whereIn('id', $toDemote->pluck('id'))->update([
+                'tipe_visit' => 'EXTRACALL',
                 'updated_at' => now(),
             ]);
         }

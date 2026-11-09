@@ -123,8 +123,8 @@ Route::middleware(['auth:sanctum', 'logku'])->group(function () {
         Route::delete('cluster/{id}', [ManagementClusterController::class, 'destroy'])->whereNumber('id');
     });
 
-    // Custom Register Fields
-    Route::get('divisions/{id}/register-fields', [RegisterController::class, 'getRegisterFields']);
+    // Custom register attributes (resolved from System Settings hierarchy)
+    Route::get('register-attributes', [RegisterController::class, 'getRegisterAttributes']);
 });
 
 Route::post('notif', [SendNotif::class, 'sendMessage']);

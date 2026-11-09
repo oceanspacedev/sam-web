@@ -4,6 +4,7 @@ namespace App\Http\Controllers\API;
 
 use App\Exceptions\Api\BadRequestException;
 use App\Exceptions\Api\FileUploadException;
+use App\Exceptions\Api\ForbiddenException;
 use App\Exceptions\Api\ResourceNotFoundException;
 use App\Exceptions\Api\UnauthorizedException;
 use App\Http\Controllers\API\Traits\HasMediaUpload;
@@ -27,7 +28,9 @@ use App\Models\User;
 use App\Rules\VideoMimeOrSignature;
 use App\Services\FileUploadService;
 use App\Services\RegisterApprovalService;
+use App\Services\RegisterAttributeService;
 use App\Support\OrganizationalName;
+use App\Support\StorageDisk;
 use Exception;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
@@ -45,6 +48,7 @@ class RegisterController extends Controller
     public function __construct(
         protected FileUploadService $fileUpload,
         protected RegisterApprovalService $registerApproval,
+        protected RegisterAttributeService $registerAttributes,
     ) {}
 
     public function submitLead(SubmitLeadRequest $request)
@@ -52,6 +56,7 @@ class RegisterController extends Controller
         $temporaryFiles = [];
         $mediaQueue = [];
         $mediaDispatched = false;
+        $attributeUploads = [];
 
         try {
             $user = Auth::user();
@@ -73,6 +78,19 @@ class RegisterController extends Controller
                 'nama_outlet' => $request->nama_outlet,
                 'has_video' => $request->hasFile('video'),
             ]);
+
+            $customAttributes = $this->registerAttributes->collectFromRequest(
+                $request,
+                $this->registerAttributes->resolveForIds(
+                    (int) $hierarchy['badanusaha_id'],
+                    (int) $hierarchy['divisi_id'],
+                    (int) $hierarchy['region_id'],
+                    (int) $hierarchy['cluster_id'],
+                    'LEAD',
+                ),
+                'LEAD',
+                $attributeUploads,
+            );
 
             $data = [
                 'nama_outlet' => $request->nama_outlet,
@@ -97,6 +115,7 @@ class RegisterController extends Controller
                 'divisi_id' => $hierarchy['divisi_id'],
                 'region_id' => $hierarchy['region_id'],
                 'cluster_id' => $hierarchy['cluster_id'],
+                'custom_attributes' => $customAttributes,
                 'video' => $request->input('video', '-'),
             ];
 
@@ -185,11 +204,13 @@ class RegisterController extends Controller
             ]);
         } catch (RuntimeException $e) {
             $this->cleanupTemporaryFiles($temporaryFiles);
+            $this->cleanupAttributeUploads($attributeUploads, $register ?? null);
             throw new FileUploadException($e->getMessage());
         } catch (Exception $e) {
             if (! $mediaDispatched) {
                 $this->cleanupTemporaryFiles($temporaryFiles);
             }
+            $this->cleanupAttributeUploads($attributeUploads, $register ?? null);
 
             Log::channel('lead')->error('Penyimpanan lead gagal', [
                 'user_id' => Auth::id(),
@@ -202,6 +223,9 @@ class RegisterController extends Controller
 
     public function upgradeLead(UpgradeLeadRequest $request)
     {
+        $attributeUploads = [];
+        $upgraded = false;
+
         try {
             $lead = Register::visibleTo(Auth::user())->findOrFail($request->id);
 
@@ -210,13 +234,38 @@ class RegisterController extends Controller
                 throw new BadRequestException('Register bukan LEAD');
             }
 
+            // A NOO needs its NOO attributes: values filled in as a LEAD are
+            // kept and count as filled, the rest must come with the upgrade.
+            $customAttributes = $this->registerAttributes->collectFromRequest(
+                $request,
+                $this->registerAttributes->resolveForIds(
+                    $lead->badanusaha_id ? (int) $lead->badanusaha_id : null,
+                    $lead->divisi_id ? (int) $lead->divisi_id : null,
+                    $lead->region_id ? (int) $lead->region_id : null,
+                    $lead->cluster_id ? (int) $lead->cluster_id : null,
+                    'NOO',
+                ),
+                'NOO',
+                $attributeUploads,
+                $lead->custom_attributes,
+            );
+
             $file = $request->file('photo');
 
             $path = $this->fileUpload->uploadImageOptimized($file, 'register-ktp');
             $lead['poto_ktp'] = $path;
             $lead['ktp_outlet'] = $request->noktp;
             $lead['type'] = 'NOO';
-            $lead->update();
+            $previousAttributeImages = $this->registerAttributes->imagePaths($lead->custom_attributes);
+            $lead['custom_attributes'] = $customAttributes;
+            $upgraded = $lead->update();
+
+            // Images replaced during the upgrade are no longer referenced.
+            if ($upgraded) {
+                foreach (array_diff($previousAttributeImages, $this->registerAttributes->imagePaths($customAttributes)) as $replacedPath) {
+                    StorageDisk::delete($replacedPath, $this->fileUpload->disk());
+                }
+            }
 
             $recipientIds = $this->buildNotificationRecipients(Auth::user(), [
                 'badanusaha_id' => $lead->badanusaha_id,
@@ -241,8 +290,10 @@ class RegisterController extends Controller
                 'errors' => null,
             ]);
         } catch (RuntimeException $e) {
+            $this->cleanupUpgradeAttributeUploads($attributeUploads, $upgraded);
             throw new FileUploadException($e->getMessage());
         } catch (Exception $e) {
+            $this->cleanupUpgradeAttributeUploads($attributeUploads, $upgraded);
             Log::channel('lead')->error('Upgrade lead gagal', [
                 'user_id' => Auth::id(),
                 'error' => $e->getMessage(),
@@ -542,6 +593,7 @@ class RegisterController extends Controller
         $temporaryFiles = [];
         $mediaQueue = [];
         $mediaDispatched = false;
+        $attributeUploads = [];
 
         try {
             $user = Auth::user();
@@ -563,6 +615,19 @@ class RegisterController extends Controller
                 'nama_outlet' => $request->nama_outlet,
                 'has_video' => $request->hasFile('video'),
             ]);
+
+            $customAttributes = $this->registerAttributes->collectFromRequest(
+                $request,
+                $this->registerAttributes->resolveForIds(
+                    (int) $hierarchy['badanusaha_id'],
+                    (int) $hierarchy['divisi_id'],
+                    (int) $hierarchy['region_id'],
+                    (int) $hierarchy['cluster_id'],
+                    'NOO',
+                ),
+                'NOO',
+                $attributeUploads,
+            );
 
             $data = [
                 'nama_outlet' => $request->nama_outlet,
@@ -586,6 +651,7 @@ class RegisterController extends Controller
                 'divisi_id' => $hierarchy['divisi_id'],
                 'region_id' => $hierarchy['region_id'],
                 'cluster_id' => $hierarchy['cluster_id'],
+                'custom_attributes' => $customAttributes,
                 'video' => $request->input('video', '-'),
             ];
 
@@ -675,11 +741,13 @@ class RegisterController extends Controller
             ]);
         } catch (RuntimeException $e) {
             $this->cleanupTemporaryFiles($temporaryFiles);
+            $this->cleanupAttributeUploads($attributeUploads, $register ?? null);
             throw new FileUploadException($e->getMessage());
         } catch (Exception $e) {
             if (! $mediaDispatched) {
                 $this->cleanupTemporaryFiles($temporaryFiles);
             }
+            $this->cleanupAttributeUploads($attributeUploads, $register ?? null);
 
             Log::channel('noo')->error('Penyimpanan NOO gagal', [
                 'user_id' => Auth::id(),
@@ -739,6 +807,36 @@ class RegisterController extends Controller
             ]);
 
             throw $e;
+        }
+    }
+
+    /**
+     * Removes custom attribute images uploaded for a register that was not saved.
+     *
+     * @param  list<string>  $paths
+     */
+    private function cleanupAttributeUploads(array $paths, ?Register $register): void
+    {
+        if ($paths === [] || $register?->exists) {
+            return;
+        }
+
+        foreach ($paths as $path) {
+            StorageDisk::delete($path, $this->fileUpload->disk());
+        }
+    }
+
+    /**
+     * @param  list<string>  $paths
+     */
+    private function cleanupUpgradeAttributeUploads(array $paths, bool $upgraded): void
+    {
+        if ($upgraded) {
+            return;
+        }
+
+        foreach ($paths as $path) {
+            StorageDisk::delete($path, $this->fileUpload->disk());
         }
     }
 
@@ -1109,33 +1207,90 @@ class RegisterController extends Controller
         Queue::push((new SendNotificationJob($message, $normalizedRecipients))->onQueue('notifications'));
     }
 
-    public function getRegisterFields(Request $request, $divisionId)
+    /**
+     * Custom attributes the register form must show for a hierarchy.
+     *
+     * Query: badanusaha_id, divisi_id, region_id, cluster_id, type (LEAD|NOO,
+     * default NOO). With `register_id` the hierarchy is taken from that
+     * register (used when upgrading a LEAD to NOO).
+     */
+    public function getRegisterAttributes(Request $request)
     {
-        $division = Division::findOrFail($divisionId);
+        $validated = $request->validate([
+            'register_id' => ['nullable', 'integer'],
+            'badanusaha_id' => ['nullable', 'integer'],
+            'divisi_id' => ['nullable', 'integer'],
+            'region_id' => ['nullable', 'integer'],
+            'cluster_id' => ['nullable', 'integer'],
+            'type' => ['nullable', 'string', 'in:LEAD,NOO,lead,noo'],
+        ]);
 
-        $query = $division->registerFields()->orderBy('sort_order');
+        if (isset($validated['register_id'])) {
+            $register = Register::visibleTo(Auth::user())->find((int) $validated['register_id']);
 
-        // Filter by applies_to if provided
-        if ($request->has('applies_to')) {
-            $appliesTo = $request->input('applies_to');
-            $query->where(function ($q) use ($appliesTo) {
-                $q->where('applies_to', $appliesTo)
-                    ->orWhere('applies_to', 'both');
-            });
+            if (! $register) {
+                throw new ResourceNotFoundException('Register tidak ditemukan');
+            }
+
+            $validated['badanusaha_id'] = $register->badanusaha_id;
+            $validated['divisi_id'] = $register->divisi_id;
+            $validated['region_id'] = $register->region_id;
+            $validated['cluster_id'] = $register->cluster_id;
+        } else {
+            $this->assertHierarchyAccessible(Auth::user(), $validated);
         }
 
-        $fields = $query->get();
+        $registerType = strtoupper($validated['type'] ?? 'NOO');
+
+        $attributes = $this->registerAttributes->resolveForIds(
+            isset($validated['badanusaha_id']) ? (int) $validated['badanusaha_id'] : null,
+            isset($validated['divisi_id']) ? (int) $validated['divisi_id'] : null,
+            isset($validated['region_id']) ? (int) $validated['region_id'] : null,
+            isset($validated['cluster_id']) ? (int) $validated['cluster_id'] : null,
+            $registerType,
+        );
 
         return response()->json([
-            'data' => $fields->map(fn ($field) => [
-                'id' => $field->id,
-                'name' => $field->name,
-                'label' => $field->label,
-                'type' => $field->type,
-                'options' => $field->options,
-                'is_required' => $field->is_required,
-                'applies_to' => $field->applies_to,
-            ]),
+            'meta' => [
+                'code' => 200,
+                'status' => 'success',
+                'message' => 'berhasil',
+            ],
+            'data' => $attributes->map(fn ($attribute) => $attribute->toDefinition($registerType))->values(),
+            'errors' => null,
         ]);
+    }
+
+    /**
+     * Hierarchy IDs sent by the client must lie within the user's own
+     * organizational scope (assigned levels and everything below them), so a
+     * scoped user cannot read another division's attribute definitions.
+     *
+     * @param  array<string, mixed>  $ids
+     */
+    protected function assertHierarchyAccessible(User $user, array $ids): void
+    {
+        if (! $user->role) {
+            throw new UnauthorizedException;
+        }
+
+        if ($user->role->hasFullAccess()) {
+            return;
+        }
+
+        $assigned = $user->getOrganizationalIds();
+        $expanded = $user->getExpandedOrganizationalIds();
+
+        foreach (['badanusaha_id' => 'badanusaha', 'divisi_id' => 'divisi', 'region_id' => 'region', 'cluster_id' => 'cluster'] as $field => $level) {
+            if (! isset($ids[$field])) {
+                continue;
+            }
+
+            $allowed = array_map('intval', array_merge($assigned[$level] ?? [], $expanded[$level] ?? []));
+
+            if (! in_array((int) $ids[$field], $allowed, true)) {
+                throw new ForbiddenException('Struktur organisasi di luar akses Anda');
+            }
+        }
     }
 }

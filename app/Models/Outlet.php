@@ -25,6 +25,7 @@ class Outlet extends Model
     ];
 
     protected $casts = [
+        'custom_attributes' => 'array',
         'last_reset_at' => 'datetime',
         'reset_count_yearly' => 'integer',
         'limit' => 'integer',
@@ -62,6 +63,7 @@ class Outlet extends Model
         'latlong',
         'status_outlet',
         'register_id',
+        'custom_attributes',
         'last_reset_at',
         'reset_count_yearly',
     ];

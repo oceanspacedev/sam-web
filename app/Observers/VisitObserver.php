@@ -25,6 +25,17 @@ class VisitObserver
 
     public function updated(Visit $visit): void
     {
+        // Moved to another user, target or day: the old plan link no longer fits.
+        $moved = $visit->wasChanged(self::MATCH_KEY);
+        if ($moved) {
+            PlanVisit::query()
+                ->where('realized_visit_id', $visit->id)
+                ->get()
+                ->each(function (PlanVisit $plan): void {
+                    $plan->clearRealization();
+                });
+        }
+
         if (strtoupper((string) $visit->tipe_visit) !== 'PLANNED') {
             if ($visit->wasChanged('tipe_visit')) {
                 PlanVisit::query()
@@ -38,8 +49,10 @@ class VisitObserver
             return;
         }
 
-        $this->markRelatedPlanVisit($visit);
+        $this->markRelatedPlanVisit($visit, demoteWhenUnmatched: $moved);
     }
+
+    private const MATCH_KEY = ['user_id', 'visitable_type', 'visitable_id', 'tanggal_visit'];
 
     public function deleted(Visit $visit): void
     {
@@ -51,11 +64,23 @@ class VisitObserver
             });
     }
 
-    protected function markRelatedPlanVisit(Visit $visit): void
+    protected function markRelatedPlanVisit(Visit $visit, bool $demoteWhenUnmatched = false): void
     {
+        // A visit realizes one plan period. Saving it again (check-out, an
+        // edit) must not let it take a second plan, e.g. tomorrow's daily
+        // plan through the ±1 day window.
+        if (PlanVisit::query()->where('realized_visit_id', $visit->id)->exists()) {
+            return;
+        }
+
         $realizedPlans = PlanVisitMatcher::realizeMatchingPlans($visit);
 
         if ($realizedPlans->isEmpty()) {
+            // A moved PLANNED visit with no plan at its new target/day is not planned.
+            if ($demoteWhenUnmatched && strtoupper((string) $visit->tipe_visit) === 'PLANNED') {
+                Visit::withoutEvents(fn () => $visit->forceFill(['tipe_visit' => 'EXTRACALL'])->save());
+            }
+
             return;
         }
 

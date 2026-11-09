@@ -90,7 +90,7 @@ class FileUploadService
 
         // Generate optimized filename with type prefix
         $typePrefix = FilenameGeneratorService::getTypePrefix($type);
-        $filename = $this->filenameGenerator->generate($file, $type);
+        $filename = $this->filenameGenerator->generate($file, $type, null, $this->contentExtension($file));
 
         $putOptions = [
             'visibility' => $options['visibility'] ?? 'public',
@@ -99,7 +99,7 @@ class FileUploadService
 
         $directory = trim($options['directory'] ?? '', '/');
 
-        return $this->storage()->putFileAs($directory, $file, $filename, $putOptions);
+        return $this->storedPath($this->storage()->putFileAs($directory, $file, $filename, $putOptions));
     }
 
     /**
@@ -119,7 +119,7 @@ class FileUploadService
         }
 
         // Generate optimized filename with type prefix
-        $filename = $this->filenameGenerator->generate($file, $type);
+        $filename = $this->filenameGenerator->generate($file, $type, null, $this->contentExtension($file));
 
         $putOptions = [
             'visibility' => $options['visibility'] ?? 'public',
@@ -128,7 +128,7 @@ class FileUploadService
 
         $directory = trim($options['directory'] ?? '', '/');
 
-        return $this->storage()->putFileAs($directory, $file, $filename, $putOptions);
+        return $this->storedPath($this->storage()->putFileAs($directory, $file, $filename, $putOptions));
     }
 
     /**
@@ -332,6 +332,29 @@ class FileUploadService
      * `guessExtension()` depends on server MIME detection, which can return null
      * on some environments. We fall back to the original client extension.
      */
+    /**
+     * putFileAs() returns false instead of throwing on a disk configured with
+     * `throw => false`; a failed write must not be recorded as a stored path.
+     */
+    protected function storedPath(string|false $path): string
+    {
+        if (! is_string($path) || $path === '') {
+            throw new RuntimeException('Failed to store uploaded file');
+        }
+
+        return $path;
+    }
+
+    /**
+     * Extension from the detected content type only (no client fallback).
+     */
+    protected function contentExtension(UploadedFile $file): string
+    {
+        $ext = $file->guessExtension();
+
+        return is_string($ext) && $ext !== '' ? strtolower($ext) : 'bin';
+    }
+
     protected function resolveExtension(UploadedFile $file): string
     {
         $ext = $file->guessExtension();

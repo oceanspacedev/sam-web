@@ -124,35 +124,13 @@ class RateLimitUploads
         }
     }
 
+    /**
+     * Any uploaded file counts, at any depth: register attribute images come
+     * as `attributes[key]`, and a request carrying only those must not slip
+     * past the limits.
+     */
     protected function hasFileUpload(Request $request): bool
     {
-        $fields = [
-            'file',
-            'video',
-            'photo',
-            'picture',
-            'profile_photo',
-            'poto_shop_sign',
-            'poto_depan',
-            'poto_kiri',
-            'poto_kanan',
-            'poto_ktp',
-            'picture_visit',
-            'picture_visit_in',
-            'picture_visit_out',
-            'photo0',
-            'photo1',
-            'photo2',
-            'photo3',
-            'photo4',
-        ];
-
-        foreach ($fields as $field) {
-            if ($request->hasFile($field)) {
-                return true;
-            }
-        }
-
-        return false;
+        return $request->allFiles() !== [];
     }
 }

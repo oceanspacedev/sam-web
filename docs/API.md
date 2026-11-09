@@ -727,8 +727,13 @@ Input:
 | `clus` | conditional | nullable string, max 255, code/name fallback |
 | `photo0` to `photo3` | no | image file `jpg,jpeg,png`, max 10240 KB |
 | `video` | no | file validated by `VideoMimeOrSignature`, max 51200 KB |
+| `attributes[<key>]` | per attribute | custom register attributes, see `GET /api/register-attributes` |
 
 Controller requires complete organizational hierarchy after resolving request values and current user defaults.
+
+Custom attributes are resolved from the final hierarchy and register type (each attribute is `hidden`, `optional` or `required` per type: LEAD is a prospect, NOO is complete), then validated per definition: `number` → integer within `min`/`max`; `select` → one of `options`; `boolean` → boolean; `date` → `Y-m-d`; `image` → image file `jpg,jpeg,png,webp`, max 10240 KB; `text`/`textarea` → string, length within `min`/`max` (default max 255 / 2000). Errors use the key `attributes.<key>`. Values are stored as a snapshot in `registers.custom_attributes` and copied to `outlets.custom_attributes` on approval.
+
+`required` is only enforced for requests that support attributes: the app sends the `X-App-Version` header (or any `attributes[...]` value). A request without both, i.e. an older app release that cannot show the attributes, is validated as if every attribute were optional, so it keeps submitting as before. This applies to leads, NOOs and upgrades.
 
 Output `200`: `meta.message = "berhasil menambahkan LEAD " + nama_outlet`, `data = null`.
 
@@ -753,6 +758,10 @@ Input:
 | `photo` | yes | image file `jpg,jpeg,png`, max 10240 KB |
 
 Output `200`: `meta.message = "berhasil menambahkan Lead " + request nama_outlet`, `data = null`.
+
+| `attributes[<key>]` | per attribute | NOO custom attributes (`GET /api/register-attributes?register_id=<id>&type=NOO`) |
+
+Values stored while the register was a LEAD are kept and satisfy `required`; only missing NOO attributes must be sent. Sent values replace stored ones. Errors use `attributes.<key>`; the register stays LEAD when validation fails.
 
 Note: controller message uses `request->nama_outlet`, but `UpgradeLeadRequest` does not validate `nama_outlet`.
 
@@ -807,33 +816,45 @@ Output `200`: `meta.message = "berhasil update"`, `data = raw Register model`.
 
 Business rules: register must be `type = NOO`; already `APPROVED` or `REJECTED` registers cannot be rejected again.
 
-### `GET /api/divisions/{id}/register-fields`
+### `GET /api/register-attributes`
 
-Auth: required.
+Auth: required. Replaces the removed `GET /api/divisions/{id}/register-fields`.
+
+Custom register attributes configured inline on System Settings. Attributes from every level of the hierarchy (global → badan usaha → division → region → cluster) are merged by `key`; a more specific level overrides an inherited attribute, and an inactive override hides it.
 
 Query:
 
 | Field | Required | Rule |
 |---|---:|---|
-| `applies_to` | no | string, filters exact `applies_to` or `both` |
+| `register_id` | no | integer; a register visible to the user, its hierarchy replaces the four ids below (used for the LEAD → NOO upgrade) |
+| `badanusaha_id` | no | integer |
+| `divisi_id` | no | integer |
+| `region_id` | no | integer |
+| `cluster_id` | no | integer |
+| `type` | no | `LEAD` or `NOO` (default `NOO`); attributes `hidden` for the type are left out and `is_required` is resolved for it |
 
-Output `200`: this endpoint does not use the standard envelope. It returns:
+Output `200`: `meta.message = "berhasil"`, `data` ordered by `sort_order`:
 
 ```json
-{
-  "data": [
-    {
-      "id": "mixed",
-      "name": "mixed",
-      "label": "mixed",
-      "type": "mixed",
-      "options": "mixed",
-      "is_required": "mixed",
-      "applies_to": "mixed"
-    }
-  ]
-}
+[
+  {
+    "key": "lama_usaha",
+    "label": "Lama Usaha",
+    "type": "text | textarea | number | select | boolean | date | image",
+    "options": [],
+    "is_required": true,
+    "applies_to": "both",
+    "placeholder": null,
+    "helper_text": null,
+    "suffix": "tahun",
+    "min": 0,
+    "max": 100,
+    "sort_order": 1
+  }
+]
 ```
+
+`RegisterResource.custom_attributes` returns the stored values as `[{ key, label, type, value, suffix, display_value }]`; for `image`, `value` is the storage path and `display_value` the file URL.
 
 ## Master Data
 

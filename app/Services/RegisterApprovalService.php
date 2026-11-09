@@ -231,6 +231,7 @@ class RegisterApprovalService
             'latlong' => $register->latlong,
             'status_outlet' => 'MAINTAIN',
             'limit' => $register->limit,
+            'custom_attributes' => $register->custom_attributes,
         ];
     }
 }

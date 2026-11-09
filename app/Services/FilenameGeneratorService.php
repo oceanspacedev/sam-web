@@ -14,13 +14,13 @@ class FilenameGeneratorService
      * Format: {type}{date}{userId}{hash}{uuid}.{ext}
      * Example: vi241204123-a1b2c3-550e8400-e29b-41d4-a716-446655440000.jpg
      */
-    public function generate(UploadedFile $file, string $type, ?int $userId = null): string
+    public function generate(UploadedFile $file, string $type, ?int $userId = null, ?string $extension = null): string
     {
         $userId = $userId ?? Auth::id();
         $userId = $userId ?? 0;
         $date = $this->resolveDateStamp();
         [$hash, $uuid] = $this->generateIdentifiers();
-        $ext = strtolower($file->getClientOriginalExtension());
+        $ext = $this->safeExtension($file, $extension);
 
         // Get type prefix instead of full type name
         $typePrefix = self::getTypePrefix($type);
@@ -42,6 +42,7 @@ class FilenameGeneratorService
             'register-photo' => 'rp',
             'register-video' => 'rv',
             'register-ktp' => 'rk',
+            'register-attribute' => 'ra',
 
             // Outlet files
             'outlet-photo' => 'op',
@@ -120,11 +121,24 @@ class FilenameGeneratorService
 
         $typePrefix = self::getTypePrefix($type);
         [$hash, $uuid] = $this->generateIdentifiers();
-        $ext = strtolower($file->getClientOriginalExtension());
+        $ext = $this->safeExtension($file, $data['extension'] ?? null);
 
         $prefix = $customPrefix ? $customPrefix.'-' : '';
 
         return "{$prefix}{$typePrefix}{$date}{$userId}-{$hash}-{$uuid}.{$ext}";
+    }
+
+    /**
+     * Extension for the stored file, taken from its detected content type,
+     * never from the client-supplied name: a PNG named `x.html` must not be
+     * stored (and later served) as `.html`.
+     */
+    protected function safeExtension(UploadedFile $file, ?string $extension = null): string
+    {
+        $ext = $extension ?: $file->guessExtension();
+        $ext = strtolower((string) $ext);
+
+        return preg_match('/^[a-z0-9]{1,10}$/', $ext) === 1 ? $ext : 'bin';
     }
 
     protected function resolveDateStamp(): string

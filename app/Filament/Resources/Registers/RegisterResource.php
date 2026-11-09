@@ -16,6 +16,7 @@ use App\Services\RegisterApprovalService;
 use App\Support\FilamentOrganizationalScope;
 use App\Support\FilamentTableEagerLoad;
 use App\Support\OrganizationalHierarchyOptions;
+use App\Support\RegisterAttributeFormFields;
 use App\Support\StorageDisk;
 use Carbon\Carbon;
 use Filament\Actions\Action;
@@ -233,6 +234,7 @@ class RegisterResource extends Resource
                                         ->label('FL'),
                                 ])
                                 ->columns(2),
+                            RegisterAttributeFormFields::section(),
                         ])
                             ->columnSpan(['default' => 12, 'xl' => 8]),
                         Group::make([
@@ -699,6 +701,25 @@ class RegisterResource extends Resource
         return User::query()->whereKey($id)->value('nama_lengkap');
     }
 
+    public static function customAttributesHtml(Register $record): HtmlString
+    {
+        $rows = collect($record->presentedCustomAttributes())
+            ->map(function (array $item): string {
+                $label = e($item['label']);
+                $value = $item['type'] === 'image'
+                    ? '<a href="'.e($item['display_value']).'" target="_blank" class="text-primary-600 hover:underline">Lihat foto</a>'
+                    : e($item['display_value']);
+
+                return '<div class="flex justify-between gap-4 py-1.5 border-b border-gray-100 dark:border-white/5 last:border-0">'
+                    .'<dt class="text-sm text-gray-500 dark:text-gray-400">'.$label.'</dt>'
+                    .'<dd class="text-sm font-medium text-gray-950 dark:text-white text-right">'.$value.'</dd>'
+                    .'</div>';
+            })
+            ->implode('');
+
+        return new HtmlString('<dl class="w-full">'.$rows.'</dl>');
+    }
+
     public static function infolist(Schema $schema): Schema
     {
         return $schema
@@ -767,6 +788,14 @@ class RegisterResource extends Resource
                                         ->label('FL'),
                                 ])
                                 ->columns(2),
+                            Section::make('Atribut Tambahan')
+                                ->visible(fn (Register $record): bool => filled($record->custom_attributes))
+                                ->schema([
+                                    TextEntry::make('custom_attributes_view')
+                                        ->hiddenLabel()
+                                        ->state(fn (Register $record): HtmlString => self::customAttributesHtml($record))
+                                        ->html(),
+                                ]),
                         ])
                             ->columnSpan(['default' => 12, 'xl' => 8]),
                         Group::make([
@@ -801,9 +830,16 @@ class RegisterResource extends Resource
                                         ->label('Badan Usaha'),
                                     TextEntry::make('divisi.name')
                                         ->label('Divisi'),
-                                    TextEntry::make('divisionSetting.default_register_radius')
+                                    TextEntry::make('effective_register_radius')
                                         ->label('Radius Default')
-                                        ->formatStateUsing(fn ($state) => $state ? $state.' m' : '-')
+                                        // Effective radius from System Settings (the old `divisionSetting` relation does not exist).
+                                        ->state(fn (Register $record): int => app(\App\Services\SystemSettingResolver::class)->defaultRegisterRadiusForIds(
+                                            $record->badanusaha_id ? (int) $record->badanusaha_id : null,
+                                            $record->divisi_id ? (int) $record->divisi_id : null,
+                                            $record->region_id ? (int) $record->region_id : null,
+                                            $record->cluster_id ? (int) $record->cluster_id : null,
+                                        ))
+                                        ->formatStateUsing(fn ($state) => $state.' m')
                                         ->badge()
                                         ->color('primary'),
                                     TextEntry::make('region.name')
@@ -1043,41 +1079,7 @@ class RegisterResource extends Resource
             ->recordActions([
                 ViewAction::make(),
                 EditAction::make(),
-                Action::make('update_ktp')
-                    ->label('Update KTP')
-                    ->icon('heroicon-o-identification')
-                    ->color('primary')
-                    ->visible(fn ($record) => strtoupper((string) $record->type) === 'LEAD' && Gate::allows('Upgrade:Register'))
-                    ->form([
-                        TextInput::make('ktp_outlet')
-                            ->label('Nomor KTP Outlet')
-                            ->required()
-                            ->maxLength(255),
-                        FileUpload::make('poto_ktp')
-                            ->label('Foto KTP')
-                            ->image()
-                            ->disk(StorageDisk::default())
-                            ->fetchFileInformation(false)
-                            ->required()
-                            ->getUploadedFileNameForStorageUsing(function (UploadedFile $file) {
-                                $userId = Auth::id();
-                                $filenameGenerator = new FilenameGeneratorService;
-
-                                return $filenameGenerator->generate($file, 'register-ktp', $userId);
-                            }),
-                    ])
-                    ->action(function ($record, $data): void {
-                        $record->update([
-                            'ktp_outlet' => $data['ktp_outlet'],
-                            'poto_ktp' => $data['poto_ktp'],
-                            'type' => 'NOO',
-                        ]);
-
-                        Notification::make()
-                            ->title('KTP Updated')
-                            ->success()
-                            ->send();
-                    }),
+                self::updateKtpAction(),
                 Action::make('approve')
                     ->label('Approve')
                     ->icon('heroicon-o-check-circle')
@@ -1367,5 +1369,49 @@ class RegisterResource extends Resource
             'view' => ViewRegister::route('/{record}'),
             'edit' => EditRegister::route('/{record}/edit'),
         ];
+    }
+
+    /**
+     * LEAD → NOO upgrade from the admin panel (table and detail page). Asks
+     * for the KTP and for the custom attributes the NOO definition requires,
+     * prefilled with the values stored while the register was a LEAD.
+     */
+    public static function updateKtpAction(): Action
+    {
+        return Action::make('update_ktp')
+            ->label('Update KTP')
+            ->icon('heroicon-o-identification')
+            ->color('primary')
+            ->visible(fn ($record) => strtoupper((string) $record->type) === 'LEAD' && Gate::allows('Upgrade:Register'))
+            ->fillForm(fn (Register $record): array => RegisterAttributeFormFields::fillUpgradeData([
+                'ktp_outlet' => $record->ktp_outlet,
+            ], $record))
+            ->form(fn (Register $record): array => [
+                TextInput::make('ktp_outlet')
+                    ->label('Nomor KTP Outlet')
+                    ->required()
+                    ->maxLength(255),
+                FileUpload::make('poto_ktp')
+                    ->label('Foto KTP')
+                    ->image()
+                    ->disk(StorageDisk::default())
+                    ->fetchFileInformation(false)
+                    ->required()
+                    ->getUploadedFileNameForStorageUsing(fn (UploadedFile $file): string => (new FilenameGeneratorService)->generate($file, 'register-ktp', Auth::id())),
+                ...RegisterAttributeFormFields::upgradeSchema($record),
+            ])
+            ->action(function (Register $record, array $data): void {
+                $record->update([
+                    'ktp_outlet' => $data['ktp_outlet'],
+                    'poto_ktp' => $data['poto_ktp'],
+                    'custom_attributes' => RegisterAttributeFormFields::upgradeAttributes($data, $record),
+                    'type' => 'NOO',
+                ]);
+
+                Notification::make()
+                    ->title('KTP Updated')
+                    ->success()
+                    ->send();
+            });
     }
 }

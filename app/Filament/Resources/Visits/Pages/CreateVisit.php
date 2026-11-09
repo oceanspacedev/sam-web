@@ -8,4 +8,11 @@ use Filament\Resources\Pages\CreateRecord;
 class CreateVisit extends CreateRecord
 {
     protected static string $resource = VisitResource::class;
+
+    protected function mutateFormDataBeforeCreate(array $data): array
+    {
+        VisitResource::assertPlannedIsBackedByPlan($data);
+
+        return $data;
+    }
 }

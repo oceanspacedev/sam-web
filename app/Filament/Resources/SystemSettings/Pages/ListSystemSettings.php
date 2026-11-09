@@ -3,9 +3,17 @@
 namespace App\Filament\Resources\SystemSettings\Pages;
 
 use App\Filament\Resources\SystemSettings\SystemSettingResource;
-use Filament\Resources\Pages\ListRecords;
+use Filament\Actions\CreateAction;
+use Filament\Resources\Pages\ManageRecords;
 
-class ListSystemSettings extends ListRecords
+class ListSystemSettings extends ManageRecords
 {
     protected static string $resource = SystemSettingResource::class;
+
+    protected function getHeaderActions(): array
+    {
+        return [
+            SystemSettingResource::configureFormAction(CreateAction::make()),
+        ];
+    }
 }

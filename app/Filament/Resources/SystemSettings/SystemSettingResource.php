@@ -2,19 +2,38 @@
 
 namespace App\Filament\Resources\SystemSettings;
 
+use App\Models\RegisterAttribute;
 use App\Models\SystemSetting;
+use App\Services\RegisterAttributeService;
+use App\Services\SystemSettingResolver;
 use App\Support\OrganizationalHierarchyOptions;
-use Filament\Actions\CreateAction;
 use Filament\Actions\DeleteAction;
 use Filament\Actions\EditAction;
-use Filament\Forms;
+use Filament\Forms\Components\Repeater;
+use Filament\Forms\Components\Select;
+use Filament\Forms\Components\TagsInput;
+use Filament\Forms\Components\TextInput;
+use Filament\Forms\Components\Toggle;
 use Filament\Resources\Resource;
+use Filament\Schemas\Components\Section;
+use Filament\Schemas\Components\Utilities\Get;
+use Filament\Schemas\Components\Utilities\Set;
 use Filament\Schemas\Schema;
-use Filament\Tables;
+use Filament\Tables\Columns\TextColumn;
+use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Str;
 
+/**
+ * Rules per hierarchy level (Global → Badan Usaha → Divisi → Region →
+ * Cluster). An empty rule value follows the nearest level above; register
+ * attributes merge per key. See SystemSettingResolver.
+ *
+ * Layout follows the organization resources (Divisions, Regions, ...):
+ * manage page, flat form in a slide-over, plain table.
+ */
 class SystemSettingResource extends Resource
 {
     protected static ?string $model = SystemSetting::class;
@@ -25,244 +44,489 @@ class SystemSettingResource extends Resource
 
     protected static ?int $navigationSort = 5;
 
-    public static function getNavigationLabel(): string
-    {
-        return 'System Settings';
-    }
+    private const INHERIT = 'inherit';
 
-    public static function getModelLabel(): string
-    {
-        return 'System Setting';
-    }
+    /** System fallbacks used by the resolver when no level sets a value. */
+    private const FALLBACKS = SystemSetting::GLOBAL_DEFAULTS;
 
-    public static function getPluralModelLabel(): string
-    {
-        return 'System Settings';
-    }
+    // ------------------------------------------------------------------ form
 
     public static function form(Schema $schema): Schema
     {
+        $locked = fn (string $operation): bool => $operation === 'edit';
+        $depth = fn (Get $get): int => static::scopeDepth($get('scope_level'));
+
         return $schema
-            ->schema([
-                Forms\Components\Select::make('scope_level')
-                    ->label('Level Aturan')
-                    ->options(static::scopeOptionsForCurrentUser())
-                    ->default(function (): ?string {
-                        $allowedScopes = array_keys(static::scopeOptionsForCurrentUser());
-
-                        if ($allowedScopes === []) {
-                            return null;
-                        }
-
-                        if (in_array(SystemSetting::SCOPE_DIVISION, $allowedScopes, true)) {
-                            return SystemSetting::SCOPE_DIVISION;
-                        }
-
-                        return $allowedScopes[0];
-                    })
+            ->columns(1)
+            ->components([
+                Select::make('scope_level')
+                    ->label('Level')
+                    ->options(fn (string $operation): array => static::scopeOptionsForForm($operation))
                     ->required()
                     ->native(false)
                     ->live()
-                    ->afterStateUpdated(function ($state, callable $set): void {
-                        if ($state === SystemSetting::SCOPE_GLOBAL) {
-                            $set('badanusaha_id', null);
-                            $set('division_id', null);
-                            $set('region_id', null);
-                            $set('cluster_id', null);
+                    ->disabled($locked)
+                    ->default(function (): ?string {
+                        $allowed = array_keys(static::scopeOptionsForForm('create'));
 
-                            return;
-                        }
-
-                        if ($state === SystemSetting::SCOPE_BADANUSAHA) {
-                            $set('division_id', null);
-                            $set('region_id', null);
-                            $set('cluster_id', null);
-
-                            return;
-                        }
-
-                        if ($state === SystemSetting::SCOPE_DIVISION) {
-                            $set('region_id', null);
-                            $set('cluster_id', null);
-
-                            return;
-                        }
-
-                        if ($state === SystemSetting::SCOPE_REGION) {
-                            $set('cluster_id', null);
+                        return in_array(SystemSetting::SCOPE_DIVISION, $allowed, true) ? SystemSetting::SCOPE_DIVISION : ($allowed[0] ?? null);
+                    })
+                    ->afterStateUpdated(function ($state, Set $set): void {
+                        foreach (['badanusaha_id', 'division_id', 'region_id', 'cluster_id'] as $index => $field) {
+                            if ($index >= static::scopeDepth($state)) {
+                                $set($field, null);
+                            }
                         }
                     })
-                    ->helperText('Semakin spesifik level-nya, aturan akan override level di atasnya.'),
-                Forms\Components\Select::make('badanusaha_id')
+                    ->rules([
+                        fn (Get $get, ?SystemSetting $record): \Closure => function (string $attribute, $value, \Closure $fail) use ($get, $record): void {
+                            static::validateUniqueScope((string) $value, $get, $record, $fail);
+                        },
+                    ])
+                    ->helperText('Level yang lebih spesifik menimpa level di atasnya.'),
+                Select::make('badanusaha_id')
                     ->label('Badan Usaha')
+                    ->placeholder('Pilih badan usaha')
                     ->searchable()
                     ->options(fn (): array => OrganizationalHierarchyOptions::badanUsaha())
                     ->getSearchResultsUsing(fn (string $search): array => OrganizationalHierarchyOptions::searchBadanUsaha($search))
                     ->getOptionLabelUsing(fn ($value): ?string => OrganizationalHierarchyOptions::badanUsahaLabel($value))
-                    ->native(false)
-                    ->visible(fn (callable $get): bool => in_array($get('scope_level'), [
-                        SystemSetting::SCOPE_BADANUSAHA,
-                        SystemSetting::SCOPE_DIVISION,
-                        SystemSetting::SCOPE_REGION,
-                        SystemSetting::SCOPE_CLUSTER,
-                    ], true))
-                    ->required(fn (callable $get): bool => in_array($get('scope_level'), [
-                        SystemSetting::SCOPE_BADANUSAHA,
-                        SystemSetting::SCOPE_DIVISION,
-                        SystemSetting::SCOPE_REGION,
-                        SystemSetting::SCOPE_CLUSTER,
-                    ], true))
+                    ->disabled($locked)
+                    ->visible(fn (Get $get): bool => $depth($get) >= 1)
+                    ->required(fn (Get $get): bool => $depth($get) >= 1)
                     ->live()
-                    ->afterStateUpdated(function (callable $set): void {
+                    ->afterStateUpdated(function (Set $set): void {
                         $set('division_id', null);
                         $set('region_id', null);
                         $set('cluster_id', null);
                     }),
-                Forms\Components\Select::make('division_id')
-                    ->label('Division')
+                Select::make('division_id')
+                    ->label('Divisi')
+                    ->placeholder('Pilih divisi')
                     ->searchable()
-                    ->options(fn (callable $get): array => OrganizationalHierarchyOptions::division($get('badanusaha_id')))
-                    ->getSearchResultsUsing(fn (string $search, callable $get): array => OrganizationalHierarchyOptions::searchDivision($search, $get('badanusaha_id')))
+                    ->options(fn (Get $get): array => OrganizationalHierarchyOptions::division($get('badanusaha_id')))
+                    ->getSearchResultsUsing(fn (string $search, Get $get): array => OrganizationalHierarchyOptions::searchDivision($search, $get('badanusaha_id')))
                     ->getOptionLabelUsing(fn ($value): ?string => OrganizationalHierarchyOptions::divisionLabel($value))
-                    ->native(false)
-                    ->visible(fn (callable $get): bool => in_array($get('scope_level'), [
-                        SystemSetting::SCOPE_DIVISION,
-                        SystemSetting::SCOPE_REGION,
-                        SystemSetting::SCOPE_CLUSTER,
-                    ], true))
-                    ->required(fn (callable $get): bool => in_array($get('scope_level'), [
-                        SystemSetting::SCOPE_DIVISION,
-                        SystemSetting::SCOPE_REGION,
-                        SystemSetting::SCOPE_CLUSTER,
-                    ], true))
+                    ->disabled($locked)
+                    ->visible(fn (Get $get): bool => $depth($get) >= 2)
+                    ->required(fn (Get $get): bool => $depth($get) >= 2)
                     ->live()
-                    ->afterStateUpdated(function (callable $set): void {
+                    ->afterStateUpdated(function (Set $set): void {
                         $set('region_id', null);
                         $set('cluster_id', null);
                     }),
-                Forms\Components\Select::make('region_id')
+                Select::make('region_id')
                     ->label('Region')
+                    ->placeholder('Pilih region')
                     ->searchable()
-                    ->options(fn (callable $get): array => OrganizationalHierarchyOptions::region($get('division_id')))
-                    ->getSearchResultsUsing(fn (string $search, callable $get): array => OrganizationalHierarchyOptions::searchRegion($search, $get('division_id')))
+                    ->options(fn (Get $get): array => OrganizationalHierarchyOptions::region($get('division_id')))
+                    ->getSearchResultsUsing(fn (string $search, Get $get): array => OrganizationalHierarchyOptions::searchRegion($search, $get('division_id')))
                     ->getOptionLabelUsing(fn ($value): ?string => OrganizationalHierarchyOptions::regionLabel($value))
-                    ->native(false)
-                    ->visible(fn (callable $get): bool => in_array($get('scope_level'), [
-                        SystemSetting::SCOPE_REGION,
-                        SystemSetting::SCOPE_CLUSTER,
-                    ], true))
-                    ->required(fn (callable $get): bool => in_array($get('scope_level'), [
-                        SystemSetting::SCOPE_REGION,
-                        SystemSetting::SCOPE_CLUSTER,
-                    ], true))
+                    ->disabled($locked)
+                    ->visible(fn (Get $get): bool => $depth($get) >= 3)
+                    ->required(fn (Get $get): bool => $depth($get) >= 3)
                     ->live()
-                    ->afterStateUpdated(function (callable $set): void {
-                        $set('cluster_id', null);
-                    }),
-                Forms\Components\Select::make('cluster_id')
+                    ->afterStateUpdated(fn (Set $set) => $set('cluster_id', null)),
+                Select::make('cluster_id')
                     ->label('Cluster')
+                    ->placeholder('Pilih cluster')
                     ->searchable()
-                    ->options(fn (callable $get): array => OrganizationalHierarchyOptions::cluster($get('region_id')))
-                    ->getSearchResultsUsing(fn (string $search, callable $get): array => OrganizationalHierarchyOptions::searchCluster($search, $get('region_id')))
+                    ->options(fn (Get $get): array => OrganizationalHierarchyOptions::cluster($get('region_id')))
+                    ->getSearchResultsUsing(fn (string $search, Get $get): array => OrganizationalHierarchyOptions::searchCluster($search, $get('region_id')))
                     ->getOptionLabelUsing(fn ($value): ?string => OrganizationalHierarchyOptions::clusterLabel($value))
+                    ->disabled($locked)
+                    ->visible(fn (Get $get): bool => $depth($get) >= 4)
+                    ->required(fn (Get $get): bool => $depth($get) >= 4)
+                    ->live(),
+                Select::make('allow_register_visit')
+                    ->label('Visit & plan visit ke LEAD/NOO')
+                    ->options(fn (Get $get): array => static::isGlobal($get)
+                        ? ['1' => 'Diizinkan', '0' => 'Tidak diizinkan']
+                        : [self::INHERIT => 'Ikuti level di atas', '1' => 'Diizinkan', '0' => 'Tidak diizinkan'])
+                    ->required()
                     ->native(false)
-                    ->visible(fn (callable $get): bool => $get('scope_level') === SystemSetting::SCOPE_CLUSTER)
-                    ->required(fn (callable $get): bool => $get('scope_level') === SystemSetting::SCOPE_CLUSTER),
-                Forms\Components\Toggle::make('allow_register_visit')
-                    ->label('Izinkan Visit/Plan Visit ke LEAD/NOO')
-                    ->default(false)
-                    ->onColor('success')
-                    ->offColor('gray')
-                    ->inline(false),
-                Forms\Components\TextInput::make('plan_visit_min_days')
-                    ->label('Minimal Hari Plan Visit')
-                    ->numeric()
-                    ->default(3)
+                    ->live()
+                    // Also runs over the create default, so the 'inherit'
+                    // string itself must stay 'inherit' (not cast to true).
+                    ->formatStateUsing(fn ($state): string => match (true) {
+                        $state === null, $state === self::INHERIT, $state === '' => self::INHERIT,
+                        $state === '0', $state === 0, $state === false => '0',
+                        default => (bool) $state ? '1' : '0',
+                    })
+                    ->default(fn (Get $get): string => static::isGlobal($get) ? '0' : self::INHERIT)
+                    ->helperText(fn (Get $get): ?string => static::inheritHint($get, 'allow_register_visit')),
+                static::ruleNumber('plan_visit_min_days', 'Minimal hari plan visit', 'hari')
                     ->minValue(0)
-                    ->helperText('Contoh: 3 berarti plan visit minimal H+3 dari hari ini.')
-                    ->suffix('hari'),
-                Forms\Components\TextInput::make('default_register_radius')
-                    ->label('Radius Default Register (meter)')
-                    ->numeric()
-                    ->default(100)
-                    ->minValue(1)
-                    ->suffix('m'),
-            ])
-            ->columns(1);
+                    ->maxValue(255),
+                static::ruleNumber('default_register_radius', 'Radius default register', 'm')
+                    ->minValue(1),
+                static::registerAttributesRepeater(),
+            ]);
     }
+
+    /**
+     * Empty = follow the level above (not allowed on Global).
+     */
+    protected static function ruleNumber(string $field, string $label, string $suffix): TextInput
+    {
+        return TextInput::make($field)
+            ->label($label)
+            ->numeric()
+            ->integer()
+            ->suffix($suffix)
+            ->live(onBlur: true)
+            ->required(fn (Get $get): bool => static::isGlobal($get))
+            ->default(fn (Get $get) => static::isGlobal($get) ? self::FALLBACKS[$field] : null)
+            ->placeholder(fn (Get $get): ?string => static::isGlobal($get)
+                ? null
+                : 'Ikuti level di atas ('.static::formatRuleValue($field, static::inheritedValue($get, $field) ?? self::FALLBACKS[$field]).')')
+            ->helperText(fn (Get $get): ?string => static::inheritHint($get, $field));
+    }
+
+    public static function registerAttributesRepeater(): Repeater
+    {
+        $typed = fn (array $types): \Closure => fn (Get $get): bool => in_array($get('type'), $types, true);
+
+        return Repeater::make('registerAttributes')
+            ->label('Atribut register')
+            ->helperText(fn (Get $get): ?string => static::inheritedAttributesHint($get))
+            ->relationship()
+            ->orderColumn('sort_order')
+            ->reorderable()
+            ->collapsible()
+            ->collapsed(fn (string $operation): bool => $operation === 'edit')
+            ->defaultItems(0)
+            ->addActionLabel('Tambah atribut')
+            ->itemLabel(fn (array $state): ?string => filled($state['label'] ?? null)
+                ? $state['label'].(($state['is_active'] ?? true) ? '' : ' (nonaktif)')
+                : null)
+            ->schema([
+                TextInput::make('label')
+                    ->label('Nama')
+                    ->placeholder('Contoh: Lama Usaha')
+                    ->required()
+                    ->maxLength(255)
+                    ->live(onBlur: true)
+                    ->afterStateUpdated(function (?string $state, Get $get, Set $set): void {
+                        if (blank($get('key')) && filled($state)) {
+                            $set('key', Str::of($state)->lower()->snake()->replaceMatches('/[^a-z0-9_]/', '')->limit(64, '')->toString());
+                        }
+                    }),
+                TextInput::make('key')
+                    ->label('Kode')
+                    ->helperText('Nama field di API. Samakan dengan atribut level di atas untuk menimpanya.')
+                    ->required()
+                    ->maxLength(64)
+                    ->regex('/^[a-z][a-z0-9_]*$/')
+                    ->distinct(),
+                Select::make('type')
+                    ->label('Tipe')
+                    ->options(RegisterAttribute::typeOptions())
+                    ->default(RegisterAttribute::TYPE_TEXT)
+                    ->required()
+                    ->native(false)
+                    ->live(),
+                TagsInput::make('options')
+                    ->label('Pilihan')
+                    ->placeholder('Ketik lalu Enter')
+                    ->visible($typed([RegisterAttribute::TYPE_SELECT]))
+                    ->required($typed([RegisterAttribute::TYPE_SELECT])),
+                Select::make('lead_requirement')
+                    ->label('Saat LEAD')
+                    ->options(RegisterAttribute::requirementOptions())
+                    ->default(RegisterAttribute::REQUIREMENT_OPTIONAL)
+                    ->required()
+                    ->native(false),
+                Select::make('noo_requirement')
+                    ->label('Saat NOO')
+                    ->options(RegisterAttribute::requirementOptions())
+                    ->default(RegisterAttribute::REQUIREMENT_REQUIRED)
+                    ->required()
+                    ->native(false)
+                    ->helperText('Juga diminta saat LEAD di-upgrade ke NOO.'),
+                Section::make('Lainnya')
+                    ->compact()
+                    ->collapsible()
+                    ->collapsed()
+                    ->schema([
+                        TextInput::make('min_value')
+                            ->label(fn (Get $get): string => $get('type') === RegisterAttribute::TYPE_NUMBER ? 'Nilai minimal' : 'Panjang minimal')
+                            ->numeric()
+                            ->visible($typed([RegisterAttribute::TYPE_NUMBER, RegisterAttribute::TYPE_TEXT, RegisterAttribute::TYPE_TEXTAREA])),
+                        TextInput::make('max_value')
+                            ->label(fn (Get $get): string => $get('type') === RegisterAttribute::TYPE_NUMBER ? 'Nilai maksimal' : 'Panjang maksimal')
+                            ->numeric()
+                            // Compared only when a minimum is set (gte against an empty field always fails).
+                            ->rules([
+                                fn (Get $get): \Closure => function (string $attribute, $value, \Closure $fail) use ($get): void {
+                                    $min = $get('min_value');
+                                    if (filled($min) && filled($value) && (float) $value < (float) $min) {
+                                        $fail('Nilai maksimal harus lebih besar atau sama dengan nilai minimal.');
+                                    }
+                                },
+                            ])
+                            ->visible($typed([RegisterAttribute::TYPE_NUMBER, RegisterAttribute::TYPE_TEXT, RegisterAttribute::TYPE_TEXTAREA])),
+                        TextInput::make('suffix')
+                            ->label('Satuan')
+                            ->placeholder('Contoh: tahun')
+                            ->maxLength(32)
+                            ->visible($typed([RegisterAttribute::TYPE_NUMBER, RegisterAttribute::TYPE_TEXT])),
+                        TextInput::make('placeholder')
+                            ->label('Placeholder')
+                            ->maxLength(255)
+                            ->visible($typed([RegisterAttribute::TYPE_NUMBER, RegisterAttribute::TYPE_TEXT, RegisterAttribute::TYPE_TEXTAREA])),
+                        TextInput::make('helper_text')
+                            ->label('Petunjuk')
+                            ->maxLength(255),
+                    ]),
+                Toggle::make('is_active')
+                    ->label('Aktif')
+                    ->default(true),
+            ]);
+    }
+
+    /**
+     * Form data → columns: "inherit" and empty numbers become NULL (follow the level above).
+     *
+     * @param  array<string, mixed>  $data
+     * @return array<string, mixed>
+     */
+    public static function normalizeRuleData(array $data, ?SystemSetting $record = null): array
+    {
+        if (array_key_exists('allow_register_visit', $data)) {
+            $allow = $data['allow_register_visit'];
+            $data['allow_register_visit'] = ($allow === self::INHERIT || $allow === null || $allow === '')
+                ? null
+                : (bool) (int) $allow;
+        }
+
+        foreach (['plan_visit_min_days', 'default_register_radius'] as $field) {
+            if (array_key_exists($field, $data)) {
+                $data[$field] = filled($data[$field]) ? (int) $data[$field] : null;
+            }
+        }
+
+        return $data;
+    }
+
+    protected static function validateUniqueScope(string $level, Get $get, ?SystemSetting $record, \Closure $fail): void
+    {
+        $column = match ($level) {
+            SystemSetting::SCOPE_BADANUSAHA => 'badanusaha_id',
+            SystemSetting::SCOPE_DIVISION => 'division_id',
+            SystemSetting::SCOPE_REGION => 'region_id',
+            SystemSetting::SCOPE_CLUSTER => 'cluster_id',
+            default => null,
+        };
+
+        $query = SystemSetting::query()
+            ->where('scope_level', $level)
+            ->when($record, fn (Builder $query) => $query->whereKeyNot($record->getKey()));
+
+        if ($column) {
+            if (blank($get($column))) {
+                return;
+            }
+            $query->where($column, $get($column));
+        }
+
+        if ($existing = $query->first()) {
+            $fail('Aturan untuk '.SystemSettingResolver::scopeLabel($existing).' sudah ada. Ubah aturan tersebut.');
+        }
+    }
+
+    // --------------------------------------------------------- form helpers
+
+    protected static function isGlobal(Get $get): bool
+    {
+        return $get('scope_level') === SystemSetting::SCOPE_GLOBAL;
+    }
+
+    protected static function scopeDepth(?string $scope): int
+    {
+        return match ($scope) {
+            SystemSetting::SCOPE_BADANUSAHA => 1,
+            SystemSetting::SCOPE_DIVISION => 2,
+            SystemSetting::SCOPE_REGION => 3,
+            SystemSetting::SCOPE_CLUSTER => 4,
+            default => 0,
+        };
+    }
+
+    /**
+     * @return array{0: ?string, 1: ?int, 2: ?int, 3: ?int, 4: ?int}
+     */
+    protected static function scopeFromForm(Get $get): array
+    {
+        $id = fn (string $field): ?int => filled($get($field)) ? (int) $get($field) : null;
+
+        return [$get('scope_level'), $id('badanusaha_id'), $id('division_id'), $id('region_id'), $id('cluster_id')];
+    }
+
+    protected static function inheritedValue(Get $get, string $field): mixed
+    {
+        return app(SystemSettingResolver::class)->inheritedFieldFor($field, ...static::scopeFromForm($get))['value'] ?? null;
+    }
+
+    /**
+     * "Level di atas: Diizinkan (Divisi ORAIMO)" — shown under each rule except on Global.
+     */
+    protected static function inheritHint(Get $get, string $field): ?string
+    {
+        if (static::isGlobal($get) || blank($get('scope_level'))) {
+            return null;
+        }
+
+        $inherited = app(SystemSettingResolver::class)->inheritedFieldFor($field, ...static::scopeFromForm($get));
+
+        return 'Level di atas: '.static::formatRuleValue($field, $inherited['value'] ?? self::FALLBACKS[$field])
+            .' ('.SystemSettingResolver::scopeLabel($inherited['source'] ?? null).')';
+    }
+
+    protected static function inheritedAttributesHint(Get $get): ?string
+    {
+        [$scope, $bu, $div, $reg, $clu] = static::scopeFromForm($get);
+
+        if (! $scope || $scope === SystemSetting::SCOPE_GLOBAL) {
+            return 'Field tambahan di form register mobile.';
+        }
+
+        $labels = app(RegisterAttributeService::class)
+            ->inheritedForScope($scope, $bu, $div, $reg, $clu)
+            ->filter(fn (array $item) => $item['attribute']->is_active)
+            ->map(fn (array $item) => $item['attribute']->label)
+            ->values();
+
+        return $labels->isEmpty()
+            ? 'Field tambahan di form register mobile.'
+            : 'Sudah berlaku dari level di atas: '.$labels->implode(', ').'.';
+    }
+
+    public static function formatRuleValue(string $field, mixed $value): string
+    {
+        return match ($field) {
+            'allow_register_visit' => $value ? 'Diizinkan' : 'Tidak diizinkan',
+            'plan_visit_min_days' => $value.' hari',
+            'default_register_radius' => $value.' m',
+            default => (string) $value,
+        };
+    }
+
+    // ----------------------------------------------------------------- table
 
     public static function table(Table $table): Table
     {
+        $inherited = fn ($state): bool => $state === null;
+
         return $table
+            ->modifyQueryUsing(fn (Builder $query) => $query
+                ->withCount('registerAttributes')
+                ->orderByRaw("CASE scope_level WHEN 'global' THEN 0 WHEN 'badanusaha' THEN 1 WHEN 'division' THEN 2 WHEN 'region' THEN 3 ELSE 4 END")
+                ->orderBy('badanusaha_id')
+                ->orderBy('division_id')
+                ->orderBy('region_id')
+                ->orderBy('cluster_id'))
             ->columns([
-                Tables\Columns\TextColumn::make('scope_level')
+                TextColumn::make('scope_level')
                     ->label('Level')
-                    ->badge()
-                    ->formatStateUsing(fn (?string $state): string => static::scopeOptions()[$state] ?? strtoupper((string) $state))
-                    ->sortable(),
-                Tables\Columns\TextColumn::make('badanusaha.name')
+                    ->formatStateUsing(fn (?string $state): string => static::scopeOptions()[$state] ?? (string) $state)
+                    ->weight('bold'),
+                TextColumn::make('target')
+                    ->label('Berlaku untuk')
+                    ->state(fn (SystemSetting $record): string => static::targetName($record))
+                    ->searchable(query: fn (Builder $query, string $search): Builder => $query->where(function (Builder $query) use ($search): void {
+                        foreach (['badanusaha', 'division', 'region', 'cluster'] as $relation) {
+                            $query->orWhereHas($relation, fn (Builder $q) => $q->where('name', 'like', "%{$search}%"));
+                        }
+                    })),
+                TextColumn::make('badanusaha.name')
                     ->label('Badan Usaha')
+                    ->badge()
+                    ->color('primary')
                     ->placeholder('-')
-                    ->searchable(),
-                Tables\Columns\TextColumn::make('division.name')
-                    ->label('Division')
-                    ->placeholder('-')
-                    ->searchable(),
-                Tables\Columns\TextColumn::make('region.name')
-                    ->label('Region')
-                    ->placeholder('-')
-                    ->searchable(),
-                Tables\Columns\TextColumn::make('cluster.name')
-                    ->label('Cluster')
-                    ->placeholder('-')
-                    ->searchable(),
-                Tables\Columns\IconColumn::make('allow_register_visit')
-                    ->label('Visit/Plan Register')
-                    ->boolean()
-                    ->trueIcon('heroicon-o-check-circle')
-                    ->falseIcon('heroicon-o-x-circle')
-                    ->trueColor('success')
-                    ->falseColor('gray')
-                    ->alignCenter(),
-                Tables\Columns\TextColumn::make('plan_visit_min_days')
-                    ->label('Min Plan')
-                    ->formatStateUsing(fn ($state) => (int) $state.' hari')
+                    ->toggleable(isToggledHiddenByDefault: true),
+                TextColumn::make('allow_register_visit')
+                    ->label('Visit LEAD/NOO')
+                    ->state(fn (SystemSetting $record) => $record->allow_register_visit)
+                    ->formatStateUsing(fn ($state): string => $state ? 'Diizinkan' : 'Tidak')
+                    ->placeholder('Ikuti level di atas')
+                    ->color(fn ($state): ?string => $inherited($state) ? 'gray' : null),
+                TextColumn::make('plan_visit_min_days')
+                    ->label('Min. plan visit')
+                    ->formatStateUsing(fn ($state): string => $state.' hari')
+                    ->placeholder('Ikuti level di atas'),
+                TextColumn::make('default_register_radius')
+                    ->label('Radius')
+                    ->formatStateUsing(fn ($state): string => $state.' m')
+                    ->placeholder('Ikuti level di atas'),
+                TextColumn::make('register_attributes_count')
+                    ->label('Atribut')
                     ->badge()
                     ->color('warning'),
-                Tables\Columns\TextColumn::make('default_register_radius')
-                    ->label('Radius')
-                    ->formatStateUsing(fn ($state) => (int) $state.' m')
-                    ->badge()
-                    ->color('primary'),
+                TextColumn::make('updated_at')
+                    ->date('d M Y')
+                    ->toggleable(isToggledHiddenByDefault: true),
             ])
-            ->defaultSort('updated_at', 'desc')
+            ->paginationPageOptions([10, 25, 50])
+            ->defaultPaginationPageOption(10)
             ->deferLoading()
             ->filters([
-                Tables\Filters\SelectFilter::make('scope_level')
+                SelectFilter::make('scope_level')
                     ->label('Level')
                     ->options(static::scopeOptions()),
-                Tables\Filters\TernaryFilter::make('allow_register_visit')
-                    ->label('Izinkan Visit/Plan Visit Register')
-                    ->placeholder('Semua')
-                    ->trueLabel('Ya')
-                    ->falseLabel('Tidak'),
-            ])
-            ->headerActions([
-                CreateAction::make()
-                    ->label('Buat Setting')
-                    ->slideOver()
-                    ->modalWidth('md'),
             ])
             ->recordActions([
-                EditAction::make()
-                    ->slideOver()
-                    ->modalWidth('md'),
+                static::configureFormAction(EditAction::make()),
                 DeleteAction::make()
-                    ->requiresConfirmation(),
-            ])
-            ->emptyStateHeading('Belum ada system setting')
-            ->emptyStateDescription('Buat aturan global atau hierarkis untuk Visit, Plan Visit, dan batas minimal plan visit')
-            ->emptyStateIcon('heroicon-o-cog-6-tooth');
+                    ->requiresConfirmation()
+                    ->modalHeading('Hapus System Setting')
+                    ->modalDescription(fn (SystemSetting $record): string => static::deleteDescription($record)),
+            ]);
+    }
+
+    /**
+     * Shared by the page's create action and the table's edit action.
+     */
+    public static function configureFormAction(\Filament\Actions\CreateAction|EditAction $action): \Filament\Actions\CreateAction|EditAction
+    {
+        return $action
+            ->slideOver()
+            ->modalWidth('md')
+            ->mutateDataUsing(fn (array $data, ?SystemSetting $record = null): array => static::normalizeRuleData($data, $record));
+    }
+
+    protected static function targetName(SystemSetting $record): string
+    {
+        return match ($record->scope_level) {
+            SystemSetting::SCOPE_CLUSTER => $record->cluster?->name ?? '-',
+            SystemSetting::SCOPE_REGION => $record->region?->name ?? '-',
+            SystemSetting::SCOPE_DIVISION => $record->division?->name ?? '-',
+            SystemSetting::SCOPE_BADANUSAHA => $record->badanusaha?->name ?? '-',
+            default => 'Semua',
+        };
+    }
+
+    protected static function deleteDescription(SystemSetting $record): string
+    {
+        if ($record->scope_level === SystemSetting::SCOPE_GLOBAL) {
+            return 'Aturan Global dan atributnya akan dihapus. Level tanpa aturan sendiri akan memakai bawaan sistem: visit LEAD/NOO tidak diizinkan, minimal 3 hari, radius 100 m.';
+        }
+
+        return 'Aturan '.SystemSettingResolver::scopeLabel($record).' dan atributnya akan dihapus. Level ini akan kembali mengikuti level di atasnya.';
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    protected static function scopeOptionsForForm(string $operation): array
+    {
+        $options = static::scopeOptionsForCurrentUser();
+
+        if ($operation === 'create' && SystemSetting::query()->where('scope_level', SystemSetting::SCOPE_GLOBAL)->exists()) {
+            unset($options[SystemSetting::SCOPE_GLOBAL]);
+        }
+
+        return $options;
     }
 
     public static function getEloquentQuery(): Builder
@@ -341,7 +605,7 @@ class SystemSettingResource extends Resource
         return [
             SystemSetting::SCOPE_GLOBAL => 'Global',
             SystemSetting::SCOPE_BADANUSAHA => 'Badan Usaha',
-            SystemSetting::SCOPE_DIVISION => 'Division',
+            SystemSetting::SCOPE_DIVISION => 'Divisi',
             SystemSetting::SCOPE_REGION => 'Region',
             SystemSetting::SCOPE_CLUSTER => 'Cluster',
         ];

@@ -76,6 +76,18 @@ class SystemSettingFactory extends Factory
         ]);
     }
 
+    /**
+     * Every rule value follows the parent level.
+     */
+    public function inheriting(): static
+    {
+        return $this->state(fn (array $attributes) => [
+            'allow_register_visit' => null,
+            'default_register_radius' => null,
+            'plan_visit_min_days' => null,
+        ]);
+    }
+
     public function allowRegisterVisit(bool $allowed = true): static
     {
         return $this->state(fn (array $attributes) => [

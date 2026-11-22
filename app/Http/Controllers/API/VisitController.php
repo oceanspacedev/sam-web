@@ -20,6 +20,7 @@ use App\Support\PlanVisitMatcher;
 use Carbon\Carbon;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Relations\MorphTo;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
@@ -74,15 +75,7 @@ class VisitController extends Controller
                 'user:id,nama_lengkap,role_id',
             ]
             : [
-                'visitable.badanusaha',
-                'visitable.region',
-                'visitable.divisi',
-                'visitable.cluster',
-                'user.badanUsahas',
-                'user.regions',
-                'user.divisis',
-                'user.clusters',
-                'user.role',
+                ...$this->detailRelations(),
             ];
 
         // Get user's organizational assignments
@@ -222,15 +215,7 @@ class VisitController extends Controller
             'visitable:id,kode_outlet,nama_outlet',
             'user:id,nama_lengkap,role_id',
         ] : [
-            'visitable.badanusaha',
-            'visitable.region',
-            'visitable.divisi',
-            'visitable.cluster',
-            'user.badanUsahas',
-            'user.regions',
-            'user.divisis',
-            'user.clusters',
-            'user.role',
+            ...$this->detailRelations(),
         ])->where('user_id', Auth::id());
 
         if ($compact) {
@@ -321,6 +306,38 @@ class VisitController extends Controller
         ]);
     }
 
+    /**
+     * Relations the full VisitResource renders. The target is polymorphic,
+     * so its nested relations are loaded per type: an outlet and a register
+     * both carry the hierarchy, a register also the users that created,
+     * rejected, confirmed and approved it (RegisterResource shows their
+     * names). Without them each register target cost four extra queries.
+     *
+     * @return array<int|string, mixed>
+     */
+    private function detailRelations(): array
+    {
+        $hierarchy = ['badanusaha', 'region', 'divisi', 'cluster'];
+
+        return [
+            'visitable' => fn (MorphTo $morphTo) => $morphTo->morphWith([
+                Outlet::class => $hierarchy,
+                Register::class => [
+                    ...$hierarchy,
+                    'createdBy:id,nama_lengkap',
+                    'rejectedBy:id,nama_lengkap',
+                    'confirmedBy:id,nama_lengkap',
+                    'approvedBy:id,nama_lengkap',
+                ],
+            ]),
+            'user.badanUsahas',
+            'user.regions',
+            'user.divisis',
+            'user.clusters',
+            'user.role',
+        ];
+    }
+
     public function show(Request $request, int $id)
     {
         $user = Auth::user();
@@ -330,15 +347,7 @@ class VisitController extends Controller
         }
 
         $visitQuery = Visit::with([
-            'visitable.badanusaha',
-            'visitable.region',
-            'visitable.divisi',
-            'visitable.cluster',
-            'user.badanUsahas',
-            'user.regions',
-            'user.divisis',
-            'user.clusters',
-            'user.role',
+            ...$this->detailRelations(),
         ])
             ->whereKey($id);
 

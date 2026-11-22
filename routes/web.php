@@ -38,6 +38,8 @@ Route::get('storage/{path}', ArchivedStorageController::class)
     ->name('storage.archive.public');
 
 Route::view('/privacy-policy', 'privacy-policy');
+Route::view('/support', 'support')->name('support');
+Route::redirect('/bantuan', '/support');
 
 Route::get('/phone-login', PhoneLogin::class)
     ->middleware([

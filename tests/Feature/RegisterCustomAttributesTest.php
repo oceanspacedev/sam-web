@@ -417,3 +417,56 @@ test('a maximum without a minimum can be saved in system settings', function () 
 
     $create(['min_value' => 30, 'max_value' => 20])->assertHasFormErrors();
 });
+
+test('upgrade keeps stored values that no longer fit their definition and their images', function () {
+    RegisterAttribute::query()->delete();
+    $this->global->registerAttributes()->createMany([
+        ['key' => 'status_bangunan', 'label' => 'Status Bangunan', 'type' => 'select', 'options' => ['Milik Pribadi', 'Sewa'], 'lead_requirement' => 'optional', 'noo_requirement' => 'optional', 'sort_order' => 1],
+        ['key' => 'foto_toko', 'label' => 'Foto Toko', 'type' => 'text', 'lead_requirement' => 'optional', 'noo_requirement' => 'optional', 'sort_order' => 2],
+    ]);
+
+    $disk = app(\App\Services\FileUploadService::class)->disk();
+    Storage::disk($disk)->put('old-foto.jpg', 'image');
+    $stored = [
+        'status_bangunan' => ['label' => 'Status Bangunan', 'type' => 'text', 'value' => 'Kontrak'],
+        'foto_toko' => ['label' => 'Foto Toko', 'type' => 'image', 'value' => 'old-foto.jpg'],
+    ];
+    $lead = Register::factory()->create([
+        'type' => 'LEAD',
+        'badanusaha_id' => $this->bu->id, 'divisi_id' => $this->div->id, 'region_id' => $this->reg->id, 'cluster_id' => $this->clus->id,
+        'created_by_id' => $this->user->id, 'tm_id' => $this->user->id,
+        'custom_attributes' => $stored,
+    ]);
+
+    $this->actingAs($this->user, 'sanctum')->patch(
+        "/api/registers/{$lead->id}/upgrade",
+        ['noktp' => '3201000000000001', 'photo' => UploadedFile::fake()->image('fotoktp.jpg')],
+        ['Accept' => 'application/json', 'X-App-Version' => '2.0.0'],
+    )->assertOk();
+
+    expect($lead->refresh()->type)->toBe('NOO')
+        ->and($lead->custom_attributes)->toBe($stored);
+    Storage::disk($disk)->assertExists('old-foto.jpg');
+});
+
+test('upgrade requires a required attribute whose stored value no longer fits, then replaces it', function () {
+    RegisterAttribute::query()->delete();
+    $this->global->registerAttributes()->create(['key' => 'status_bangunan', 'label' => 'Status Bangunan', 'type' => 'select', 'options' => ['Milik Pribadi', 'Sewa'], 'lead_requirement' => 'optional', 'noo_requirement' => 'required', 'sort_order' => 1]);
+    $lead = Register::factory()->create([
+        'type' => 'LEAD',
+        'badanusaha_id' => $this->bu->id, 'divisi_id' => $this->div->id, 'region_id' => $this->reg->id, 'cluster_id' => $this->clus->id,
+        'created_by_id' => $this->user->id, 'tm_id' => $this->user->id,
+        'custom_attributes' => ['status_bangunan' => ['label' => 'Status Bangunan', 'type' => 'select', 'value' => 'Kontrak']],
+    ]);
+
+    $upgrade = fn (array $attributes) => $this->actingAs($this->user, 'sanctum')->patch(
+        "/api/registers/{$lead->id}/upgrade",
+        ['noktp' => '3201000000000001', 'photo' => UploadedFile::fake()->image('fotoktp.jpg'), 'attributes' => $attributes],
+        ['Accept' => 'application/json', 'X-App-Version' => '2.0.0'],
+    );
+
+    $upgrade([])->assertStatus(422)->assertJsonValidationErrors(['attributes.status_bangunan']);
+    $upgrade(['status_bangunan' => 'Sewa'])->assertOk();
+
+    expect($lead->refresh()->custom_attributes['status_bangunan']['value'])->toBe('Sewa');
+});

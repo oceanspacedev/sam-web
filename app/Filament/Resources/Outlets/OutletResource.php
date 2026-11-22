@@ -10,6 +10,7 @@ use App\Filament\Resources\Outlets\Pages\ViewOutlet;
 use App\Filament\Resources\Outlets\RelationManagers\ChangeArchivesRelationManager;
 use App\Models\Outlet;
 use App\Services\FilenameGeneratorService;
+use App\Support\CustomAttributeEntries;
 use App\Support\FilamentOrganizationalScope;
 use App\Support\FilamentTableEagerLoad;
 use App\Support\OrganizationalHierarchyOptions;
@@ -353,6 +354,9 @@ class OutletResource extends Resource
                                             ->html(),
                                     ]),
                                 ]),
+                            Section::make('Atribut Tambahan')
+                                ->visible(fn (Outlet $record): bool => $record->presentedCustomAttributes() !== [])
+                                ->schema(fn (?Outlet $record): array => CustomAttributeEntries::infolist($record?->presentedCustomAttributes() ?? [])),
                         ])
                             ->columnSpan(['default' => 12, 'xl' => 8]),
                         Group::make([
@@ -488,6 +492,15 @@ class OutletResource extends Resource
                     ->url(fn (?string $state): ?string => filled($state) ? StorageDisk::url($state) : null, shouldOpenInNewTab: true)
                     ->color('primary')
                     ->toggleable(isToggledHiddenByDefault: true),
+                TextColumn::make('custom_attributes')
+                    ->label('Atribut Tambahan')
+                    ->state(fn (Outlet $record): array => CustomAttributeEntries::lines($record->presentedCustomAttributes()))
+                    ->placeholder('-')
+                    ->listWithLineBreaks()
+                    ->limitList(3)
+                    ->expandableLimitedList()
+                    ->wrap()
+                    ->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('limit')
                     ->label('Limit'),
                 TextColumn::make('radius')
@@ -509,6 +522,7 @@ class OutletResource extends Resource
                     ->date('d M Y')
                     ->toggleable(isToggledHiddenByDefault: true),
             ])
+            ->modifyQueryUsing(fn (Builder $query): Builder => $query->with('register:id,custom_attributes'))
             ->defaultSort('kode_outlet', 'asc')
             ->paginationPageOptions([10, 25, 50])
             ->defaultPaginationPageOption(10)

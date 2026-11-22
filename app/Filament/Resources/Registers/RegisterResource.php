@@ -10,10 +10,10 @@ use App\Filament\Resources\Registers\Pages\ListRegisters;
 use App\Filament\Resources\Registers\Pages\ViewRegister;
 use App\Models\Outlet;
 use App\Models\Register;
-use App\Models\RegisterAttribute;
 use App\Models\User;
 use App\Services\FilenameGeneratorService;
 use App\Services\RegisterApprovalService;
+use App\Support\CustomAttributeEntries;
 use App\Support\FilamentOrganizationalScope;
 use App\Support\FilamentTableEagerLoad;
 use App\Support\OrganizationalHierarchyOptions;
@@ -249,6 +249,7 @@ class RegisterResource extends Resource
                                         ])
                                         ->required()
                                         ->live()
+                                        ->afterStateUpdated(fn (Get $get, Set $set, ?Register $record) => RegisterAttributeFormFields::normalizeState($get, $set, $record))
                                         ->inline()
                                         ->colors([
                                             'LEAD' => 'warning',
@@ -297,7 +298,8 @@ class RegisterResource extends Resource
                                                     $set('divisi_id', null);
                                                     $set('region_id', null);
                                                     $set('cluster_id', null);
-                                                }),
+                                                })
+                                                ->afterStateUpdated(fn (Get $get, Set $set, ?Register $record) => RegisterAttributeFormFields::normalizeState($get, $set, $record)),
                                             Select::make('divisi_id')
                                                 ->label('Divisi')
                                                 ->searchable()
@@ -309,7 +311,8 @@ class RegisterResource extends Resource
                                                 ->afterStateUpdated(function ($state, callable $set) {
                                                     $set('region_id', null);
                                                     $set('cluster_id', null);
-                                                }),
+                                                })
+                                                ->afterStateUpdated(fn (Get $get, Set $set, ?Register $record) => RegisterAttributeFormFields::normalizeState($get, $set, $record)),
                                             Select::make('region_id')
                                                 ->label('Region')
                                                 ->searchable()
@@ -320,7 +323,8 @@ class RegisterResource extends Resource
                                                 ->getOptionLabelUsing(fn ($value): ?string => OrganizationalHierarchyOptions::regionLabel($value))
                                                 ->afterStateUpdated(function ($state, callable $set) {
                                                     $set('cluster_id', null);
-                                                }),
+                                                })
+                                                ->afterStateUpdated(fn (Get $get, Set $set, ?Register $record) => RegisterAttributeFormFields::normalizeState($get, $set, $record)),
                                             Select::make('cluster_id')
                                                 ->label('Cluster')
                                                 ->searchable()
@@ -328,7 +332,8 @@ class RegisterResource extends Resource
                                                 ->live()
                                                 ->options(fn (callable $get): array => OrganizationalHierarchyOptions::cluster($get('region_id'), activeOnly: false))
                                                 ->getSearchResultsUsing(fn (string $search, callable $get): array => OrganizationalHierarchyOptions::searchCluster($search, $get('region_id'), activeOnly: false))
-                                                ->getOptionLabelUsing(fn ($value): ?string => OrganizationalHierarchyOptions::clusterLabel($value)),
+                                                ->getOptionLabelUsing(fn ($value): ?string => OrganizationalHierarchyOptions::clusterLabel($value))
+                                                ->afterStateUpdated(fn (Get $get, Set $set, ?Register $record) => RegisterAttributeFormFields::normalizeState($get, $set, $record)),
                                         ]),
                                 ]),
                             Section::make('TM')
@@ -703,40 +708,13 @@ class RegisterResource extends Resource
     }
 
     /**
-     * Native infolist entries for the register's custom attributes:
-     * text values in a two-column grid, images as thumbnails below.
+     * Native infolist entries for the register's custom attributes.
      *
      * @return array<int, Grid>
      */
     public static function customAttributeEntries(?Register $record): array
     {
-        $items = collect($record?->presentedCustomAttributes() ?? []);
-
-        [$images, $texts] = $items->partition(fn (array $item): bool => $item['type'] === RegisterAttribute::TYPE_IMAGE);
-
-        $grids = [];
-
-        if ($texts->isNotEmpty()) {
-            $grids[] = Grid::make(['default' => 1, 'md' => 2])
-                ->schema($texts->map(fn (array $item): TextEntry => TextEntry::make('custom_attribute_'.$item['key'])
-                    ->label($item['label'])
-                    ->state($item['display_value'])
-                    ->placeholder('-'))
-                    ->values()
-                    ->all());
-        }
-
-        if ($images->isNotEmpty()) {
-            $grids[] = Grid::make(['default' => 1, 'md' => 2])
-                ->schema($images->map(fn (array $item): StorageImageEntry => StorageImageEntry::make('custom_attribute_'.$item['key'])
-                    ->label($item['label'])
-                    ->state(filled($item['value']) ? (string) $item['value'] : null)
-                    ->placeholder('-'))
-                    ->values()
-                    ->all());
-        }
-
-        return $grids;
+        return CustomAttributeEntries::infolist($record?->presentedCustomAttributes() ?? []);
     }
 
     public static function infolist(Schema $schema): Schema

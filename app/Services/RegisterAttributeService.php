@@ -180,8 +180,9 @@ class RegisterAttributeService
      * submits as before, with no attribute values.
      *
      * With `$existing` (an upgrade from LEAD to NOO) the stored values are
-     * kept, count as filled for required attributes, and are replaced by
-     * whatever the request sends again.
+     * kept and replaced by whatever the request sends again. Only those that
+     * still fit their current definition count as filled for required
+     * attributes; the others stay stored as they are until a new value comes.
      *
      * Uploaded paths are appended to `$uploadedPaths` so the caller can
      * remove them when the register fails to save.
@@ -200,7 +201,8 @@ class RegisterAttributeService
         array &$uploadedPaths = [],
         ?array $existing = null,
     ): ?array {
-        $snapshot = $this->entriesValidFor($attributes, $this->filledEntries($existing));
+        $snapshot = $this->filledEntries($existing);
+        $filled = $this->entriesValidFor($attributes, $snapshot);
 
         // A field sent empty on purpose clears a value stored earlier (e.g. a
         // LEAD value removed in the upgrade form); it is then validated as unset.
@@ -209,7 +211,7 @@ class RegisterAttributeService
             if ($attribute->type !== RegisterAttribute::TYPE_IMAGE
                 && $request->has($field)
                 && blank($request->input($field))) {
-                unset($snapshot[$attribute->key]);
+                unset($snapshot[$attribute->key], $filled[$attribute->key]);
             }
         }
 
@@ -219,7 +221,7 @@ class RegisterAttributeService
 
         $validated = Validator::make(
             $request->all(),
-            $this->rules($attributes, $registerType, array_keys($snapshot), $this->requestSupportsAttributes($request)),
+            $this->rules($attributes, $registerType, array_keys($filled), $this->requestSupportsAttributes($request)),
             [],
             $this->attributeNames($attributes),
         )->validate();
@@ -253,7 +255,10 @@ class RegisterAttributeService
      * form (the admin panel), where image values are stored file paths.
      *
      * Stored entries whose key is not in `$attributes` (e.g. an attribute
-     * removed later) are kept; entries in `$attributes` are replaced.
+     * removed later) are kept; entries in `$attributes` are replaced. A
+     * stored entry that no longer fits its definition is not put in the
+     * form (see RegisterAttributeFormFields::fillData()), so an empty value
+     * for it keeps it as stored instead of clearing it.
      *
      * @param  Collection<int, RegisterAttribute>  $attributes
      * @param  array<string, mixed>  $values
@@ -265,8 +270,6 @@ class RegisterAttributeService
         $snapshot = $this->filledEntries($existing);
 
         foreach ($attributes as $attribute) {
-            unset($snapshot[$attribute->key]);
-
             $value = $values[$attribute->key] ?? null;
 
             if (is_array($value)) {
@@ -274,8 +277,14 @@ class RegisterAttributeService
             }
 
             if ($value === null || (is_string($value) && trim($value) === '')) {
+                if (isset($snapshot[$attribute->key]) && $this->storedValueFits($attribute, $snapshot[$attribute->key])) {
+                    unset($snapshot[$attribute->key]);
+                }
+
                 continue;
             }
+
+            unset($snapshot[$attribute->key]);
 
             $value = match ($attribute->type) {
                 RegisterAttribute::TYPE_NUMBER => (int) $value,
@@ -335,7 +344,10 @@ class RegisterAttributeService
             RegisterAttribute::TYPE_SELECT => is_string($value) && in_array($value, $attribute->optionList(), true),
             RegisterAttribute::TYPE_BOOLEAN => is_bool($value),
             RegisterAttribute::TYPE_DATE => is_string($value) && Carbon::canBeCreatedFromFormat($value, 'Y-m-d'),
-            default => is_string($value) && trim($value) !== '',
+            RegisterAttribute::TYPE_IMAGE => is_string($value) && trim($value) !== '',
+            default => is_string($value) && trim($value) !== ''
+                && ($attribute->min_value === null || mb_strlen($value) >= $attribute->min_value)
+                && mb_strlen($value) <= ($attribute->max_value ?? ($attribute->type === RegisterAttribute::TYPE_TEXTAREA ? 2000 : 255)),
         };
     }
 
@@ -392,12 +404,36 @@ class RegisterAttributeService
             return '-';
         }
 
+        // Stored snapshots are trusted data, but older or hand-edited rows
+        // can hold a value of another shape (an array, a date in another
+        // format): show it as text rather than failing the whole page.
+        if (is_array($value)) {
+            $value = $type === RegisterAttribute::TYPE_IMAGE
+                ? collect($value)->first(fn ($item): bool => is_string($item) && $item !== '')
+                : collect($value)->flatten()->filter(fn ($item): bool => is_scalar($item))->implode(', ');
+
+            if ($value === null || $value === '') {
+                return '-';
+            }
+        }
+
         return match ($type) {
-            RegisterAttribute::TYPE_BOOLEAN => $value ? 'Ya' : 'Tidak',
-            RegisterAttribute::TYPE_DATE => Carbon::parse((string) $value)->translatedFormat('d M Y'),
-            RegisterAttribute::TYPE_IMAGE => StorageDisk::url((string) $value),
-            default => trim($value.($suffix ? ' '.$suffix : '')),
+            RegisterAttribute::TYPE_BOOLEAN => (filter_var($value, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE) ?? (bool) $value) ? 'Ya' : 'Tidak',
+            RegisterAttribute::TYPE_DATE => $this->displayDate($value),
+            RegisterAttribute::TYPE_IMAGE => is_string($value) ? StorageDisk::url($value) : '-',
+            default => trim(($value === true ? 'Ya' : ($value === false ? 'Tidak' : (string) $value)).($suffix ? ' '.$suffix : '')),
         };
+    }
+
+    protected function displayDate(mixed $value): string
+    {
+        $value = (string) $value;
+
+        if (Carbon::canBeCreatedFromFormat($value, 'Y-m-d')) {
+            return Carbon::createFromFormat('!Y-m-d', $value)->translatedFormat('d M Y');
+        }
+
+        return $value;
     }
 
     /**

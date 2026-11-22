@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\RegisterAttributeService;
 use App\Traits\CleansUpMedia;
 use App\Traits\HasOrganizationalScope;
 use DateTimeInterface;
@@ -310,6 +311,38 @@ class Outlet extends Model
     public function register(): BelongsTo
     {
         return $this->belongsTo(Register::class)->withTrashed();
+    }
+
+    /**
+     * The outlet's own custom attribute snapshot (copied from the register on
+     * approval), or the source register's when the outlet has none, e.g. an
+     * outlet approved before attributes were copied.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function effectiveCustomAttributes(): ?array
+    {
+        if (filled($this->custom_attributes)) {
+            return $this->custom_attributes;
+        }
+
+        if (! $this->register_id) {
+            return null;
+        }
+
+        $registerAttributes = $this->register?->custom_attributes;
+
+        return filled($registerAttributes) ? $registerAttributes : null;
+    }
+
+    /**
+     * Custom attribute values as a display list (see RegisterAttributeService::present).
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function presentedCustomAttributes(): array
+    {
+        return app(RegisterAttributeService::class)->present($this->effectiveCustomAttributes());
     }
 
     public function planvisit(): MorphMany

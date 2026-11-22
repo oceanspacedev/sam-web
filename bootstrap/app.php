@@ -1,6 +1,7 @@
 <?php
 
 use App\Exceptions\Api\ApiException;
+use App\Http\Middleware\EnsureMinimumAppVersion;
 use App\Http\Middleware\RateLimitUploads;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
@@ -48,6 +49,7 @@ return Application::configure(basePath: dirname(__DIR__))
 
         // API middleware group
         $middleware->api(append: [
+            EnsureMinimumAppVersion::class,
             RateLimitUploads::class,
         ]);
 

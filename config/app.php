@@ -12,6 +12,18 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Minimum Mobile App Version
+    |--------------------------------------------------------------------------
+    |
+    | API requests from older mobile app releases are rejected with a 426 so
+    | the user has to update (see EnsureMinimumAppVersion). Empty disables it.
+    |
+    */
+
+    'min_mobile_version' => env('MOBILE_MIN_APP_VERSION'),
+
+    /*
+    |--------------------------------------------------------------------------
     | Application Environment
     |--------------------------------------------------------------------------
     */

@@ -27,12 +27,12 @@ class RegionSeeder extends Seeder
             ['id' => 4, 'badanusaha_id' => 1, 'divisi_id' => 1, 'code' => 'SCJ', 'name' => 'SCJ'],
             ['id' => 5, 'badanusaha_id' => 1, 'divisi_id' => 1, 'code' => 'JABO', 'name' => 'JABO'],
 
-            // ORAIMO Division (CV.TOP - badanusaha_id: 2)
-            ['id' => 6, 'badanusaha_id' => 2, 'divisi_id' => 2, 'code' => 'SWJ', 'name' => 'SWJ'],
-            ['id' => 7, 'badanusaha_id' => 2, 'divisi_id' => 2, 'code' => 'NWJ', 'name' => 'NWJ'],
-            ['id' => 8, 'badanusaha_id' => 2, 'divisi_id' => 2, 'code' => 'NCJ', 'name' => 'NCJ'],
-            ['id' => 9, 'badanusaha_id' => 2, 'divisi_id' => 2, 'code' => 'SCJ', 'name' => 'SCJ'],
-            ['id' => 10, 'badanusaha_id' => 2, 'divisi_id' => 2, 'code' => 'EJ', 'name' => 'EJ'],
+            // ORAIMO Division (PT.SMI - badanusaha_id: 7)
+            ['id' => 6, 'badanusaha_id' => 7, 'divisi_id' => 2, 'code' => 'SWJ', 'name' => 'SWJ'],
+            ['id' => 7, 'badanusaha_id' => 7, 'divisi_id' => 2, 'code' => 'NWJ', 'name' => 'NWJ'],
+            ['id' => 8, 'badanusaha_id' => 7, 'divisi_id' => 2, 'code' => 'NCJ', 'name' => 'NCJ'],
+            ['id' => 9, 'badanusaha_id' => 7, 'divisi_id' => 2, 'code' => 'SCJ', 'name' => 'SCJ'],
+            ['id' => 10, 'badanusaha_id' => 7, 'divisi_id' => 2, 'code' => 'EJ', 'name' => 'EJ'],
 
             // TECNO Division (CV.TOP - badanusaha_id: 2)
             ['id' => 11, 'badanusaha_id' => 2, 'divisi_id' => 3, 'code' => 'NWJ', 'name' => 'NWJ'],

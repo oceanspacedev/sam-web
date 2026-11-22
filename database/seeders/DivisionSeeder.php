@@ -22,13 +22,14 @@ class DivisionSeeder extends Seeder
                 'code' => 'MSIS',
                 'name' => 'MSIS',
             ],
-            // CV.TOP Divisions
+            // PT.SMI Divisions
             [
                 'id' => 2,
-                'badanusaha_id' => 2,
+                'badanusaha_id' => 7,
                 'code' => 'ORAIMO',
                 'name' => 'ORAIMO',
             ],
+            // CV.TOP Divisions
             [
                 'id' => 3,
                 'badanusaha_id' => 2,

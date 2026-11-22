@@ -1126,7 +1126,10 @@ class RegisterController extends Controller
             $divisiId = $this->resolveOrgByCodeOrName(Division::query(), $request->div)?->id;
         }
 
-        $badanusahaId = $request->integer('badanusaha_id') ?: ($ids['badanusaha'][0] ?? $cluster?->badanusaha_id);
+        // Badan usaha selalu mengikuti divisi. Pivot user_badan_usaha bisa
+        // berisi lebih dari satu badan usaha, jadi [0] belum tentu benar.
+        $badanusahaId = $divisiId ? Division::withTrashed()->whereKey($divisiId)->value('badanusaha_id') : null;
+        $badanusahaId = $badanusahaId ?: ($request->integer('badanusaha_id') ?: ($ids['badanusaha'][0] ?? $cluster?->badanusaha_id));
         if (! $badanusahaId && $request->filled('bu')) {
             $badanusahaId = $this->resolveOrgByCodeOrName(BadanUsaha::query(), $request->bu)?->id;
         }

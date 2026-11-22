@@ -25,6 +25,11 @@ class BadanUsahaSeeder extends Seeder
                 'code' => 'CV.TOP',
                 'name' => 'CV.TOP',
             ],
+            [
+                'id' => 7,
+                'code' => 'PT.SMI',
+                'name' => 'PT.SMI',
+            ],
         ]);
 
         $this->command->info('BadanUsaha seeded successfully.');

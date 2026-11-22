@@ -155,6 +155,16 @@ class Outlet extends Model
             }
         }
 
+        // Snapshot lama bisa menyimpan badan usaha sebelum divisinya dipindah
+        // (org:move-division). Badan usaha selalu mengikuti divisi saat ini.
+        if (! empty($restorable['divisi_id'])) {
+            $divisionBadanUsahaId = Division::withTrashed()->whereKey($restorable['divisi_id'])->value('badanusaha_id');
+
+            if ($divisionBadanUsahaId !== null) {
+                $restorable['badanusaha_id'] = (int) $divisionBadanUsahaId;
+            }
+        }
+
         return $restorable;
     }
 

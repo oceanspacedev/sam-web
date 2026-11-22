@@ -162,7 +162,7 @@
         <h1>Kebijakan Privasi</h1>
         <div class="last-updated">Terakhir Diperbarui: 9 Desember 2025</div>
 
-        <p><strong>PT Media Selular Indonesia</strong> ("kami") mengoperasikan aplikasi <strong>SAM (Sales Assistant Mobile)</strong>. Aplikasi ini ditujukan khusus untuk penggunaan internal tim sales kami untuk manajemen kunjungan dan produktivitas.</p>
+        <p><strong>PT Media Selular Indonesia</strong> ("kami") mengoperasikan aplikasi <strong>SAM (Sales Assistant Mobile)</strong>. Aplikasi ini ditujukan untuk tim sales di perusahaan yang memakai SAM, untuk manajemen kunjungan dan produktivitas. Akun dibuat oleh perusahaan pengguna; tidak ada pendaftaran mandiri.</p>
 
         <h2>1. Izin dan Pengumpulan Data</h2>
         
@@ -183,7 +183,7 @@
         <p>Foto hanya diunggah ke sistem kami saat Anda mengirimkan laporan kunjungan atau registrasi.</p>
 
         <h3>c. Informasi Perangkat & Akun</h3>
-        <p>Aplikasi ini menggunakan sistem login internal perusahaan. Kami mengumpulkan:</p>
+        <p>Aplikasi ini menggunakan akun yang dibuat oleh perusahaan pengguna. Kami mengumpulkan:</p>
         <ul>
             <li><strong>ID Perangkat:</strong> Untuk mengirimkan notifikasi penugasan (Push Notification via OneSignal).</li>
             <li><strong>Data Aktivitas:</strong> Riwayat kunjungan dan registrasi untuk laporan kinerja sales (Dashboard).</li>
@@ -214,7 +214,7 @@
         <h1>Privacy Policy</h1>
         <div class="last-updated">Last Updated: December 9, 2025</div>
 
-        <p><strong>PT Media Selular Indonesia</strong> ("we", "us") operates the <strong>SAM (Sales Assistant Mobile)</strong> application. This app is intended for internal use by our sales team for visit management and productivity.</p>
+        <p><strong>PT Media Selular Indonesia</strong> ("we", "us") operates the <strong>SAM (Sales Assistant Mobile)</strong> application. This app is intended for sales teams at companies that use SAM, for visit management and productivity. Accounts are issued by the user's company; there is no self sign-up.</p>
 
         <h2>1. Permissions and Data Collection</h2>
 
@@ -235,7 +235,7 @@
         <p>Photos are uploaded to our system only when you submit a visit report or registration form.</p>
 
         <h3>c. Device & Account Information</h3>
-        <p>This app uses internal corporate login. We collect:</p>
+        <p>This app uses accounts issued by the user's company. We collect:</p>
         <ul>
             <li><strong>Device ID:</strong> To send assignment notifications (Push Notification via OneSignal).</li>
             <li><strong>Activity Data:</strong> History of visits and registrations for sales performance reporting (Dashboard).</li>

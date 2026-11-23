@@ -69,6 +69,16 @@ class PlanVisitCompactResource extends JsonResource
             'schedule_week' => $this->schedule_week,
             'schedule_year' => $this->schedule_year,
             'tanggal_visit' => $this->tanggal_visit ? Carbon::parse($this->tanggal_visit)->toDateString() : null,
+            // Who made the plan: origin is 'self' (the sales, from the app), 'assigned'
+            // (management, from the web form or import) or null (not recorded, older data).
+            'source' => $this->source,
+            'origin' => $this->origin(),
+            'created_by' => $this->created_by,
+            'creator' => $this->whenLoaded('creator', fn () => $this->creator ? [
+                'id' => $this->creator->id,
+                'nama_lengkap' => $this->creator->nama_lengkap,
+            ] : null),
+            'can_delete' => $this->canBeDeletedFromApp(),
             'visitable' => $this->whenLoaded('visitable', function () use ($systemSettings, $targetType, $targetTypeLabel, $registerType, $targetBadgeLabel) {
                 return [
                     'id' => $this->visitable?->id,
@@ -82,7 +92,7 @@ class PlanVisitCompactResource extends JsonResource
                     'type_register' => $registerType,
                     'register_type' => $registerType,
                     'target_badge_label' => $targetBadgeLabel,
-                    'radius' => $this->visitable_type === \App\Models\Outlet::class 
+                    'radius' => $this->visitable_type === \App\Models\Outlet::class
                         ? ($this->visitable?->radius ? (int) $this->visitable->radius : 100)
                         : $systemSettings->defaultRegisterRadiusForIds(
                             $this->visitable?->badanusaha_id ? (int) $this->visitable->badanusaha_id : null,

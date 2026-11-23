@@ -7,6 +7,7 @@ use App\Models\PlanVisit;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\CreateRecord;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Validation\ValidationException;
 
 class CreatePlanVisit extends CreateRecord
@@ -15,7 +16,10 @@ class CreatePlanVisit extends CreateRecord
 
     protected function mutateFormDataBeforeCreate(array $data): array
     {
-        return PlanVisitResource::prepareSchedulePayload($data);
+        return array_merge(PlanVisitResource::prepareSchedulePayload($data), [
+            'created_by' => Auth::id(),
+            'source' => PlanVisit::SOURCE_WEB,
+        ]);
     }
 
     protected function handleRecordCreation(array $data): Model

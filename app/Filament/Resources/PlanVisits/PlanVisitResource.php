@@ -29,6 +29,7 @@ use Filament\Schemas\Components\Section;
 use Filament\Schemas\Schema;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\Filter;
+use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
@@ -271,8 +272,23 @@ class PlanVisitResource extends Resource
                     ->formatStateUsing(fn ($state) => $state ? 'Realized' : 'Pending')
                     ->color(fn ($state) => $state ? 'success' : 'warning')
                     ->icon(fn ($state) => $state ? 'heroicon-o-check-circle' : 'heroicon-o-clock'),
+                TextColumn::make('source')
+                    ->label('Asal Plan')
+                    ->badge()
+                    ->state(fn (PlanVisit $record): string => static::originLabel($record))
+                    ->color(fn (PlanVisit $record): string => match ($record->origin()) {
+                        'self' => 'info',
+                        'assigned' => 'success',
+                        default => 'gray',
+                    })
+                    ->tooltip(fn (PlanVisit $record): ?string => static::originTooltip($record)),
+                TextColumn::make('creator.nama_lengkap')
+                    ->label('Dibuat Oleh')
+                    ->placeholder('-')
+                    ->toggleable(),
                 TextColumn::make('created_at')
-                    ->date('d M Y')
+                    ->label('Dibuat Pada')
+                    ->dateTime('d M Y H:i')
                     ->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('updated_at')
                     ->date('d M Y')
@@ -299,6 +315,19 @@ class PlanVisitResource extends Resource
                             ->when($data['from'] ?? null, fn (Builder $builder, string $date): Builder => $builder->whereDate('period_start', '>=', $date))
                             ->when($data['until'] ?? null, fn (Builder $builder, string $date): Builder => $builder->whereDate('period_start', '<=', $date));
                     }),
+                SelectFilter::make('origin')
+                    ->label('Asal Plan')
+                    ->options([
+                        'self' => 'Dibuat sendiri (App)',
+                        'assigned' => 'Ditetapkan manajemen',
+                        'unknown' => 'Tidak tercatat (data lama)',
+                    ])
+                    ->query(fn (Builder $query, array $data): Builder => match ($data['value'] ?? null) {
+                        'self' => $query->where('source', PlanVisit::SOURCE_APP),
+                        'assigned' => $query->whereIn('source', [PlanVisit::SOURCE_WEB, PlanVisit::SOURCE_IMPORT]),
+                        'unknown' => $query->whereNull('source'),
+                        default => $query,
+                    }),
                 Filter::make('user')
                     ->label('User')
                     ->schema([
@@ -321,6 +350,27 @@ class PlanVisitResource extends Resource
                         ->authorize('deleteAny'),
                 ]),
             ]);
+    }
+
+    public static function originLabel(PlanVisit $record): string
+    {
+        return match ($record->source) {
+            PlanVisit::SOURCE_APP => 'Sendiri (App)',
+            PlanVisit::SOURCE_WEB => 'Manajemen (Web)',
+            PlanVisit::SOURCE_IMPORT => 'Manajemen (Import)',
+            default => 'Tidak tercatat',
+        };
+    }
+
+    public static function originTooltip(PlanVisit $record): ?string
+    {
+        if ($record->source === null) {
+            return 'Dibuat sebelum asal plan dicatat.';
+        }
+
+        $creator = $record->creator?->nama_lengkap;
+
+        return $creator ? 'Dibuat oleh '.$creator : null;
     }
 
     public static function prepareSchedulePayload(array $data): array
@@ -364,7 +414,8 @@ class PlanVisitResource extends Resource
 
         return parent::getEloquentQuery()
             ->tap(fn (Builder $query) => FilamentOrganizationalScope::applyViaUserForeignKey($query, $user))
-            ->with(FilamentTableEagerLoad::visitableTarget());
+            ->with(FilamentTableEagerLoad::visitableTarget())
+            ->with('creator:id,nama_lengkap');
     }
 
     public static function getRecordId(): ?string

@@ -5,6 +5,7 @@ namespace App\Observers;
 use App\Models\PlanVisit;
 use App\Models\Visit;
 use App\Support\PlanVisitMatcher;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Validation\ValidationException;
 
 class PlanVisitObserver
@@ -18,7 +19,24 @@ class PlanVisitObserver
             $plan->fill(PlanVisit::schedulePayload($plan->tanggal_visit ?? now(), 'daily'));
         }
 
+        // Paths that do not set it (admin edits, console fixes) still record who acted.
+        if ($plan->created_by === null && Auth::id() !== null) {
+            $plan->created_by = Auth::id();
+        }
+
         $this->assertUniquePeriodKey($plan);
+    }
+
+    /**
+     * Records who soft-deleted the plan (from the app, the admin table or a bulk action).
+     */
+    public function deleted(PlanVisit $plan): void
+    {
+        if ($plan->isForceDeleting() || Auth::id() === null) {
+            return;
+        }
+
+        PlanVisit::withoutEvents(fn () => $plan->forceFill(['deleted_by' => Auth::id()])->saveQuietly());
     }
 
     /**

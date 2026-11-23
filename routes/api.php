@@ -67,6 +67,7 @@ Route::middleware(['auth:sanctum', 'logku'])->group(function () {
     // PLANVISIT
     Route::get('planvisit', [PlanVisitController::class, 'fetch']);
     Route::post('planvisit', [PlanVisitController::class, 'store']);
+    Route::post('planvisit/bulk', [PlanVisitController::class, 'bulk']);
     Route::delete('planvisit/{id}', [PlanVisitController::class, 'destroy'])->whereNumber('id');
 
     // REGISTERS Resource (NOO & LEAD workflow)

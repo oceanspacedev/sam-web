@@ -11,6 +11,7 @@ use App\Support\ImportOrganizationalResolver;
 use App\Support\ImportSpreadsheetValidator;
 use App\Support\ImportSummaryStore;
 use App\Support\OrganizationalName;
+use App\Support\PlanVisitWeeklyCutoff;
 use App\Support\StorageDisk;
 use Carbon\Carbon;
 use Exception;
@@ -37,34 +38,6 @@ class PlanVisitImport implements OnEachRow, ShouldQueue, WithChunkReading, WithE
     private const ERROR_SAMPLE_LIMIT = 20;
 
     private const SUPPORTED_SCOPES = ['daily', 'weekly'];
-
-    private const CUTOFF_DAY_OFFSETS = [
-        'monday' => 0,
-        'senin' => 0,
-        'tuesday' => 1,
-        'selasa' => 1,
-        'wednesday' => 2,
-        'rabu' => 2,
-        'thursday' => 3,
-        'kamis' => 3,
-        'friday' => 4,
-        'jumat' => 4,
-        'jum\'at' => 4,
-        'saturday' => 5,
-        'sabtu' => 5,
-        'sunday' => 6,
-        'minggu' => 6,
-    ];
-
-    private const CUTOFF_DAY_LABELS = [
-        0 => 'Senin',
-        1 => 'Selasa',
-        2 => 'Rabu',
-        3 => 'Kamis',
-        4 => 'Jumat',
-        5 => 'Sabtu',
-        6 => 'Minggu',
-    ];
 
     private ?int $userId;
 
@@ -166,6 +139,9 @@ class PlanVisitImport implements OnEachRow, ShouldQueue, WithChunkReading, WithE
                 'user_id' => $user->id,
                 'visitable_type' => Outlet::class,
                 'visitable_id' => $outlet->id,
+                // Kept only when the row is new; an existing plan keeps its creator.
+                'created_by' => $this->userId,
+                'source' => PlanVisit::SOURCE_IMPORT,
             ]);
 
             [, $created] = PlanVisit::updateOrCreateForPeriod($attributes);
@@ -270,9 +246,7 @@ class PlanVisitImport implements OnEachRow, ShouldQueue, WithChunkReading, WithE
 
     public static function uploadCutoffLabel(): string
     {
-        [$hour, $minute] = self::uploadCutoffClock();
-
-        return self::CUTOFF_DAY_LABELS[self::uploadCutoffDayOffset()].' '.sprintf('%02d.%02d', $hour, $minute);
+        return PlanVisitWeeklyCutoff::label();
     }
 
     private function handleImportFailed(?Throwable $exception = null): void
@@ -520,53 +494,7 @@ class PlanVisitImport implements OnEachRow, ShouldQueue, WithChunkReading, WithE
 
     private static function uploadCutoffTimeFor(Carbon $referenceDate): Carbon
     {
-        [$hour, $minute] = self::uploadCutoffClock();
-
-        return $referenceDate
-            ->copy()
-            ->startOfWeek(Carbon::MONDAY)
-            ->addDays(self::uploadCutoffDayOffset())
-            ->setTime($hour, $minute);
-    }
-
-    private static function uploadCutoffDayOffset(): int
-    {
-        $day = strtolower(trim((string) config('plan_visit.upload_cutoff.day', 'wednesday')));
-
-        if (array_key_exists($day, self::CUTOFF_DAY_OFFSETS)) {
-            return self::CUTOFF_DAY_OFFSETS[$day];
-        }
-
-        if (is_numeric($day)) {
-            $offset = (int) $day;
-
-            if ($offset >= 0 && $offset <= 6) {
-                return $offset;
-            }
-        }
-
-        return self::CUTOFF_DAY_OFFSETS['wednesday'];
-    }
-
-    /**
-     * @return array{0:int,1:int}
-     */
-    private static function uploadCutoffClock(): array
-    {
-        $time = trim((string) config('plan_visit.upload_cutoff.time', '17:00'));
-
-        if (! preg_match('/^(\d{1,2})(?::|\.)(\d{2})$/', $time, $matches)) {
-            return [17, 0];
-        }
-
-        $hour = (int) $matches[1];
-        $minute = (int) $matches[2];
-
-        if ($hour < 0 || $hour > 23 || $minute < 0 || $minute > 59) {
-            return [17, 0];
-        }
-
-        return [$hour, $minute];
+        return PlanVisitWeeklyCutoff::cutoffFor($referenceDate);
     }
 
     private function requireValue(array $row, array $keys, string $label): string

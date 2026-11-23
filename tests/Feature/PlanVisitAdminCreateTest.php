@@ -104,7 +104,12 @@ it('reuses a soft-deleted plan when admin recreates the same period', function (
             ->whereDate('period_start', $planDate->toDateString())
             ->count()
     )->toBe(1)
-        ->and(PlanVisit::find($plan->id))->not->toBeNull();
+        ->and(PlanVisit::find($plan->id))->not->toBeNull()
+        // The re-created plan belongs to the admin who set it on the web, not the deleted one.
+        ->and(PlanVisit::find($plan->id)->created_by)->toBe($actor->id)
+        ->and(PlanVisit::find($plan->id)->source)->toBe(PlanVisit::SOURCE_WEB)
+        ->and(PlanVisit::find($plan->id)->deleted_by)->toBeNull()
+        ->and(PlanVisit::find($plan->id)->origin())->toBe('assigned');
 });
 
 it('shows a form error instead of failing silently on duplicate admin create', function () {

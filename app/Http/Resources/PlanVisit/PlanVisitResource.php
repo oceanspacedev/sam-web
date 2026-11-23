@@ -60,6 +60,16 @@ class PlanVisitResource extends JsonResource
             'realized_at' => $this->realized_at ? Carbon::parse($this->realized_at)->getPreciseTimestamp(3) : null,
             'realized_visit_id' => $this->realized_visit_id,
             'is_realized' => (bool) $this->realized_at,
+            // Who made the plan: origin is 'self' (the sales, from the app), 'assigned'
+            // (management, from the web form or import) or null (not recorded, older data).
+            'source' => $this->source,
+            'origin' => $this->origin(),
+            'created_by' => $this->created_by,
+            'creator' => $this->whenLoaded('creator', fn () => $this->creator ? [
+                'id' => $this->creator->id,
+                'nama_lengkap' => $this->creator->nama_lengkap,
+            ] : null),
+            'can_delete' => $this->canBeDeletedFromApp(),
             'created_at' => $this->created_at ? Carbon::parse($this->created_at)->getPreciseTimestamp(3) : null,
             'updated_at' => $this->updated_at ? Carbon::parse($this->updated_at)->getPreciseTimestamp(3) : null,
 

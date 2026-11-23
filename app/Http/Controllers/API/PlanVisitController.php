@@ -5,13 +5,16 @@ namespace App\Http\Controllers\API;
 use App\Exceptions\Api\BadRequestException;
 use App\Exceptions\Api\ResourceNotFoundException;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\API\StoreBulkPlanVisitRequest;
 use App\Http\Requests\API\StorePlanVisitRequest;
 use App\Http\Resources\PlanVisit\PlanVisitCompactResource;
 use App\Http\Resources\PlanVisit\PlanVisitResource;
 use App\Models\Outlet;
 use App\Models\PlanVisit;
 use App\Models\Register;
+use App\Models\User;
 use App\Services\SystemSettingResolver;
+use App\Support\PlanVisitWeeklyCutoff;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\MorphTo;
@@ -80,8 +83,10 @@ class PlanVisitController extends Controller
                     ]);
                 },
                 'user:id,nama_lengkap',
+                'creator:id,nama_lengkap',
             ]
             : [
+                'creator:id,nama_lengkap',
                 'visitable.badanusaha',
                 'visitable.region',
                 'visitable.divisi',
@@ -101,6 +106,8 @@ class PlanVisitController extends Controller
             $query->select([
                 'id',
                 'user_id',
+                'created_by',
+                'source',
                 'visitable_type',
                 'visitable_id',
                 'schedule_scope',
@@ -126,22 +133,22 @@ class PlanVisitController extends Controller
 
             return $this->respondWithPlanCollection(
                 $query
-                ->where(function (Builder $builder) use ($rangeStart, $rangeEnd): void {
-                    $builder
-                        ->where(function (Builder $sub) use ($rangeStart, $rangeEnd): void {
-                            $this->wherePlanPeriodRange(
-                                $sub->where('schedule_scope', 'daily'),
-                                $rangeStart,
-                                $rangeEnd
-                            );
-                        })
-                        ->orWhere(function (Builder $sub) use ($rangeStart, $rangeEnd): void {
-                            $sub->where('schedule_scope', 'weekly')
-                                ->where('period_start', '<=', $rangeEnd->toDateString())
-                                ->where('period_end', '>=', $rangeStart->toDateString());
-                        });
-                })
-                ->orderBy('period_start'),
+                    ->where(function (Builder $builder) use ($rangeStart, $rangeEnd): void {
+                        $builder
+                            ->where(function (Builder $sub) use ($rangeStart, $rangeEnd): void {
+                                $this->wherePlanPeriodRange(
+                                    $sub->where('schedule_scope', 'daily'),
+                                    $rangeStart,
+                                    $rangeEnd
+                                );
+                            })
+                            ->orWhere(function (Builder $sub) use ($rangeStart, $rangeEnd): void {
+                                $sub->where('schedule_scope', 'weekly')
+                                    ->where('period_start', '<=', $rangeEnd->toDateString())
+                                    ->where('period_end', '>=', $rangeStart->toDateString());
+                            });
+                    })
+                    ->orderBy('period_start'),
                 $request,
                 $compact,
                 'berhasil'
@@ -261,9 +268,12 @@ class PlanVisitController extends Controller
      */
     private function resolveWeeklyRange(Request $request): array
     {
-        if ($request->filled(['year', 'week'])) {
+        // The mobile app sends the year as `tahun` (like the month filter); `year` stays supported.
+        $year = $request->integer('year') ?: $request->integer('tahun');
+
+        if ($year && $request->filled('week')) {
             $start = Carbon::now()
-                ->setISODate($request->integer('year'), $request->integer('week'))
+                ->setISODate($year, $request->integer('week'))
                 ->startOfDay();
 
             return [$start, $start->copy()->addDays(6)];
@@ -318,31 +328,188 @@ class PlanVisitController extends Controller
             'user_id' => $user->id,
             'payload' => [
                 'tanggal_visit' => $request->tanggal_visit,
+                'schedule_scope' => $request->scheduleScope(),
                 'outlet_id' => $request->outlet_id,
                 'register_id' => $request->register_id,
             ],
         ]);
 
-        // Resolve visitable target
         if ($request->filled('outlet_id')) {
-            $target = Outlet::visibleTo($user)->find($request->outlet_id);
+            $visitableType = Outlet::class;
+            $targetId = (int) $request->outlet_id;
+            $target = Outlet::visibleTo($user)->find($targetId);
+        } else {
+            $visitableType = Register::class;
+            $targetId = (int) $request->register_id;
+            $target = Register::visibleTo($user)->find($targetId);
+        }
 
+        $addPlan = $this->createPlanForTarget(
+            $user,
+            $visitableType,
+            $targetId,
+            $target,
+            Carbon::parse($request->tanggal_visit)->startOfDay(),
+            $request->scheduleScope()
+        );
+
+        return (new PlanVisitResource($addPlan->fresh()))->additional([
+            'meta' => [
+                'code' => 200,
+                'status' => 'success',
+                'message' => 'berhasil',
+            ],
+            'errors' => null,
+        ])->response();
+    }
+
+    /**
+     * Create daily plan visits for many targets on one date.
+     *
+     * Best-effort: every target is validated with exactly the same rules as
+     * store() and inserted independently, so one failing target never blocks
+     * the others.
+     */
+    public function bulk(StoreBulkPlanVisitRequest $request): JsonResponse
+    {
+        $user = Auth::user();
+        $tanggalVisit = (string) $request->input('tanggal_visit');
+        $scheduleScope = $request->scheduleScope();
+
+        // De-duplicate (type, id) pairs while keeping request order.
+        $targets = collect($request->input('targets', []))
+            ->map(fn (array $target): array => [
+                'type' => (string) $target['type'],
+                'id' => (int) $target['id'],
+            ])
+            ->unique(fn (array $target): string => $target['type'].':'.$target['id'])
+            ->values();
+
+        Log::channel('planvisit')->info('Plan visit bulk add initiated', [
+            'user_id' => $user->id,
+            'payload' => [
+                'tanggal_visit' => $tanggalVisit,
+                'schedule_scope' => $scheduleScope,
+                'targets' => $targets->all(),
+            ],
+        ]);
+
+        $outletIds = $targets->where('type', 'outlet')->pluck('id')->all();
+        $registerIds = $targets->where('type', 'register')->pluck('id')->all();
+
+        $outlets = $outletIds === []
+            ? collect()
+            : Outlet::visibleTo($user)->whereIn('id', $outletIds)->get()->keyBy('id');
+        $registers = $registerIds === []
+            ? collect()
+            : Register::visibleTo($user)->whereIn('id', $registerIds)->get()->keyBy('id');
+
+        $periodStart = Carbon::parse($tanggalVisit)->startOfDay();
+        $created = [];
+        $failed = [];
+
+        foreach ($targets as $item) {
+            $isOutlet = $item['type'] === 'outlet';
+            $visitableType = $isOutlet ? Outlet::class : Register::class;
+            $target = $isOutlet ? $outlets->get($item['id']) : $registers->get($item['id']);
+
+            try {
+                $created[] = $this->createPlanForTarget(
+                    $user,
+                    $visitableType,
+                    $item['id'],
+                    $target,
+                    $periodStart->copy(),
+                    $scheduleScope
+                );
+            } catch (BadRequestException|ResourceNotFoundException $exception) {
+                Log::channel('planvisit')->warning('Plan visit bulk add failed for target', [
+                    'user_id' => $user->id,
+                    'visitable_type' => $visitableType,
+                    'visitable_id' => $item['id'],
+                    'message' => $exception->getMessage(),
+                ]);
+
+                $failed[] = [
+                    'type' => $item['type'],
+                    'id' => $item['id'],
+                    'nama' => $target?->nama_outlet,
+                    'message' => $exception->getMessage(),
+                ];
+            }
+        }
+
+        // Reload (like store()'s fresh()) and keep the request order.
+        $createdIds = array_map(fn (PlanVisit $plan): int => (int) $plan->id, $created);
+        $createdPlans = $createdIds === []
+            ? collect()
+            : PlanVisit::query()
+                ->with('visitable')
+                ->whereIn('id', $createdIds)
+                ->get()
+                ->sortBy(fn (PlanVisit $plan): int => (int) array_search((int) $plan->id, $createdIds, true))
+                ->values();
+
+        $requested = $targets->count();
+        $createdCount = count($created);
+
+        Log::channel('planvisit')->info('Plan visit bulk add finished', [
+            'user_id' => $user->id,
+            'tanggal_visit' => $tanggalVisit,
+            'schedule_scope' => $scheduleScope,
+            'requested' => $requested,
+            'created_count' => $createdCount,
+            'failed_count' => count($failed),
+        ]);
+
+        return response()->json([
+            'meta' => [
+                'code' => 200,
+                'status' => 'success',
+                'message' => "{$createdCount} dari {$requested} plan visit berhasil ditambahkan",
+            ],
+            'data' => [
+                'tanggal_visit' => $periodStart->toDateString(),
+                'schedule_scope' => $scheduleScope,
+                'requested' => $requested,
+                'created_count' => $createdCount,
+                'failed_count' => count($failed),
+                'created' => PlanVisitCompactResource::collection($createdPlans)->resolve($request),
+                'failed' => $failed,
+            ],
+            'errors' => null,
+        ]);
+    }
+
+    /**
+     * Shared per-target plan visit creation used by store() and bulk().
+     *
+     * @param  class-string<Outlet|Register>  $visitableType
+     *
+     * @throws ResourceNotFoundException|BadRequestException
+     */
+    private function createPlanForTarget(
+        User $user,
+        string $visitableType,
+        int $targetId,
+        Outlet|Register|null $target,
+        Carbon $periodStart,
+        string $scheduleScope = 'daily'
+    ): PlanVisit {
+        if ($visitableType === Outlet::class) {
             if (! $target) {
                 Log::channel('planvisit')->warning('Plan visit add failed: outlet not found', [
                     'user_id' => $user->id,
-                    'outlet_id' => $request->outlet_id,
+                    'outlet_id' => $targetId,
                 ]);
 
                 throw new ResourceNotFoundException('Outlet tidak ditemukan');
             }
-            $visitableType = Outlet::class;
         } else {
-            $target = Register::visibleTo($user)->find($request->register_id);
-
             if (! $target) {
                 Log::channel('planvisit')->warning('Plan visit add failed: register not found', [
                     'user_id' => $user->id,
-                    'register_id' => $request->register_id,
+                    'register_id' => $targetId,
                 ]);
 
                 throw new ResourceNotFoundException('Register tidak ditemukan');
@@ -361,33 +528,23 @@ class PlanVisitController extends Controller
             if (! $this->systemSettings->allowsRegisterVisitForModel($target)) {
                 throw new BadRequestException('Setting sistem tidak mengizinkan visit/plan visit ke LEAD/NOO untuk target ini');
             }
-
-            $visitableType = Register::class;
         }
 
-        $periodStart = Carbon::parse($request->tanggal_visit)->startOfDay();
-        $minPlanDays = $this->systemSettings->planVisitMinDaysForIds(
-            $target->badanusaha_id ? (int) $target->badanusaha_id : null,
-            $target->divisi_id ? (int) $target->divisi_id : null,
-            $target->region_id ? (int) $target->region_id : null,
-            $target->cluster_id ? (int) $target->cluster_id : null,
-            3
-        );
-        $minAllowedDate = now()->startOfDay()->addDays($minPlanDays);
-        if ($periodStart->lt($minAllowedDate)) {
-            throw new BadRequestException(
-                $minPlanDays > 0
-                    ? "Plan visit harus dibuat minimal H+{$minPlanDays} dari hari ini"
-                    : 'Plan visit tidak boleh di tanggal lampau'
-            );
+        if ($scheduleScope === 'weekly') {
+            $this->assertWeeklyPeriodIsOpen($periodStart);
+        } else {
+            $this->assertDailyDateIsAllowed($target, $periodStart);
         }
 
-        $schedulePayload = PlanVisit::schedulePayload($periodStart, 'daily');
+        $schedulePayload = PlanVisit::schedulePayload($periodStart, $scheduleScope);
 
+        // The sales plans for themself: the app is the only API client that creates plans.
         $attributes = array_merge($schedulePayload, [
             'user_id' => (string) $user->id,
             'visitable_type' => $visitableType,
             'visitable_id' => $target->id,
+            'created_by' => $user->id,
+            'source' => PlanVisit::SOURCE_APP,
         ]);
 
         try {
@@ -400,7 +557,11 @@ class PlanVisitController extends Controller
                 'period_start' => $schedulePayload['period_start'],
             ]);
 
-            throw new BadRequestException('Plan visit untuk target ini sudah ada');
+            throw new BadRequestException(
+                $scheduleScope === 'weekly'
+                    ? 'Plan visit mingguan untuk target ini di minggu tersebut sudah ada'
+                    : 'Plan visit untuk target ini sudah ada'
+            );
         }
 
         Log::channel('planvisit')->info('Plan visit add success', [
@@ -413,14 +574,53 @@ class PlanVisitController extends Controller
             'period_end' => $addPlan->period_end,
         ]);
 
-        return (new PlanVisitResource($addPlan->fresh()))->additional([
-            'meta' => [
-                'code' => 200,
-                'status' => 'success',
-                'message' => 'berhasil',
-            ],
-            'errors' => null,
-        ])->response();
+        return $addPlan;
+    }
+
+    /**
+     * Daily plans follow the target's H+N setting.
+     *
+     * @throws BadRequestException
+     */
+    private function assertDailyDateIsAllowed(Outlet|Register $target, Carbon $periodStart): void
+    {
+        $minPlanDays = $this->systemSettings->planVisitMinDaysForIds(
+            $target->badanusaha_id ? (int) $target->badanusaha_id : null,
+            $target->divisi_id ? (int) $target->divisi_id : null,
+            $target->region_id ? (int) $target->region_id : null,
+            $target->cluster_id ? (int) $target->cluster_id : null,
+            3
+        );
+        $minAllowedDate = now()->startOfDay()->addDays($minPlanDays);
+
+        if ($periodStart->lt($minAllowedDate)) {
+            throw new BadRequestException(
+                $minPlanDays > 0
+                    ? "Plan visit harus dibuat minimal H+{$minPlanDays} dari hari ini"
+                    : 'Plan visit tidak boleh di tanggal lampau'
+            );
+        }
+    }
+
+    /**
+     * Weekly plans follow the same cut-off as the admin weekly import.
+     *
+     * @throws BadRequestException
+     */
+    private function assertWeeklyPeriodIsOpen(Carbon $periodStart): void
+    {
+        $now = now();
+
+        if (PlanVisitWeeklyCutoff::allowsWeek($periodStart, $now)) {
+            return;
+        }
+
+        $earliest = PlanVisitWeeklyCutoff::earliestWeekStart($now);
+
+        throw new BadRequestException(
+            'Plan mingguan untuk minggu ini sudah melewati batas '.PlanVisitWeeklyCutoff::label()
+            .'. Paling cepat minggu mulai '.$earliest->translatedFormat('d M Y').'.'
+        );
     }
 
     public function destroy(int $id): JsonResponse
@@ -446,14 +646,19 @@ class PlanVisitController extends Controller
             throw new ResourceNotFoundException('Plan visit tidak ditemukan');
         }
 
-        if ($planVisit->schedule_scope === 'weekly') {
-            Log::channel('planvisit')->warning('Penghapusan plan visit gagal: jadwal mingguan tidak dapat dihapus', [
+        if (! $planVisit->canBeDeletedFromApp()) {
+            $reason = $this->deleteRefusalReason($planVisit);
+
+            Log::channel('planvisit')->warning('Penghapusan plan visit ditolak', [
                 'user_id' => $user->id,
                 'plan_visit_id' => $planVisit->id,
                 'schedule_scope' => $planVisit->schedule_scope,
+                'source' => $planVisit->source,
+                'created_by' => $planVisit->created_by,
+                'reason' => $reason,
             ]);
 
-            throw new BadRequestException('Plan visit mingguan tidak dapat dihapus');
+            throw new BadRequestException($reason);
         }
 
         $deleted = $planVisit->delete();
@@ -470,6 +675,8 @@ class PlanVisitController extends Controller
         Log::channel('planvisit')->info('Penghapusan plan visit berhasil', [
             'user_id' => $user->id,
             'plan_visit_id' => $planVisit->id,
+            'schedule_scope' => $planVisit->schedule_scope,
+            'source' => $planVisit->source,
             'deleted_count' => 1,
         ]);
 
@@ -482,5 +689,26 @@ class PlanVisitController extends Controller
             'data' => 1,
             'errors' => null,
         ]);
+    }
+
+    private function deleteRefusalReason(PlanVisit $planVisit): string
+    {
+        if ($planVisit->realized_at) {
+            return 'Plan visit sudah terealisasi dan tidak dapat dihapus';
+        }
+
+        if ($planVisit->isAssignedByManagement()) {
+            $creator = $planVisit->creator?->nama_lengkap;
+
+            return $creator
+                ? "Plan visit ini ditetapkan oleh {$creator} dan hanya bisa diubah dari web"
+                : 'Plan visit ini ditetapkan manajemen dan hanya bisa diubah dari web';
+        }
+
+        if ($planVisit->source === null && $planVisit->isWeekly()) {
+            return 'Plan visit mingguan tidak dapat dihapus';
+        }
+
+        return 'Plan visit yang sudah berjalan tidak dapat dihapus, hanya plan untuk besok dan seterusnya';
     }
 }

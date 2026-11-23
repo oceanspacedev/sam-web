@@ -10,6 +10,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\MorphTo;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Support\Arr;
 use Illuminate\Validation\ValidationException;
 
 class PlanVisit extends Model
@@ -29,6 +30,20 @@ class PlanVisit extends Model
         'deleted_at',
     ];
 
+    /** Sales created the plan for themself from the mobile app. */
+    public const SOURCE_APP = 'app';
+
+    /** Created from the admin web form. */
+    public const SOURCE_WEB = 'web';
+
+    /** Created by an Excel import on the admin web. */
+    public const SOURCE_IMPORT = 'import';
+
+    public const SOURCES = [self::SOURCE_APP, self::SOURCE_WEB, self::SOURCE_IMPORT];
+
+    /** Columns that record who made a plan; kept when an existing active plan is updated. */
+    public const ORIGIN_COLUMNS = ['created_by', 'source'];
+
     /**
      * Get the attributes that should be cast.
      *
@@ -46,6 +61,66 @@ class PlanVisit extends Model
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class)->withTrashed();
+    }
+
+    public function creator(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'created_by')->withTrashed();
+    }
+
+    public function deleter(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'deleted_by')->withTrashed();
+    }
+
+    /**
+     * 'self' when the sales made the plan for themself, 'assigned' when someone else
+     * (or the admin web / import) set it, null when the origin was never recorded.
+     */
+    public function origin(): ?string
+    {
+        if ($this->created_by !== null) {
+            return (int) $this->created_by === (int) $this->user_id ? 'self' : 'assigned';
+        }
+
+        if (in_array($this->source, [self::SOURCE_WEB, self::SOURCE_IMPORT], true)) {
+            return 'assigned';
+        }
+
+        return $this->source === self::SOURCE_APP ? 'self' : null;
+    }
+
+    /** Set by management on the admin web (form or import) for this user. */
+    public function isAssignedByManagement(): bool
+    {
+        return $this->origin() === 'assigned'
+            || in_array($this->source, [self::SOURCE_WEB, self::SOURCE_IMPORT], true);
+    }
+
+    /**
+     * Whether the plan's owner may delete it from the mobile app. Only plans the
+     * sales made themself in the app, and only before their period starts.
+     * Plans with no recorded origin keep the old rule: daily yes, weekly no.
+     */
+    public function canBeDeletedFromApp(?Carbon $now = null): bool
+    {
+        if ($this->realized_at || $this->isAssignedByManagement()) {
+            return false;
+        }
+
+        if ($this->source === null && $this->isWeekly()) {
+            return false;
+        }
+
+        $start = $this->period_start ?? ($this->tanggal_visit ? Carbon::parse($this->tanggal_visit) : null);
+
+        if (! $start) {
+            return false;
+        }
+
+        $today = ($now ?? now())->copy()->startOfDay();
+
+        return Carbon::parse($start)->startOfDay()->gt($today);
     }
 
     public function visitable(): MorphTo
@@ -145,6 +220,7 @@ class PlanVisit extends Model
         $this->forceFill(array_merge($attributes, [
             'realized_at' => null,
             'realized_visit_id' => null,
+            'deleted_by' => null,
         ]))->save();
 
         return $this;
@@ -201,7 +277,8 @@ class PlanVisit extends Model
             if ($existing->trashed()) {
                 $existing->restoreForReuse($attributes);
             } else {
-                $existing->update($attributes);
+                // The plan already exists: whoever made it first stays its creator.
+                $existing->update(Arr::except($attributes, self::ORIGIN_COLUMNS));
             }
 
             return [$existing->fresh() ?? $existing, false];
@@ -219,7 +296,8 @@ class PlanVisit extends Model
             if ($existing->trashed()) {
                 $existing->restoreForReuse($attributes);
             } else {
-                $existing->update($attributes);
+                // The plan already exists: whoever made it first stays its creator.
+                $existing->update(Arr::except($attributes, self::ORIGIN_COLUMNS));
             }
 
             return [$existing->fresh() ?? $existing, false];

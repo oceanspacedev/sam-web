@@ -8,4 +8,18 @@ return [
 
     // Seconds a second check-in of the same user waits for the first to finish.
     'checkin_lock_wait_seconds' => (int) env('VISIT_CHECKIN_LOCK_WAIT_SECONDS', 10),
+
+    // Weekly Plan Visit report (Laporan > Plan Visit and GET /api/planvisit/report).
+    'report' => [
+        // LEAD/NOO targets count as dealers. When false, only outlets are counted.
+        'include_registers' => (bool) env('PLAN_VISIT_REPORT_INCLUDE_REGISTERS', true),
+
+        // Status of a "% plan visit" value: the first entry whose `min` it reaches.
+        // Keep the entries ordered from the highest `min` to the lowest.
+        'status_thresholds' => [
+            ['min' => 90, 'key' => 'tercapai', 'label' => 'Tercapai', 'color' => 'success'],
+            ['min' => 70, 'key' => 'siap_siap', 'label' => 'Siap-siap', 'color' => 'warning'],
+            ['min' => 0, 'key' => 'perlu_perhatian', 'label' => 'Perlu perhatian', 'color' => 'danger'],
+        ],
+    ],
 ];

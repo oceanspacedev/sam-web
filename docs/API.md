@@ -83,7 +83,7 @@ Conditional fields:
 
 `badan_usahas[]`, `divisis[]`, `regions[]`, `clusters[]` berisi item `{id, name}`. `role` berisi `{id, name, organizational_scope_level}`. `permissions` hanya muncul saat resource adalah user yang sedang login, berisi boolean:
 
-`can_monitor_visit`, `can_manage_user`, `can_create_user`, `can_update_user`, `can_delete_user`, `can_manage_badan_usaha`, `can_manage_division`, `can_manage_region`, `can_manage_cluster`, `can_create_badan_usaha`, `can_update_badan_usaha`, `can_delete_badan_usaha`, `can_create_division`, `can_update_division`, `can_delete_division`, `can_create_region`, `can_update_region`, `can_delete_region`, `can_create_cluster`, `can_update_cluster`, `can_delete_cluster`.
+`can_monitor_visit`, `can_manage_user`, `can_view_plan_visit_report`, `can_view_team_plan_visit_report`, `can_create_user`, `can_update_user`, `can_delete_user`, `can_manage_badan_usaha`, `can_manage_division`, `can_manage_region`, `can_manage_cluster`, `can_create_badan_usaha`, `can_update_badan_usaha`, `can_delete_badan_usaha`, `can_create_division`, `can_update_division`, `can_delete_division`, `can_create_region`, `can_update_region`, `can_delete_region`, `can_create_cluster`, `can_update_cluster`, `can_delete_cluster`.
 
 ### Organization Resources
 
@@ -645,6 +645,124 @@ Output `404`: `meta.status = "error"`, `meta.message = "Plan visit tidak ditemuk
 Output `400`: `meta.status = "error"`, `meta.message = "Plan visit mingguan tidak dapat dihapus"`, `data = null`, `errors = null`.
 
 Business rules: plan visit must belong to the authenticated user. Weekly plan visits cannot be deleted through this endpoint.
+
+### `GET /api/planvisit/report`
+
+Weekly Plan Visit report of the authenticated user (own numbers only). Auth: required. Permission: `ViewAny:PlanVisit` (`permissions.can_view_plan_visit_report`).
+
+Query:
+
+| Field | Required | Rule |
+|---|---:|---|
+| `week` | no | integer 1 to 53, ISO week number; must exist in the year |
+| `year` | no | integer 2000 to 2100, ISO week-year; default the current ISO year when `week` is sent |
+| `tahun` | no | alias of `year` |
+| `date` | no | date; reports the week that contains it (used when `week` is not sent) |
+
+Without parameters the current week is reported. A `user_id` parameter is ignored.
+
+How it counts (all dates in `timezone`, the week is Monday 00:00 to the next Monday 00:00):
+
+- A dealer is the pair `(visitable_type, visitable_id)`; LEAD/NOO targets count as dealers unless `plan_visit.report.include_registers` is false.
+- `total_plan` = distinct dealers with an active daily or weekly plan whose `period_start` is in the week.
+- `plan_tervisit` = planned dealers with at least one active visit dated in the week. Any visit in the week fulfils the plan, whatever day it was planned for; a dealer visited several times counts once. The numbers are not taken from `tipe_visit` or `realized_at`.
+- `plan_tidak_tervisit` = `total_plan - plan_tervisit`. `extracall` = distinct dealers visited in the week without a plan in it.
+- `persen_plan_visit = plan_tervisit / total_plan`, `persen_extracall = extracall / total_plan`, `porsi_plan = plan_tervisit / (plan_tervisit + extracall)`; numbers with one decimal, `null` when the denominator is zero.
+- `status` = `{key, label}` from `plan_visit.report.status_thresholds` applied to `persen_plan_visit` (default: `tercapai` >= 90, `siap_siap` 70 to 89.9, `perlu_perhatian` below 70); `null` when there is no plan.
+- `kunjungan_per_hari` always has seven days (Senin to Minggu); `total` = distinct dealers visited that day, planned or not, so the days can sum to more than the weekly unique total. `total_kunjungan` is their sum.
+- A visit counts from check-in.
+
+Output `200`:
+
+```json
+{
+  "meta": { "code": 200, "status": "success", "message": "Laporan plan visit berhasil diambil" },
+  "data": {
+    "week": { "week": 50, "year": 2026, "start": "2026-12-07", "end": "2026-12-13", "label": "Week 50 · 7 – 13 Des 2026" },
+    "timezone": "Asia/Jakarta",
+    "current_week": { "week": 50, "year": 2026 },
+    "as_of": "2026-12-09T10:00:00+07:00",
+    "user": { "id": 12, "username": "abdurachim", "nama_lengkap": "ABDURACHIM NR" },
+    "summary": {
+      "total_plan": 30,
+      "plan_tervisit": 25,
+      "plan_tidak_tervisit": 5,
+      "extracall": 7,
+      "persen_plan_visit": 83.3,
+      "persen_extracall": 23.3,
+      "porsi_plan": 78.1,
+      "status": { "key": "siap_siap", "label": "Siap-siap" }
+    },
+    "kunjungan_per_hari": [
+      { "date": "2026-12-07", "day": "Senin", "total": 3 },
+      { "date": "2026-12-08", "day": "Selasa", "total": 6 },
+      { "date": "2026-12-09", "day": "Rabu", "total": 7 },
+      { "date": "2026-12-10", "day": "Kamis", "total": 6 },
+      { "date": "2026-12-11", "day": "Jumat", "total": 7 },
+      { "date": "2026-12-12", "day": "Sabtu", "total": 7 },
+      { "date": "2026-12-13", "day": "Minggu", "total": 0 }
+    ],
+    "total_kunjungan": 36,
+    "plan_belum_tervisit": [
+      { "target_type": "outlet", "id": 123, "kode_outlet": "D0123", "nama_outlet": "CELL MART SUMBER", "distric": "Cirebon Kab." }
+    ]
+  },
+  "errors": null
+}
+```
+
+`plan_belum_tervisit` is returned in full (no pagination), sorted by name; `target_type` is `outlet` or `register`.
+
+Output `403`: the role lacks `ViewAny:PlanVisit`. Output `422`: invalid `week`, `year` or `date`.
+
+### `GET /api/planvisit/report/team`
+
+Weekly Plan Visit report of every sales inside the caller's organizational scope. Auth: required. Permission: `View:LaporanPlanVisit` (`permissions.can_view_team_plan_visit_report`).
+
+Query: `week`, `year`/`tahun`, `date` as above, plus:
+
+| Field | Required | Rule |
+|---|---:|---|
+| `cluster_id` | no | integer, exists in `clusters.id`; only sales assigned to that cluster |
+| `user_id` | no | integer; only that sales. A user outside the caller's scope gives an empty report |
+
+One row per sales that has a plan or a visit in the week, highest `persen_plan_visit` first. `summary` is the sum of the rows (a dealer planned by two sales counts once for each).
+
+Output `200`:
+
+```json
+{
+  "meta": { "code": 200, "status": "success", "message": "Laporan plan visit tim berhasil diambil" },
+  "data": {
+    "week": { "week": 50, "year": 2026, "start": "2026-12-07", "end": "2026-12-13", "label": "Week 50 · 7 – 13 Des 2026" },
+    "timezone": "Asia/Jakarta",
+    "current_week": { "week": 50, "year": 2026 },
+    "as_of": "2026-12-09T10:00:00+07:00",
+    "filters": { "cluster_id": null },
+    "summary": {
+      "sales_count": 3, "total_plan": 90, "plan_tervisit": 70, "plan_tidak_tervisit": 20, "extracall": 29,
+      "persen_plan_visit": 77.8, "persen_extracall": 32.2, "porsi_plan": 70.7,
+      "status": { "key": "siap_siap", "label": "Siap-siap" }
+    },
+    "rows": [
+      {
+        "user": { "id": 11, "username": "tedy.b", "nama_lengkap": "TEDY BRAMASTA" },
+        "atasan": { "id": 4, "nama_lengkap": "ASM SUPERVISOR" },
+        "clusters": [ { "id": 7, "name": "CSW1" } ],
+        "total_plan": 30, "plan_tervisit": 30, "plan_tidak_tervisit": 0, "extracall": 2,
+        "persen_plan_visit": 100.0, "persen_extracall": 6.7, "porsi_plan": 93.8,
+        "status": { "key": "tercapai", "label": "Tercapai" },
+        "kunjungan_per_hari": { "senin": 6, "selasa": 3, "rabu": 4, "kamis": 6, "jumat": 3, "sabtu": 4, "minggu": 0 }
+      }
+    ]
+  },
+  "errors": null
+}
+```
+
+`atasan` comes from `users.tm_id` and is `null` when it is empty. The admin page Laporan > Plan Visit shows the same numbers and exports them to Excel (`laporan-plan-visit-{year}-W{week}.xlsx`).
+
+Output `403`: the role lacks `View:LaporanPlanVisit`. Output `422`: invalid `week`, `year`, `date` or `cluster_id`.
 
 ## Registers
 

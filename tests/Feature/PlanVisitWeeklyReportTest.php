@@ -282,11 +282,11 @@ test('lead and noo targets count as dealers unless the config excludes them', fu
 });
 
 test('status follows the configured thresholds', function (): void {
-    expect(PlanVisitWeeklyReport::statusFor(100.0))->toBe(['key' => 'tercapai', 'label' => 'Tercapai'])
+    expect(PlanVisitWeeklyReport::statusFor(100.0))->toBe(['key' => 'tercapai', 'label' => 'Tercapai', 'color' => 'success'])
         ->and(PlanVisitWeeklyReport::statusFor(90.0)['key'])->toBe('tercapai')
         ->and(PlanVisitWeeklyReport::statusFor(89.9)['key'])->toBe('siap_siap')
         ->and(PlanVisitWeeklyReport::statusFor(70.0)['key'])->toBe('siap_siap')
-        ->and(PlanVisitWeeklyReport::statusFor(69.9))->toBe(['key' => 'perlu_perhatian', 'label' => 'Perlu perhatian'])
+        ->and(PlanVisitWeeklyReport::statusFor(69.9))->toBe(['key' => 'perlu_perhatian', 'label' => 'Perlu perhatian', 'color' => 'danger'])
         ->and(PlanVisitWeeklyReport::statusFor(0.0)['key'])->toBe('perlu_perhatian')
         ->and(PlanVisitWeeklyReport::statusFor(null))->toBeNull()
         ->and(PlanVisitWeeklyReport::statusColorFor(83.3))->toBe('warning');
@@ -296,8 +296,13 @@ test('status follows the configured thresholds', function (): void {
         ['min' => 0, 'key' => 'kurang', 'label' => 'Kurang', 'color' => 'danger'],
     ]]);
 
-    expect(PlanVisitWeeklyReport::statusFor(60.0))->toBe(['key' => 'ok', 'label' => 'OK'])
+    expect(PlanVisitWeeklyReport::statusFor(60.0))->toBe(['key' => 'ok', 'label' => 'OK', 'color' => 'success'])
         ->and(PlanVisitWeeklyReport::statusFor(49.9)['key'])->toBe('kurang');
+
+    // A threshold configured without a colour still yields one.
+    config(['plan_visit.report.status_thresholds' => [['min' => 0, 'key' => 'ada', 'label' => 'Ada']]]);
+
+    expect(PlanVisitWeeklyReport::statusFor(10.0))->toBe(['key' => 'ada', 'label' => 'Ada', 'color' => 'gray']);
 });
 
 test('the team report has one row per sales and sums them', function (): void {
@@ -331,7 +336,7 @@ test('the team report has one row per sales and sums them', function (): void {
         'persen_plan_visit' => 66.7,
         'persen_extracall' => 33.3,
         'porsi_plan' => 66.7,
-        'status' => ['key' => 'perlu_perhatian', 'label' => 'Perlu perhatian'],
+        'status' => ['key' => 'perlu_perhatian', 'label' => 'Perlu perhatian', 'color' => 'danger'],
     ])
         // Highest % plan visit first; sales without plan or visit are left out.
         ->and(array_map(fn (array $row): string => $row['user']['username'], $data['rows']))->toBe(['tedy.b', 'adi.putro'])
@@ -341,7 +346,7 @@ test('the team report has one row per sales and sums them', function (): void {
             'total_plan' => 1,
             'plan_tervisit' => 1,
             'persen_plan_visit' => 100.0,
-            'status' => ['key' => 'tercapai', 'label' => 'Tercapai'],
+            'status' => ['key' => 'tercapai', 'label' => 'Tercapai', 'color' => 'success'],
             'kunjungan_per_hari' => ['senin' => 1, 'selasa' => 0, 'rabu' => 0, 'kamis' => 0, 'jumat' => 0, 'sabtu' => 0, 'minggu' => 0],
         ])
         ->and($data['rows'][0]['clusters'])->toHaveCount(1)

@@ -139,7 +139,7 @@ class PlanVisitWeeklyReport
     }
 
     /**
-     * @return array{total_plan: int, plan_tervisit: int, plan_tidak_tervisit: int, extracall: int, persen_plan_visit: float|null, persen_extracall: float|null, porsi_plan: float|null, status: array{key: string, label: string}|null}
+     * @return array{total_plan: int, plan_tervisit: int, plan_tidak_tervisit: int, extracall: int, persen_plan_visit: float|null, persen_extracall: float|null, porsi_plan: float|null, status: array{key: string, label: string, color: string}|null}
      */
     public static function metrics(int $totalPlan, int $planTervisit, int $extracall): array
     {
@@ -166,13 +166,18 @@ class PlanVisitWeeklyReport
     /**
      * Status of a "% plan visit" value from config plan_visit.report.status_thresholds.
      *
-     * @return array{key: string, label: string}|null null when there is no plan
+     * `color` is the threshold's colour token (success, warning, danger by default),
+     * so clients never hard-code the thresholds or their colours.
+     *
+     * @return array{key: string, label: string, color: string}|null null when there is no plan
      */
     public static function statusFor(?float $persenPlanVisit): ?array
     {
         $threshold = self::thresholdFor($persenPlanVisit);
 
-        return $threshold ? ['key' => $threshold['key'], 'label' => $threshold['label']] : null;
+        return $threshold
+            ? ['key' => $threshold['key'], 'label' => $threshold['label'], 'color' => $threshold['color']]
+            : null;
     }
 
     /** Filament colour name (success, warning, danger) of a "% plan visit" value; 'gray' without a plan. */

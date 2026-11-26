@@ -23,7 +23,7 @@ function planVisitExportReport(): array
                 'persen_plan_visit' => 83.3,
                 'persen_extracall' => 23.3,
                 'porsi_plan' => 78.1,
-                'status' => ['key' => 'siap_siap', 'label' => 'Siap-siap'],
+                'status' => ['key' => 'siap_siap', 'label' => 'Siap-siap', 'color' => 'warning'],
                 'kunjungan_per_hari' => ['senin' => 3, 'selasa' => 6, 'rabu' => 7, 'kamis' => 6, 'jumat' => 7, 'sabtu' => 7, 'minggu' => 4],
             ],
             [

@@ -668,7 +668,7 @@ How it counts (all dates in `timezone`, the week is Monday 00:00 to the next Mon
 - `plan_tervisit` = planned dealers with at least one active visit dated in the week. Any visit in the week fulfils the plan, whatever day it was planned for; a dealer visited several times counts once. The numbers are not taken from `tipe_visit` or `realized_at`.
 - `plan_tidak_tervisit` = `total_plan - plan_tervisit`. `extracall` = distinct dealers visited in the week without a plan in it.
 - `persen_plan_visit = plan_tervisit / total_plan`, `persen_extracall = extracall / total_plan`, `porsi_plan = plan_tervisit / (plan_tervisit + extracall)`; numbers with one decimal, `null` when the denominator is zero.
-- `status` = `{key, label}` from `plan_visit.report.status_thresholds` applied to `persen_plan_visit` (default: `tercapai` >= 90, `siap_siap` 70 to 89.9, `perlu_perhatian` below 70); `null` when there is no plan.
+- `status` = `{key, label, color}` from `plan_visit.report.status_thresholds` applied to `persen_plan_visit` (default: `tercapai` >= 90 `success`, `siap_siap` 70 to 89.9 `warning`, `perlu_perhatian` below 70 `danger`); `null` when there is no plan. `color` is the threshold's colour token.
 - `kunjungan_per_hari` always has seven days (Senin to Minggu); `total` = distinct dealers visited that day, planned or not, so the days can sum to more than the weekly unique total. `total_kunjungan` is their sum.
 - A visit counts from check-in.
 
@@ -691,7 +691,7 @@ Output `200`:
       "persen_plan_visit": 83.3,
       "persen_extracall": 23.3,
       "porsi_plan": 78.1,
-      "status": { "key": "siap_siap", "label": "Siap-siap" }
+      "status": { "key": "siap_siap", "label": "Siap-siap", "color": "warning" }
     },
     "kunjungan_per_hari": [
       { "date": "2026-12-07", "day": "Senin", "total": 3 },
@@ -742,7 +742,7 @@ Output `200`:
     "summary": {
       "sales_count": 3, "total_plan": 90, "plan_tervisit": 70, "plan_tidak_tervisit": 20, "extracall": 29,
       "persen_plan_visit": 77.8, "persen_extracall": 32.2, "porsi_plan": 70.7,
-      "status": { "key": "siap_siap", "label": "Siap-siap" }
+      "status": { "key": "siap_siap", "label": "Siap-siap", "color": "warning" }
     },
     "rows": [
       {
@@ -751,7 +751,7 @@ Output `200`:
         "clusters": [ { "id": 7, "name": "CSW1" } ],
         "total_plan": 30, "plan_tervisit": 30, "plan_tidak_tervisit": 0, "extracall": 2,
         "persen_plan_visit": 100.0, "persen_extracall": 6.7, "porsi_plan": 93.8,
-        "status": { "key": "tercapai", "label": "Tercapai" },
+        "status": { "key": "tercapai", "label": "Tercapai", "color": "success" },
         "kunjungan_per_hari": { "senin": 6, "selasa": 3, "rabu": 4, "kamis": 6, "jumat": 3, "sabtu": 4, "minggu": 0 }
       }
     ]

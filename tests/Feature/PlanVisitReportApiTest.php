@@ -46,7 +46,7 @@ test('a sales gets the weekly report of its own plans and visits', function (): 
         ->assertJsonPath('data.summary.plan_tidak_tervisit', 1)
         ->assertJsonPath('data.summary.extracall', 0)
         ->assertJsonPath('data.summary.persen_plan_visit', 50)
-        ->assertJsonPath('data.summary.status', ['key' => 'perlu_perhatian', 'label' => 'Perlu perhatian'])
+        ->assertJsonPath('data.summary.status', ['key' => 'perlu_perhatian', 'label' => 'Perlu perhatian', 'color' => 'danger'])
         ->assertJsonCount(7, 'data.kunjungan_per_hari')
         ->assertJsonPath('data.kunjungan_per_hari.1', ['date' => '2026-12-08', 'day' => 'Selasa', 'total' => 1])
         ->assertJsonPath('data.total_kunjungan', 1)
@@ -146,7 +146,8 @@ test('the team report lists every sales for a full-access viewer', function (): 
         ->assertJsonPath('data.summary.persen_plan_visit', 50)
         ->assertJsonPath('data.rows.0.user.nama_lengkap', 'FIRST')
         ->assertJsonPath('data.rows.0.persen_plan_visit', 100)
-        ->assertJsonPath('data.rows.0.status.key', 'tercapai')
+        ->assertJsonPath('data.rows.0.status', ['key' => 'tercapai', 'label' => 'Tercapai', 'color' => 'success'])
+        ->assertJsonPath('data.summary.status.color', 'danger')
         ->assertJsonPath('data.rows.0.kunjungan_per_hari', [
             'senin' => 0, 'selasa' => 1, 'rabu' => 0, 'kamis' => 0, 'jumat' => 0, 'sabtu' => 0, 'minggu' => 0,
         ])

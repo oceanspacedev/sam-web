@@ -5,6 +5,7 @@ namespace App\Http\Controllers\API;
 use App\Exceptions\Api\ForbiddenException;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\API\PlanVisitReportRequest;
+use App\Http\Requests\API\PlanVisitTeamReportRequest;
 use App\Support\PlanVisitWeeklyReport;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Auth;
@@ -17,7 +18,7 @@ class PlanVisitReportController extends Controller
      * Weekly Plan Visit report of the authenticated user.
      * GET /planvisit/report
      *
-     * Always the caller's own numbers: a `user_id` parameter is ignored.
+     * Always the caller's own numbers: `user_id` and `cluster_id` are neither used nor validated.
      */
     public function mine(PlanVisitReportRequest $request): JsonResponse
     {
@@ -37,7 +38,7 @@ class PlanVisitReportController extends Controller
      * Weekly Plan Visit report of every sales in the caller's organizational scope.
      * GET /planvisit/report/team
      */
-    public function team(PlanVisitReportRequest $request): JsonResponse
+    public function team(PlanVisitTeamReportRequest $request): JsonResponse
     {
         $user = Auth::user();
 
@@ -49,8 +50,8 @@ class PlanVisitReportController extends Controller
             $this->report->forTeam(
                 $user,
                 $request->reportWeek(),
-                $request->integer('cluster_id') ?: null,
-                $request->integer('user_id') ?: null,
+                $request->clusterId(),
+                $request->userId(),
             ),
             'Laporan plan visit tim berhasil diambil',
         );

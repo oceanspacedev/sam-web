@@ -27,10 +27,15 @@ final class PlanVisitReportWeek
         return self::containing(Carbon::now());
     }
 
-    /** The week that contains $date. */
+    /**
+     * The week that contains $date. A plain date is read in the application
+     * timezone; a moment with its own timezone or offset is converted to it
+     * first, so Monday 00:00 Jakarta given in UTC lands in the right week.
+     */
     public static function containing(Carbon|string $date): self
     {
-        $date = $date instanceof Carbon ? $date->copy() : Carbon::parse($date);
+        $date = ($date instanceof Carbon ? $date->copy() : Carbon::parse($date))
+            ->setTimezone((string) config('app.timezone'));
 
         return new self($date->startOfWeek(Carbon::MONDAY));
     }

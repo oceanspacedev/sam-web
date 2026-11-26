@@ -657,9 +657,9 @@ Query:
 | `week` | no | integer 1 to 53, ISO week number; must exist in the year |
 | `year` | no | integer 2000 to 2100, ISO week-year; default the current ISO year when `week` is sent |
 | `tahun` | no | alias of `year` |
-| `date` | no | date; reports the week that contains it (used when `week` is not sent) |
+| `date` | no | calendar date `YYYY-MM-DD`, read in Asia/Jakarta; reports the week that contains it (used when `week` is not sent). A timestamp or an offset (`2027-01-03T17:00:00Z`) is rejected with `422` |
 
-Without parameters the current week is reported. A `user_id` parameter is ignored.
+Without parameters the current week is reported. `user_id` and `cluster_id` are neither used nor validated here: whatever they hold, the response is the caller's own report.
 
 How it counts (all dates in `timezone`, the week is Monday 00:00 to the next Monday 00:00):
 
@@ -670,7 +670,7 @@ How it counts (all dates in `timezone`, the week is Monday 00:00 to the next Mon
 - `persen_plan_visit = plan_tervisit / total_plan`, `persen_extracall = extracall / total_plan`, `porsi_plan = plan_tervisit / (plan_tervisit + extracall)`; numbers with one decimal, `null` when the denominator is zero.
 - `status` = `{key, label, color}` from `plan_visit.report.status_thresholds` applied to `persen_plan_visit` (default: `tercapai` >= 90 `success`, `siap_siap` 70 to 89.9 `warning`, `perlu_perhatian` below 70 `danger`); `null` when there is no plan. `color` is the threshold's colour token.
 - `kunjungan_per_hari` always has seven days (Senin to Minggu); `total` = distinct dealers visited that day, planned or not, so the days can sum to more than the weekly unique total. `total_kunjungan` is their sum.
-- A visit counts from check-in.
+- A visit counts when it is active and its `tanggal_visit` is in the week. "From check-in" means no check-out is needed. A visit an admin recorded on the web panel with an empty `check_in_time` counts too, as it does everywhere else in the system. The unvisited list uses the same rule.
 
 Output `200`:
 
@@ -711,7 +711,7 @@ Output `200`:
 }
 ```
 
-`plan_belum_tervisit` is returned in full (no pagination), sorted by name; `target_type` is `outlet` or `register`.
+`plan_belum_tervisit` is returned in full (no pagination) and always has `plan_tidak_tervisit` items, sorted by name; `target_type` is `outlet` or `register`. `kode_outlet`, `nama_outlet` and `distric` are nullable: a dealer that was permanently removed is still listed (last), with these three `null`.
 
 Output `403`: the role lacks `ViewAny:PlanVisit`. Output `422`: invalid `week`, `year` or `date`.
 
@@ -723,8 +723,10 @@ Query: `week`, `year`/`tahun`, `date` as above, plus:
 
 | Field | Required | Rule |
 |---|---:|---|
-| `cluster_id` | no | integer, exists in `clusters.id`; only sales assigned to that cluster |
-| `user_id` | no | integer; only that sales. A user outside the caller's scope gives an empty report |
+| `cluster_id` | no | integer >= 1, exists in `clusters.id`; only sales assigned to that cluster |
+| `user_id` | no | integer >= 1; only that sales. A user outside the caller's scope gives an empty report |
+
+An empty filter value means no filter; `0`, a negative or a non-numeric value is rejected with `422`.
 
 One row per sales that has a plan or a visit in the week, highest `persen_plan_visit` first. `summary` is the sum of the rows (a dealer planned by two sales counts once for each).
 
@@ -762,7 +764,9 @@ Output `200`:
 
 `atasan` comes from `users.tm_id` and is `null` when it is empty. The admin page Laporan > Plan Visit shows the same numbers and exports them to Excel (`laporan-plan-visit-{year}-W{week}.xlsx`).
 
-Output `403`: the role lacks `View:LaporanPlanVisit`. Output `422`: invalid `week`, `year`, `date` or `cluster_id`.
+Output `403`: the role lacks `View:LaporanPlanVisit`. Output `422`: invalid `week`, `year`, `date`, `cluster_id` or `user_id`.
+
+The permission is granted per role in the admin panel: Settings > Roles > edit the role > tab Pages > "Dashboard Plan Visit".
 
 ## Registers
 

@@ -1,8 +1,11 @@
 <?php
 
 use App\Filament\Pages\LaporanPlanVisit;
+use App\Models\Permission;
 use Carbon\Carbon;
 use Livewire\Livewire;
+use PhpOffice\PhpSpreadsheet\IOFactory;
+use Spatie\Permission\PermissionRegistrar;
 use Tests\Concerns\BuildsPlanVisitReportData;
 
 uses(BuildsPlanVisitReportData::class);
@@ -113,4 +116,67 @@ test('export downloads the weekly excel file and needs the export permission', f
         ->assertDontSee('Export Excel')
         ->call('exportExcel')
         ->assertForbidden();
+});
+
+test('an open page stops working as soon as the permission is revoked', function (): void {
+    $org = $this->reportHierarchy();
+    $this->planFor($this->reportSales($org, ['nama_lengkap' => 'SALES RAHASIA']), $this->reportOutlet($org), '2026-12-07', 'weekly');
+
+    $admin = $this->reportAdmin();
+    $this->actingAs($admin);
+
+    // Three browser tabs with the page open.
+    $open = fn () => Livewire::test(LaporanPlanVisit::class)->assertSee('SALES RAHASIA');
+    [$filterTab, $weekTab, $exportTab] = [$open(), $open(), $open()];
+
+    // The permission is taken away while the page is still open in the browser.
+    $admin->role->syncPermissions([Permission::where('name', 'ViewAny:PlanVisit')->firstOrFail()]);
+    app(PermissionRegistrar::class)->forgetCachedPermissions();
+    $this->actingAs($admin->fresh());
+
+    $filterTab->call('applyFilters')->assertForbidden();
+    $weekTab->set('week', 49)->assertForbidden();
+    $exportTab->call('exportExcel')->assertForbidden();
+});
+
+test('the export of a scoped viewer holds only the sales inside its scope', function (): void {
+    $org = $this->reportHierarchy();
+    $otherOrg = $this->reportHierarchy();
+    $inside = $this->reportSales($org, ['nama_lengkap' => 'SALES DALAM', 'username' => 'sales.dalam']);
+    $outside = $this->reportSales($otherOrg, ['nama_lengkap' => 'SALES LUAR', 'username' => 'sales.luar']);
+    $visited = $this->reportOutlet($org);
+
+    $this->planFor($inside, $visited, '2026-12-07', 'weekly');
+    $this->planFor($inside, $this->reportOutlet($org), '2026-12-07', 'weekly');
+    $this->visitFor($inside, $visited, '2026-12-08');
+    $this->planFor($outside, $this->reportOutlet($otherOrg), '2026-12-07', 'weekly');
+
+    $this->actingAs($this->reportAdmin('cluster', $org));
+
+    $page = Livewire::test(LaporanPlanVisit::class)
+        ->assertSee('SALES DALAM')
+        ->assertDontSee('SALES LUAR')
+        ->call('exportExcel')
+        ->assertFileDownloaded('laporan-plan-visit-2026-W50.xlsx');
+
+    // Read the workbook that was actually sent to the browser.
+    $path = tempnam(sys_get_temp_dir(), 'plan-visit-export').'.xlsx';
+    file_put_contents($path, base64_decode($page->effects['download']['content']));
+    $sheet = IOFactory::load($path)->getActiveSheet();
+    @unlink($path);
+
+    $usernames = [];
+    for ($row = 2; $row <= $sheet->getHighestRow(); $row++) {
+        $usernames[] = $sheet->getCell('A'.$row)->getValue();
+    }
+
+    expect($usernames)->toBe(['sales.dalam'])
+        ->and($sheet->getCell('B2')->getValue())->toBe('SALES DALAM')
+        ->and($sheet->getCell('E1')->getValue())->toBe('PLAN WEEK 50')
+        ->and($sheet->getCell('E2')->getValue())->toBe(2)
+        ->and($sheet->getCell('F2')->getValue())->toBe(1)
+        ->and($sheet->getCell('G2')->getValue())->toBe(1)
+        ->and($sheet->getCell('H2')->getValue())->toBe(0)
+        ->and($sheet->getCell('I2')->getFormattedValue())->toBe('50%')
+        ->and($sheet->getCell('M2')->getValue())->toBe(1);
 });

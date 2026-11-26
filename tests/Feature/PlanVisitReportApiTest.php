@@ -75,6 +75,33 @@ test('the own report ignores a user_id parameter', function (): void {
         ->assertJsonPath('data.summary.status', null);
 });
 
+test('the own report does not validate user_id or cluster_id', function (string $query): void {
+    $sales = $this->reportSales();
+
+    $this->actingAs($sales, 'sanctum')
+        ->getJson('/api/planvisit/report?'.$query)
+        ->assertOk()
+        ->assertJsonPath('data.user.id', $sales->id);
+})->with([
+    'non-numeric user' => ['user_id=abc'],
+    'zero user' => ['user_id=0'],
+    'unknown cluster' => ['cluster_id=999999'],
+    'non-numeric cluster' => ['cluster_id=xyz&user_id=-5'],
+]);
+
+test('the team report rejects invalid filters', function (string $query): void {
+    $this->actingAs($this->reportAdmin(), 'sanctum')
+        ->getJson('/api/planvisit/report/team?'.$query)
+        ->assertStatus(422);
+})->with([
+    'non-numeric user' => ['user_id=abc'],
+    'zero user' => ['user_id=0'],
+    'negative user' => ['user_id=-1'],
+    'zero cluster' => ['cluster_id=0'],
+    'negative cluster' => ['cluster_id=-1'],
+    'non-numeric cluster' => ['cluster_id=xyz'],
+]);
+
 test('the week can be chosen by week and year, tahun, or date', function (string $query, int $week, int $year): void {
     $this->actingAs($this->reportSales(), 'sanctum')
         ->getJson('/api/planvisit/report?'.$query)
@@ -88,6 +115,8 @@ test('the week can be chosen by week and year, tahun, or date', function (string
     'week only uses the current year' => ['week=3', 3, 2026],
     'date' => ['date=2026-01-01', 1, 2026],
     'iso week-year differs from the calendar year' => ['date=2025-12-29', 1, 2026],
+    'sunday of week 53' => ['date=2027-01-03', 53, 2026],
+    'monday of week 1' => ['date=2027-01-04', 1, 2027],
 ]);
 
 test('an invalid week is rejected', function (string $query): void {
@@ -99,7 +128,23 @@ test('an invalid week is rejected', function (string $query): void {
     'week 54' => ['week=54&year=2026'],
     'week 53 of a 52-week year' => ['week=53&year=2027'],
     'bad date' => ['date=not-a-date'],
+    // `date` is a calendar date in Asia/Jakarta. This moment is Monday 00:00 WIB (2027-W01)
+    // but Sunday in UTC (2026-W53); it is refused rather than guessed.
+    'timestamp with offset' => ['date=2027-01-03T17:00:00Z'],
+    'date with time' => ['date=2027-01-03 17:00:00'],
+    'other date format' => ['date=03-01-2027'],
 ]);
+
+test('a rejected date says which format is expected', function (): void {
+    $this->actingAs($this->reportSales(), 'sanctum')
+        ->getJson('/api/planvisit/report?date=2027-01-03T17:00:00Z')
+        ->assertStatus(422)
+        ->assertJsonPath('meta.status', 'error');
+
+    $this->actingAs($this->reportAdmin(), 'sanctum')
+        ->getJson('/api/planvisit/report/team?date=2027-01-03T17:00:00Z')
+        ->assertStatus(422);
+});
 
 test('the report endpoints need a login', function (string $url): void {
     $this->getJson($url)->assertUnauthorized();

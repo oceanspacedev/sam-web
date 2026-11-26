@@ -60,6 +60,17 @@ class LaporanPlanVisit extends Page
         return auth()->user()?->can('View:LaporanPlanVisit') ?? false;
     }
 
+    /**
+     * Runs on every request of the page, the first render and each later
+     * Livewire call (filter, export), before anything is queried. Filament
+     * itself only checks canAccess() when the page is mounted, so a session
+     * that is still open after the permission was revoked would keep working.
+     */
+    public function boot(): void
+    {
+        abort_unless(static::canAccess(), 403);
+    }
+
     public function mount(): void
     {
         $this->normalizeFilters();

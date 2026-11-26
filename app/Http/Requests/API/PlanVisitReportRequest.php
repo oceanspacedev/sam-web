@@ -8,8 +8,13 @@ use Illuminate\Validation\Validator;
 
 /**
  * Week selection of the weekly Plan Visit report: `week` + `year` (ISO week and
- * ISO week-year; `tahun` is accepted like on GET /planvisit), or any `date`
- * inside the week. Without them the current week is reported.
+ * ISO week-year; `tahun` is accepted like on GET /planvisit), or a calendar
+ * `date` (YYYY-MM-DD, Asia/Jakarta) inside the week. Without them the current
+ * week is reported.
+ *
+ * Nothing else is validated here: the own-data endpoint ignores `user_id` and
+ * `cluster_id` whatever they hold. The team endpoint adds its filters in
+ * PlanVisitTeamReportRequest.
  */
 class PlanVisitReportRequest extends FormRequest
 {
@@ -24,9 +29,8 @@ class PlanVisitReportRequest extends FormRequest
             'week' => ['sometimes', 'integer', 'min:1', 'max:53'],
             'year' => ['sometimes', 'integer', 'min:2000', 'max:2100'],
             'tahun' => ['sometimes', 'integer', 'min:2000', 'max:2100'],
-            'date' => ['sometimes', 'date'],
-            'cluster_id' => ['sometimes', 'nullable', 'integer', 'exists:clusters,id'],
-            'user_id' => ['sometimes', 'nullable', 'integer'],
+            // A calendar date only: a timestamp or offset would make the week depend on its timezone.
+            'date' => ['sometimes', 'date_format:Y-m-d'],
         ];
     }
 
@@ -35,8 +39,7 @@ class PlanVisitReportRequest extends FormRequest
         return [
             'week.min' => 'Minggu harus antara 1 dan 53',
             'week.max' => 'Minggu harus antara 1 dan 53',
-            'date.date' => 'Format tanggal tidak valid',
-            'cluster_id.exists' => 'Cluster tidak ditemukan',
+            'date.date_format' => 'Tanggal harus berformat YYYY-MM-DD',
         ];
     }
 

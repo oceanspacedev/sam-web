@@ -4,6 +4,7 @@ use App\Models\Register;
 use App\Support\PlanVisitReportWeek;
 use App\Support\PlanVisitWeeklyReport;
 use Carbon\Carbon;
+use Illuminate\Support\Facades\DB;
 use Tests\Concerns\BuildsPlanVisitReportData;
 
 uses(BuildsPlanVisitReportData::class);
@@ -182,7 +183,13 @@ test('week helpers resolve labels, long years and request input', function (): v
         ->and(PlanVisitReportWeek::current()->toArray())->toMatchArray(['week' => 50, 'year' => 2026])
         ->and(PlanVisitReportWeek::resolve(2, 2026)->start()->toDateString())->toBe('2026-01-05')
         ->and(PlanVisitReportWeek::resolve(null, null, '2026-12-13')->week())->toBe(50)
-        ->and(PlanVisitReportWeek::resolve()->week())->toBe(50);
+        ->and(PlanVisitReportWeek::resolve()->week())->toBe(50)
+        // Plain dates around the 2026-W53 / 2027-W01 border.
+        ->and(PlanVisitReportWeek::containing('2027-01-03')->toArray())->toMatchArray(['week' => 53, 'year' => 2026])
+        ->and(PlanVisitReportWeek::containing('2027-01-04')->toArray())->toMatchArray(['week' => 1, 'year' => 2027])
+        // A moment given in another timezone is placed by its Jakarta date: this is Monday 00:00 WIB.
+        ->and(PlanVisitReportWeek::containing(Carbon::parse('2027-01-03T17:00:00Z'))->toArray())->toMatchArray(['week' => 1, 'year' => 2027, 'start' => '2027-01-04'])
+        ->and(PlanVisitReportWeek::containing('2027-01-03T16:59:59Z')->toArray())->toMatchArray(['week' => 53, 'year' => 2026]);
 });
 
 test('without a plan the percentages and status are null', function (): void {
@@ -238,8 +245,77 @@ test('a visit an admin recorded without a check-in time still counts', function 
 
     $data = $this->report->forUser($sales, $this->week);
 
+    // The counts and the unvisited list use the same rule.
     expect($data['summary'])->toMatchArray(['total_plan' => 1, 'plan_tervisit' => 1, 'plan_tidak_tervisit' => 0])
+        ->and($data['total_kunjungan'])->toBe(1)
+        ->and($data['plan_belum_tervisit'])->toBe([]);
+});
+
+test('a dealer that no longer exists stays in the unvisited list with empty display fields', function (): void {
+    $sales = $this->reportSales();
+    $gone = $this->reportOutlet();
+    $kept = $this->reportOutlet(null, ['nama_outlet' => 'TOKO MASIH ADA']);
+    $goneId = $gone->id;
+
+    $this->planFor($sales, $gone, '2026-12-07', 'weekly');
+    $this->planFor($sales, $kept, '2026-12-07', 'weekly');
+    $gone->forceDelete();
+
+    $data = $this->report->forUser($sales, $this->week);
+
+    // The list has as many items as the count, and the missing dealer comes last.
+    expect($data['summary']['plan_tidak_tervisit'])->toBe(2)
+        ->and($data['plan_belum_tervisit'])->toHaveCount(2)
+        ->and($data['plan_belum_tervisit'][0]['nama_outlet'])->toBe('TOKO MASIH ADA')
+        ->and($data['plan_belum_tervisit'][1])->toBe([
+            'target_type' => 'outlet',
+            'id' => $goneId,
+            'kode_outlet' => null,
+            'nama_outlet' => null,
+            'distric' => null,
+        ]);
+});
+
+test('week 53 ends on sunday 23:59:59 and an outlet and a register sharing an id stay apart', function (): void {
+    // ISO week 53 of 2026: Monday 28 December 2026 to Sunday 3 January 2027.
+    $week = PlanVisitReportWeek::fromIso(2026, 53);
+    $sales = $this->reportSales();
+    $org = $this->reportHierarchy();
+    $outlet = $this->reportOutlet($org);
+    $register = Register::factory()->create($org + ['id' => $outlet->id]);
+    $nextWeekOutlet = $this->reportOutlet($org);
+
+    expect($register->id)->toBe($outlet->id)
+        ->and($week->toArray())->toMatchArray(['week' => 53, 'year' => 2026, 'start' => '2026-12-28', 'end' => '2027-01-03']);
+
+    // Both planned; only the outlet is visited, in the last second of the week.
+    $this->planFor($sales, $outlet, '2026-12-28', 'weekly');
+    $this->planFor($sales, $register, '2026-12-28', 'weekly');
+    // Written straight to the table: the model casts tanggal_visit to a date and would drop the time.
+    DB::table('visits')
+        ->where('id', $this->visitFor($sales, $outlet, '2026-12-28')->id)
+        ->update(['tanggal_visit' => '2027-01-03 23:59:59']);
+    // One second later is Monday 00:00 of 2027-W01.
+    DB::table('visits')
+        ->where('id', $this->visitFor($sales, $nextWeekOutlet, '2026-12-28')->id)
+        ->update(['tanggal_visit' => '2027-01-04 00:00:00']);
+
+    expect(DB::table('visits')->where('user_id', $sales->id)->orderBy('tanggal_visit')->pluck('tanggal_visit')->all())
+        ->toBe(['2027-01-03 23:59:59', '2027-01-04 00:00:00']);
+
+    $data = $this->report->forUser($sales, $week);
+
+    expect($data['summary'])->toMatchArray(['total_plan' => 2, 'plan_tervisit' => 1, 'plan_tidak_tervisit' => 1, 'extracall' => 0])
+        ->and($data['plan_belum_tervisit'])->toHaveCount(1)
+        ->and($data['plan_belum_tervisit'][0])->toMatchArray(['target_type' => 'register', 'id' => $register->id])
+        ->and($data['kunjungan_per_hari'][6])->toBe(['date' => '2027-01-03', 'day' => 'Minggu', 'total' => 1])
         ->and($data['total_kunjungan'])->toBe(1);
+
+    $nextWeek = $this->report->forUser($sales, PlanVisitReportWeek::fromIso(2027, 1));
+
+    expect($nextWeek['week'])->toMatchArray(['week' => 1, 'year' => 2027, 'start' => '2027-01-04'])
+        ->and($nextWeek['summary'])->toMatchArray(['total_plan' => 0, 'extracall' => 1])
+        ->and($nextWeek['kunjungan_per_hari'][0]['total'])->toBe(1);
 });
 
 test('a visit counts from check-in, before check-out', function (): void {

@@ -290,52 +290,60 @@ class PlanVisitWeeklyReport
     /**
      * Dealers the sales planned for the week and has not visited in it.
      *
+     * The list is built from the plan identities, the same ones the summary
+     * counts, so it always has `plan_tidak_tervisit` items. A dealer that was
+     * soft-deleted keeps its name; one that no longer exists at all (force
+     * deleted) is still listed, with null display fields.
+     *
      * @return array<int, array{target_type: string, id: int, kode_outlet: string|null, nama_outlet: string|null, distric: string|null}>
      */
     private function unvisitedPlans(User $sales, PlanVisitReportWeek $week): array
     {
         $userIds = [(int) $sales->id];
-        [$start, $end] = $this->range($week);
 
-        $targets = $this->plansInWeek($week, $userIds)
+        // "Visited" is decided by visitsInWeek(), the same rule the counts use.
+        $visitOfThisDealer = $this->visitsInWeek($week, $userIds)
+            ->selectRaw('1')
+            ->whereColumn('visits.user_id', 'plan_visits.user_id')
+            ->whereColumn('visits.visitable_type', 'plan_visits.visitable_type')
+            ->whereColumn('visits.visitable_id', 'plan_visits.visitable_id');
+
+        $identities = $this->plansInWeek($week, $userIds)
             ->select('plan_visits.visitable_type', 'plan_visits.visitable_id')
             ->distinct()
-            ->whereNotExists(function (Builder $visit) use ($start, $end): void {
-                $visit->selectRaw('1')
-                    ->from('visits')
-                    ->whereNull('visits.deleted_at')
-                    ->whereColumn('visits.user_id', 'plan_visits.user_id')
-                    ->whereColumn('visits.visitable_type', 'plan_visits.visitable_type')
-                    ->whereColumn('visits.visitable_id', 'plan_visits.visitable_id')
-                    ->where('visits.tanggal_visit', '>=', $start)
-                    ->where('visits.tanggal_visit', '<', $end);
-            })
+            ->whereNotExists($visitOfThisDealer)
             ->get();
 
-        $items = collect();
+        $targetTypes = [Outlet::class => 'outlet', Register::class => 'register'];
+        $targets = [];
 
-        foreach ([Outlet::class => 'outlet', Register::class => 'register'] as $modelClass => $targetType) {
-            $ids = $targets->where('visitable_type', $modelClass)->pluck('visitable_id');
+        foreach ($targetTypes as $modelClass => $targetType) {
+            $ids = $identities->where('visitable_type', $modelClass)->pluck('visitable_id');
 
-            if ($ids->isEmpty()) {
-                continue;
-            }
-
-            // Soft-deleted dealers stay listed: the plan for them is still open.
-            $modelClass::withTrashed()
-                ->whereIn('id', $ids)
-                ->get(['id', 'kode_outlet', 'nama_outlet', 'distric'])
-                ->each(fn ($target) => $items->push([
-                    'target_type' => $targetType,
-                    'id' => (int) $target->id,
-                    'kode_outlet' => $target->kode_outlet,
-                    'nama_outlet' => $target->nama_outlet,
-                    'distric' => $target->distric,
-                ]));
+            $targets[$modelClass] = $ids->isEmpty()
+                ? collect()
+                : $modelClass::withTrashed()
+                    ->whereIn('id', $ids)
+                    ->get(['id', 'kode_outlet', 'nama_outlet', 'distric'])
+                    ->keyBy('id');
         }
 
-        return $items
-            ->sortBy(fn (array $item): string => mb_strtolower((string) $item['nama_outlet']))
+        return $identities
+            ->map(function (object $identity) use ($targetTypes, $targets): array {
+                $target = ($targets[$identity->visitable_type] ?? collect())->get($identity->visitable_id);
+
+                return [
+                    'target_type' => $targetTypes[$identity->visitable_type]
+                        ?? strtolower(class_basename((string) $identity->visitable_type)),
+                    'id' => (int) $identity->visitable_id,
+                    'kode_outlet' => $target?->kode_outlet,
+                    'nama_outlet' => $target?->nama_outlet,
+                    'distric' => $target?->distric,
+                ];
+            })
+            // By name; dealers that no longer exist have none and come last.
+            ->sort(fn (array $a, array $b): int => [$a['nama_outlet'] === null, mb_strtolower((string) $a['nama_outlet']), $a['id']]
+                <=> [$b['nama_outlet'] === null, mb_strtolower((string) $b['nama_outlet']), $b['id']])
             ->values()
             ->all();
     }

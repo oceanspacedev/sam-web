@@ -5,7 +5,8 @@ use App\Models\User;
 
 test('UserMonthlyOutletsExport includes 6 cycle sheets for outlets, registers, daily/weekly plans, visits, and unvisited outlets', function () {
     $user = User::factory()->make(['id' => 662]);
-    $export = new UserMonthlyOutletsExport($user);
+    // The sheet titles carry the month; pin it so the test does not depend on today's date.
+    $export = new UserMonthlyOutletsExport($user, 8, 2026);
 
     $sheets = $export->sheets();
 

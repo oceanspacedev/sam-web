@@ -14,12 +14,20 @@ return [
         // LEAD/NOO targets count as dealers. When false, only outlets are counted.
         'include_registers' => (bool) env('PLAN_VISIT_REPORT_INCLUDE_REGISTERS', true),
 
-        // Status of a "% plan visit" value: the first entry whose `min` it reaches.
+        // Status of a "% plan visit" value (a whole number): the first entry whose `min` it reaches.
         // Keep the entries ordered from the highest `min` to the lowest.
         'status_thresholds' => [
             ['min' => 90, 'key' => 'tercapai', 'label' => 'Tercapai', 'color' => 'success'],
             ['min' => 70, 'key' => 'siap_siap', 'label' => 'Siap-siap', 'color' => 'warning'],
             ['min' => 0, 'key' => 'perlu_perhatian', 'label' => 'Perlu perhatian', 'color' => 'danger'],
+        ],
+
+        // Badge colour of "porsi plan" (planned share of the visited dealers) on the
+        // admin page: the first entry whose `min` it reaches. Separate from the status above.
+        'porsi_thresholds' => [
+            ['min' => 70, 'color' => 'success'],
+            ['min' => 50, 'color' => 'warning'],
+            ['min' => 0, 'color' => 'danger'],
         ],
     ],
 ];

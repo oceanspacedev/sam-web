@@ -667,8 +667,8 @@ How it counts (all dates in `timezone`, the week is Monday 00:00 to the next Mon
 - `total_plan` = distinct dealers with an active daily or weekly plan whose `period_start` is in the week.
 - `plan_tervisit` = planned dealers with at least one active visit dated in the week. Any visit in the week fulfils the plan, whatever day it was planned for; a dealer visited several times counts once. The numbers are not taken from `tipe_visit` or `realized_at`.
 - `plan_tidak_tervisit` = `total_plan - plan_tervisit`. `extracall` = distinct dealers visited in the week without a plan in it.
-- `persen_plan_visit = plan_tervisit / total_plan`, `persen_extracall = extracall / total_plan`, `porsi_plan = plan_tervisit / (plan_tervisit + extracall)`; numbers with one decimal, `null` when the denominator is zero.
-- `status` = `{key, label, color}` from `plan_visit.report.status_thresholds` applied to `persen_plan_visit` (default: `tercapai` >= 90 `success`, `siap_siap` 70 to 89.9 `warning`, `perlu_perhatian` below 70 `danger`); `null` when there is no plan. `color` is the threshold's colour token.
+- `persen_plan_visit = plan_tervisit / total_plan`, `persen_extracall = extracall / total_plan`, `porsi_plan = plan_tervisit / (plan_tervisit + extracall)`; whole numbers, each rounded once from the exact ratio, half up (5/13 is `38`, 17/19 is `89`), `null` when the denominator is zero. Clients show them as they are and never round again; the admin page and the Excel export show the same values.
+- `status` = `{key, label, color}` from `plan_visit.report.status_thresholds` applied to `persen_plan_visit` (default: `tercapai` >= 90 `success`, `siap_siap` 70 to 89 `warning`, `perlu_perhatian` below 70 `danger`). It is decided on the whole number that is returned, so a `persen_plan_visit` of 90 is always `tercapai`; `null` when there is no plan. `color` is the threshold's colour token.
 - `kunjungan_per_hari` always has seven days (Senin to Minggu); `total` = distinct dealers visited that day, planned or not, so the days can sum to more than the weekly unique total. `total_kunjungan` is their sum.
 - A visit counts when it is active and its `tanggal_visit` is in the week. "From check-in" means no check-out is needed. A visit an admin recorded on the web panel with an empty `check_in_time` counts too, as it does everywhere else in the system. The unvisited list uses the same rule.
 
@@ -688,9 +688,9 @@ Output `200`:
       "plan_tervisit": 25,
       "plan_tidak_tervisit": 5,
       "extracall": 7,
-      "persen_plan_visit": 83.3,
-      "persen_extracall": 23.3,
-      "porsi_plan": 78.1,
+      "persen_plan_visit": 83,
+      "persen_extracall": 23,
+      "porsi_plan": 78,
       "status": { "key": "siap_siap", "label": "Siap-siap", "color": "warning" }
     },
     "kunjungan_per_hari": [
@@ -743,7 +743,7 @@ Output `200`:
     "filters": { "cluster_id": null },
     "summary": {
       "sales_count": 3, "total_plan": 90, "plan_tervisit": 70, "plan_tidak_tervisit": 20, "extracall": 29,
-      "persen_plan_visit": 77.8, "persen_extracall": 32.2, "porsi_plan": 70.7,
+      "persen_plan_visit": 78, "persen_extracall": 32, "porsi_plan": 71,
       "status": { "key": "siap_siap", "label": "Siap-siap", "color": "warning" }
     },
     "rows": [
@@ -752,7 +752,7 @@ Output `200`:
         "atasan": { "id": 4, "nama_lengkap": "ASM SUPERVISOR" },
         "clusters": [ { "id": 7, "name": "CSW1" } ],
         "total_plan": 30, "plan_tervisit": 30, "plan_tidak_tervisit": 0, "extracall": 2,
-        "persen_plan_visit": 100.0, "persen_extracall": 6.7, "porsi_plan": 93.8,
+        "persen_plan_visit": 100, "persen_extracall": 7, "porsi_plan": 94,
         "status": { "key": "tercapai", "label": "Tercapai", "color": "success" },
         "kunjungan_per_hari": { "senin": 6, "selasa": 3, "rabu": 4, "kamis": 6, "jumat": 3, "sabtu": 4, "minggu": 0 }
       }

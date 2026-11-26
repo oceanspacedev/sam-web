@@ -8,11 +8,10 @@
         $cardInner = 'h-full rounded-lg bg-white p-4 ring-1 ring-gray-200 dark:bg-gray-900 dark:ring-white/10';
         $sectionHead = 'font-sans text-base font-semibold text-gray-900 dark:text-white';
         $select = 'rounded-lg border border-gray-300 bg-white py-1.5 pl-3 pr-8 text-sm text-gray-900 shadow-sm focus:border-primary-500 focus:ring-primary-500 dark:border-white/10 dark:bg-gray-900 dark:text-white';
-        $th = 'px-3 py-2 text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400';
-        $td = 'px-3 py-3 text-sm text-gray-900 dark:text-white';
-        // The detail table is wide (15 columns): tighter cells keep Senin–Sabtu on screen.
-        $thTight = 'px-2 py-2 text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400';
-        $tdTight = 'px-2 py-3 text-sm text-gray-900 dark:text-white';
+        // The detail table is wide (15 columns): tight cells and wrapping headers keep Senin–Sabtu on a 1440px screen.
+        // Headers may wrap onto two lines; the cells stay on one.
+        $thTight = 'px-1.5 py-2 align-bottom text-[10px] font-semibold uppercase leading-tight tracking-wide text-gray-500 dark:text-gray-400';
+        $tdTight = 'whitespace-nowrap px-1.5 py-3 text-sm text-gray-900 dark:text-white';
 
         // Status colour (config plan_visit.report.status_thresholds) -> classes.
         $tones = [
@@ -21,13 +20,19 @@
             'danger' => ['bar' => 'bg-danger-500', 'text' => 'text-danger-600 dark:text-danger-400', 'badge' => 'bg-danger-50 text-danger-700 ring-danger-600/20 dark:bg-danger-500/10 dark:text-danger-300 dark:ring-danger-400/30'],
             'gray' => ['bar' => 'bg-gray-400', 'text' => 'text-gray-500 dark:text-gray-400', 'badge' => 'bg-gray-50 text-gray-600 ring-gray-500/20 dark:bg-white/5 dark:text-gray-300 dark:ring-white/20'],
         ];
-        $toneOf = fn (?float $percent): array => $tones[\App\Support\PlanVisitWeeklyReport::statusColorFor($percent)] ?? $tones['gray'];
+        $toneOf = fn (?int $percent): array => $tones[\App\Support\PlanVisitWeeklyReport::statusColorFor($percent)] ?? $tones['gray'];
+        // Porsi plan has its own thresholds (config plan_visit.report.porsi_thresholds).
+        $porsiToneOf = fn (?int $percent): array => $tones[\App\Support\PlanVisitWeeklyReport::porsiColorFor($percent)] ?? $tones['gray'];
         $badge = 'inline-flex items-center rounded-md px-2 py-0.5 text-xs font-semibold ring-1 ring-inset';
 
-        // Zero denominator -> "–"; otherwise a whole percentage.
-        $pct = fn (?float $value): string => $value === null ? '–' : round($value).'%';
+        // Zero denominator -> "–". The value is already a whole number, rounded once
+        // from the exact ratio by PlanVisitWeeklyReport::percent(); never round it again here.
+        $pct = fn (?int $value): string => $value === null ? '–' : $value.'%';
 
         $days = ['senin' => 'Senin', 'selasa' => 'Selasa', 'rabu' => 'Rabu', 'kamis' => 'Kamis', 'jumat' => 'Jumat', 'sabtu' => 'Sabtu'];
+        // Sticky first column of the detail table: it needs its own background to cover the cells scrolling under it.
+        $stickyHead = 'sticky left-0 z-10 border-r border-gray-200 bg-gray-50 pr-3 dark:border-white/10 dark:bg-gray-800';
+        $stickyCell = 'sticky left-0 z-10 border-r border-gray-200 bg-white pr-3 dark:border-white/10 dark:bg-gray-900';
         $maxPerDay = max(1, ...array_map(fn (array $row): int => max(array_intersect_key($row['kunjungan_per_hari'], $days) ?: [0]), $rows ?: [['kunjungan_per_hari' => []]]));
 
         // Sales that visited more unplanned dealers than planned ones.
@@ -140,19 +145,24 @@
                         <h2 class="{{ $sectionHead }}">Ranking (%) Plan Visit per Sales</h2>
                         <div class="mt-4 space-y-3">
                             @foreach ($rows as $row)
-                                <div class="flex items-center gap-3" wire:key="lpv-rank-{{ $row['user']['id'] }}">
-                                    <span class="w-40 shrink-0 truncate text-sm font-semibold text-gray-900 dark:text-white">{{ $row['user']['nama_lengkap'] }}</span>
-                                    <div class="h-2.5 flex-1 overflow-hidden rounded-full bg-gray-100 dark:bg-white/10">
+                                {{-- Small screens: name and % on one line, the bar full width below. From sm: name | bar | %. --}}
+                                <div class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 sm:grid-cols-[10rem_minmax(0,1fr)_3rem]" wire:key="lpv-rank-{{ $row['user']['id'] }}">
+                                    <span class="truncate text-sm font-semibold text-gray-900 dark:text-white" title="{{ $row['user']['nama_lengkap'] }}">{{ $row['user']['nama_lengkap'] }}</span>
+                                    <span class="text-right text-sm font-bold text-gray-900 sm:order-3 dark:text-white">{{ $pct($row['persen_plan_visit']) }}</span>
+                                    <div class="col-span-2 h-2.5 overflow-hidden rounded-full bg-gray-100 sm:order-2 sm:col-span-1 dark:bg-white/10">
                                         <div class="h-full rounded-full {{ $toneOf($row['persen_plan_visit'])['bar'] }}" style="width: {{ min(100, $row['persen_plan_visit'] ?? 0) }}%"></div>
                                     </div>
-                                    <span class="w-12 shrink-0 text-right text-sm font-bold text-gray-900 dark:text-white">{{ $pct($row['persen_plan_visit']) }}</span>
                                 </div>
                             @endforeach
                         </div>
 
                         @foreach ($offPlan as $row)
                             <p class="mt-4 rounded-lg bg-gray-100 px-3 py-2 text-sm text-gray-600 dark:bg-white/5 dark:text-gray-300" wire:key="lpv-hint-{{ $row['user']['id'] }}">
-                                💡 {{ $row['user']['nama_lengkap'] }} extracall {{ $row['extracall'] }} tapi plan cuma tervisit {{ $row['plan_tervisit'] }} → indikasi jalan di luar plan. Perlu dicek.
+                                @if ($row['total_plan'] === 0)
+                                    💡 {{ $row['user']['nama_lengkap'] }} extracall {{ $row['extracall'] }} tanpa plan → indikasi jalan di luar plan. Perlu dicek.
+                                @else
+                                    💡 {{ $row['user']['nama_lengkap'] }} extracall {{ $row['extracall'] }} tapi plan cuma tervisit {{ $row['plan_tervisit'] }} → indikasi jalan di luar plan. Perlu dicek.
+                                @endif
                             </p>
                         @endforeach
                     </div>
@@ -163,26 +173,33 @@
                     <div class="{{ $cardInner }}">
                         <h2 class="{{ $sectionHead }}">Plan vs Extracall</h2>
                         <div class="mt-3 overflow-x-auto">
-                            <table class="w-full">
+                            {{-- The name takes the remaining width and is cut with an ellipsis (full name in the tooltip); the number headers may wrap. --}}
+                            <table class="w-full table-fixed">
+                                <colgroup>
+                                    <col>
+                                    <col class="w-14 sm:w-20">
+                                    <col class="w-16 sm:w-20">
+                                    <col class="w-14 sm:w-16">
+                                </colgroup>
                                 <thead>
                                     <tr class="border-b border-gray-200 bg-gray-50 dark:border-white/10 dark:bg-white/5">
-                                        <th class="{{ $th }} text-left">Nama</th>
-                                        <th class="{{ $th }} text-center">Plan Tervisit</th>
-                                        <th class="{{ $th }} text-center">Extracall</th>
-                                        <th class="{{ $th }} text-center">Porsi Plan</th>
+                                        <th class="{{ $thTight }} text-left">Nama</th>
+                                        <th class="{{ $thTight }} text-center">Plan Tervisit</th>
+                                        <th class="{{ $thTight }} text-center">Extracall</th>
+                                        <th class="{{ $thTight }} text-center">Porsi Plan</th>
                                     </tr>
                                 </thead>
                                 <tbody class="divide-y divide-gray-100 dark:divide-white/5">
                                     @foreach ($rows as $row)
                                         <tr wire:key="lpv-porsi-{{ $row['user']['id'] }}">
-                                            <td class="{{ $td }}">{{ $row['user']['nama_lengkap'] }}</td>
-                                            <td class="{{ $td }} text-center">{{ $row['plan_tervisit'] }}</td>
-                                            <td class="{{ $td }} text-center">{{ $row['extracall'] }}</td>
-                                            <td class="{{ $td }} text-center">
+                                            <td class="{{ $tdTight }} truncate" title="{{ $row['user']['nama_lengkap'] }}">{{ $row['user']['nama_lengkap'] }}</td>
+                                            <td class="{{ $tdTight }} text-center">{{ $row['plan_tervisit'] }}</td>
+                                            <td class="{{ $tdTight }} text-center">{{ $row['extracall'] }}</td>
+                                            <td class="{{ $tdTight }} text-center">
                                                 @if ($row['porsi_plan'] === null)
                                                     –
                                                 @else
-                                                    <span class="{{ $badge }} {{ $toneOf($row['porsi_plan'])['badge'] }}">{{ $pct($row['porsi_plan']) }}</span>
+                                                    <span class="{{ $badge }} {{ $porsiToneOf($row['porsi_plan'])['badge'] }}">{{ $pct($row['porsi_plan']) }}</span>
                                                 @endif
                                             </td>
                                         </tr>
@@ -208,15 +225,16 @@
                     </div>
 
                     <div class="mt-3 overflow-x-auto">
-                        <table class="w-full whitespace-nowrap">
+                        <table class="w-full">
                             <thead>
                                 <tr class="bg-gray-50 dark:bg-white/5">
-                                    <th colspan="3"></th>
+                                    <th class="{{ $stickyHead }}"></th>
+                                    <th colspan="2"></th>
                                     <th colspan="6" class="{{ $thTight }} border-l border-gray-200 text-center text-primary-600 dark:border-white/10 dark:text-primary-400">Plan Visit Week {{ $week['week'] }}</th>
                                     <th colspan="{{ count($days) }}" class="{{ $thTight }} border-l border-gray-200 text-center text-primary-600 dark:border-white/10 dark:text-primary-400">Kunjungan per Hari</th>
                                 </tr>
                                 <tr class="border-b border-gray-200 bg-gray-50 dark:border-white/10 dark:bg-white/5">
-                                    <th class="{{ $thTight }} text-left">Nama Sales</th>
+                                    <th class="{{ $thTight }} {{ $stickyHead }} text-left">Nama Sales</th>
                                     <th class="{{ $thTight }} text-left">Atasan</th>
                                     <th class="{{ $thTight }} text-left">Cluster</th>
                                     <th class="{{ $thTight }} border-l border-gray-200 text-center dark:border-white/10">Plan Week {{ $week['week'] }}</th>
@@ -226,19 +244,23 @@
                                     <th class="{{ $thTight }} text-center">(%) Plan Visit</th>
                                     <th class="{{ $thTight }} text-center">(%) Extracall</th>
                                     @foreach ($days as $dayKey => $dayLabel)
-                                        <th @class([$thTight, 'text-center', 'border-l border-gray-200 dark:border-white/10' => $loop->first])>{{ $dayLabel }}</th>
+                                        <th @class([$thTight, 'text-center', 'border-l border-gray-200 dark:border-white/10' => $loop->first]) title="{{ $dayLabel }}">
+                                            {{-- Three letters until the screen is wide enough for the full name. --}}
+                                            <span class="2xl:hidden">{{ mb_substr($dayLabel, 0, 3) }}</span><span class="hidden 2xl:inline">{{ $dayLabel }}</span>
+                                        </th>
                                     @endforeach
                                 </tr>
                             </thead>
                             <tbody class="divide-y divide-gray-100 dark:divide-white/5">
                                 @foreach ($rows as $row)
                                     <tr wire:key="lpv-detail-{{ $row['user']['id'] }}">
-                                        <td class="{{ $tdTight }}">
-                                            <span class="block font-bold uppercase">{{ $row['user']['nama_lengkap'] }}</span>
+                                        <td class="{{ $tdTight }} {{ $stickyCell }}">
+                                            <span class="block max-w-[11rem] truncate font-bold uppercase" title="{{ $row['user']['nama_lengkap'] }}">{{ $row['user']['nama_lengkap'] }}</span>
                                             <span class="block text-xs font-normal text-gray-500 dark:text-gray-400">{{ $row['user']['username'] }}</span>
                                         </td>
-                                        <td class="{{ $tdTight }}">{{ $row['atasan']['nama_lengkap'] ?? '–' }}</td>
-                                        <td class="{{ $tdTight }}">{{ implode(', ', array_column($row['clusters'], 'name')) ?: '–' }}</td>
+                                        @php $clusterNames = implode(', ', array_column($row['clusters'], 'name')); @endphp
+                                        <td class="{{ $tdTight }}"><span class="block max-w-[9rem] truncate" title="{{ $row['atasan']['nama_lengkap'] ?? '' }}">{{ $row['atasan']['nama_lengkap'] ?? '–' }}</span></td>
+                                        <td class="{{ $tdTight }}"><span class="block max-w-[7rem] truncate" title="{{ $clusterNames }}">{{ $clusterNames ?: '–' }}</span></td>
                                         <td class="{{ $tdTight }} border-l border-gray-200 text-center dark:border-white/10">{{ $row['total_plan'] }}</td>
                                         <td class="{{ $tdTight }} text-center">{{ $row['plan_tervisit'] }}</td>
                                         <td class="{{ $tdTight }} text-center">{{ $row['plan_tidak_tervisit'] }}</td>

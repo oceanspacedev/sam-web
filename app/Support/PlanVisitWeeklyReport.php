@@ -139,7 +139,7 @@ class PlanVisitWeeklyReport
     }
 
     /**
-     * @return array{total_plan: int, plan_tervisit: int, plan_tidak_tervisit: int, extracall: int, persen_plan_visit: float|null, persen_extracall: float|null, porsi_plan: float|null, status: array{key: string, label: string, color: string}|null}
+     * @return array{total_plan: int, plan_tervisit: int, plan_tidak_tervisit: int, extracall: int, persen_plan_visit: int|null, persen_extracall: int|null, porsi_plan: int|null, status: array{key: string, label: string, color: string}|null}
      */
     public static function metrics(int $totalPlan, int $planTervisit, int $extracall): array
     {
@@ -157,62 +157,77 @@ class PlanVisitWeeklyReport
         ];
     }
 
-    /** Percentage with one decimal; null when the denominator is zero. */
-    public static function percent(int $part, int $whole): ?float
+    /**
+     * Percentage as a whole number, rounded ONCE from the exact ratio, half up;
+     * null when the denominator is zero. 5/13 is 38, 17/19 is 89, 1/8 is 13.
+     *
+     * Nothing rounds it again: the API, the page and the status all use this
+     * number, and Excel gets the exact fraction with a 0% format, which shows
+     * the same whole number. Integer arithmetic keeps a ratio that sits exactly
+     * on .5 from tipping the wrong way through a floating point error.
+     */
+    public static function percent(int $part, int $whole): ?int
     {
-        return $whole > 0 ? round($part / $whole * 100, 1) : null;
+        return $whole > 0 ? intdiv($part * 200 + $whole, $whole * 2) : null;
     }
 
     /**
      * Status of a "% plan visit" value from config plan_visit.report.status_thresholds.
+     * It is decided on the displayed whole number, so a shown 90% is always "Tercapai".
      *
      * `color` is the threshold's colour token (success, warning, danger by default),
      * so clients never hard-code the thresholds or their colours.
      *
      * @return array{key: string, label: string, color: string}|null null when there is no plan
      */
-    public static function statusFor(?float $persenPlanVisit): ?array
+    public static function statusFor(?int $persenPlanVisit): ?array
     {
-        $threshold = self::thresholdFor($persenPlanVisit);
+        $threshold = self::thresholdFor($persenPlanVisit, 'status_thresholds');
 
         return $threshold
-            ? ['key' => $threshold['key'], 'label' => $threshold['label'], 'color' => $threshold['color']]
+            ? ['key' => (string) $threshold['key'], 'label' => (string) $threshold['label'], 'color' => $threshold['color']]
             : null;
     }
 
-    /** Filament colour name (success, warning, danger) of a "% plan visit" value; 'gray' without a plan. */
-    public static function statusColorFor(?float $persenPlanVisit): string
+    /** Colour token (success, warning, danger) of a "% plan visit" value; 'gray' without a plan. */
+    public static function statusColorFor(?int $persenPlanVisit): string
     {
-        return self::thresholdFor($persenPlanVisit)['color'] ?? 'gray';
+        return self::thresholdFor($persenPlanVisit, 'status_thresholds')['color'] ?? 'gray';
     }
 
     /**
-     * @return array{min: float, key: string, label: string, color: string}|null
+     * Colour token of a "porsi plan" value from config plan_visit.report.porsi_thresholds,
+     * which are separate from the plan visit status thresholds; 'gray' without visits.
      */
-    private static function thresholdFor(?float $persenPlanVisit): ?array
+    public static function porsiColorFor(?int $porsiPlan): string
     {
-        if ($persenPlanVisit === null) {
+        return self::thresholdFor($porsiPlan, 'porsi_thresholds')['color'] ?? 'gray';
+    }
+
+    /**
+     * The first entry of config plan_visit.report.<$configKey>, highest `min` first, that $percent reaches.
+     *
+     * @return array{min: float, color: string, key?: string, label?: string}|null
+     */
+    private static function thresholdFor(?int $percent, string $configKey): ?array
+    {
+        if ($percent === null) {
             return null;
         }
 
-        $thresholds = collect((array) config('plan_visit.report.status_thresholds', []))
-            ->filter(fn ($threshold): bool => is_array($threshold) && isset($threshold['key'], $threshold['label']))
+        $thresholds = collect((array) config("plan_visit.report.{$configKey}", []))
+            ->filter(fn ($threshold): bool => is_array($threshold))
             ->sortByDesc(fn (array $threshold): float => (float) ($threshold['min'] ?? 0))
             ->values();
 
-        $match = $thresholds->first(fn (array $threshold): bool => $persenPlanVisit >= (float) ($threshold['min'] ?? 0))
+        $match = $thresholds->first(fn (array $threshold): bool => $percent >= (float) ($threshold['min'] ?? 0))
             ?? $thresholds->last();
 
         if (! $match) {
             return null;
         }
 
-        return [
-            'min' => (float) ($match['min'] ?? 0),
-            'key' => (string) $match['key'],
-            'label' => (string) $match['label'],
-            'color' => (string) ($match['color'] ?? 'gray'),
-        ];
+        return [...$match, 'min' => (float) ($match['min'] ?? 0), 'color' => (string) ($match['color'] ?? 'gray')];
     }
 
     /**

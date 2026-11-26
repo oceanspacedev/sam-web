@@ -37,9 +37,9 @@ test('a dealer visited twice in the week counts once and fulfils its plan', func
         'plan_tervisit' => 1,
         'plan_tidak_tervisit' => 0,
         'extracall' => 0,
-        'persen_plan_visit' => 100.0,
-        'persen_extracall' => 0.0,
-        'porsi_plan' => 100.0,
+        'persen_plan_visit' => 100,
+        'persen_extracall' => 0,
+        'porsi_plan' => 100,
     ])
         ->and($data['plan_belum_tervisit'])->toBe([])
         // Per day the dealer counts on both days, so the days sum to more than the weekly unique total.
@@ -93,9 +93,9 @@ test('unplanned dealers are extracall and unvisited plans are listed', function 
         'plan_tervisit' => 1,
         'plan_tidak_tervisit' => 1,
         'extracall' => 1,
-        'persen_plan_visit' => 50.0,
-        'persen_extracall' => 50.0,
-        'porsi_plan' => 50.0,
+        'persen_plan_visit' => 50,
+        'persen_extracall' => 50,
+        'porsi_plan' => 50,
     ])
         ->and($data['plan_belum_tervisit'])->toBe([[
             'target_type' => 'outlet',
@@ -204,7 +204,7 @@ test('without a plan the percentages and status are null', function (): void {
         'extracall' => 1,
         'persen_plan_visit' => null,
         'persen_extracall' => null,
-        'porsi_plan' => 0.0,
+        'porsi_plan' => 0,
         'status' => null,
     ])
         ->and($empty)->toMatchArray([
@@ -357,28 +357,90 @@ test('lead and noo targets count as dealers unless the config excludes them', fu
         ->toBe(['register', 'outlet']);
 });
 
+test('a percentage is rounded once from the exact ratio, half up', function (int $part, int $whole, ?int $expected): void {
+    expect(PlanVisitWeeklyReport::percent($part, $whole))->toBe($expected);
+})->with([
+    // One decimal first and then a whole number would give 39, 90 and 32.
+    '5/13 = 38.46' => [5, 13, 38],
+    '17/19 = 89.47' => [17, 19, 89],
+    '17/54 = 31.48' => [17, 54, 31],
+    '8/13 = 61.54' => [8, 13, 62],
+    '26/29 = 89.66' => [26, 29, 90],
+    '23/33 = 69.70' => [23, 33, 70],
+    '34/49 = 69.39' => [34, 49, 69],
+    'exactly half goes up: 1/8 = 12.5' => [1, 8, 13],
+    'exactly half goes up: 57/200 = 28.5' => [57, 200, 29],
+    '1/3' => [1, 3, 33],
+    '2/3' => [2, 3, 67],
+    'nothing' => [0, 7, 0],
+    'all' => [7, 7, 100],
+    'more than all' => [20, 15, 133],
+    'no denominator' => [3, 0, null],
+]);
+
+test('status is decided on the displayed whole number', function (int $visited, int $plan, int $percent, string $status, string $color): void {
+    $metrics = PlanVisitWeeklyReport::metrics($plan, $visited, 0);
+
+    expect($metrics['persen_plan_visit'])->toBe($percent)
+        ->and($metrics['status']['key'])->toBe($status)
+        ->and($metrics['status']['color'])->toBe($color)
+        ->and(PlanVisitWeeklyReport::statusColorFor($metrics['persen_plan_visit']))->toBe($color);
+})->with([
+    // 89.47 shows 89: still Siap-siap.
+    '89.4x' => [17, 19, 89, 'siap_siap', 'warning'],
+    // 89.66 shows 90, so it is Tercapai: a displayed 90% is never amber.
+    '89.5x' => [26, 29, 90, 'tercapai', 'success'],
+    'exactly 90' => [9, 10, 90, 'tercapai', 'success'],
+    // 69.39 shows 69: Perlu perhatian.
+    '69.3x' => [34, 49, 69, 'perlu_perhatian', 'danger'],
+    // 69.70 shows 70, so it is Siap-siap: a displayed 70% is never red.
+    '69.5x' => [23, 33, 70, 'siap_siap', 'warning'],
+    'exactly 70' => [7, 10, 70, 'siap_siap', 'warning'],
+    '100' => [10, 10, 100, 'tercapai', 'success'],
+    '0' => [0, 10, 0, 'perlu_perhatian', 'danger'],
+]);
+
 test('status follows the configured thresholds', function (): void {
-    expect(PlanVisitWeeklyReport::statusFor(100.0))->toBe(['key' => 'tercapai', 'label' => 'Tercapai', 'color' => 'success'])
-        ->and(PlanVisitWeeklyReport::statusFor(90.0)['key'])->toBe('tercapai')
-        ->and(PlanVisitWeeklyReport::statusFor(89.9)['key'])->toBe('siap_siap')
-        ->and(PlanVisitWeeklyReport::statusFor(70.0)['key'])->toBe('siap_siap')
-        ->and(PlanVisitWeeklyReport::statusFor(69.9))->toBe(['key' => 'perlu_perhatian', 'label' => 'Perlu perhatian', 'color' => 'danger'])
-        ->and(PlanVisitWeeklyReport::statusFor(0.0)['key'])->toBe('perlu_perhatian')
+    expect(PlanVisitWeeklyReport::statusFor(100))->toBe(['key' => 'tercapai', 'label' => 'Tercapai', 'color' => 'success'])
+        ->and(PlanVisitWeeklyReport::statusFor(90)['key'])->toBe('tercapai')
+        ->and(PlanVisitWeeklyReport::statusFor(89)['key'])->toBe('siap_siap')
+        ->and(PlanVisitWeeklyReport::statusFor(70)['key'])->toBe('siap_siap')
+        ->and(PlanVisitWeeklyReport::statusFor(69))->toBe(['key' => 'perlu_perhatian', 'label' => 'Perlu perhatian', 'color' => 'danger'])
+        ->and(PlanVisitWeeklyReport::statusFor(0)['key'])->toBe('perlu_perhatian')
         ->and(PlanVisitWeeklyReport::statusFor(null))->toBeNull()
-        ->and(PlanVisitWeeklyReport::statusColorFor(83.3))->toBe('warning');
+        ->and(PlanVisitWeeklyReport::statusColorFor(83))->toBe('warning')
+        ->and(PlanVisitWeeklyReport::statusColorFor(null))->toBe('gray');
 
     config(['plan_visit.report.status_thresholds' => [
         ['min' => 50, 'key' => 'ok', 'label' => 'OK', 'color' => 'success'],
         ['min' => 0, 'key' => 'kurang', 'label' => 'Kurang', 'color' => 'danger'],
     ]]);
 
-    expect(PlanVisitWeeklyReport::statusFor(60.0))->toBe(['key' => 'ok', 'label' => 'OK', 'color' => 'success'])
-        ->and(PlanVisitWeeklyReport::statusFor(49.9)['key'])->toBe('kurang');
+    expect(PlanVisitWeeklyReport::statusFor(60))->toBe(['key' => 'ok', 'label' => 'OK', 'color' => 'success'])
+        ->and(PlanVisitWeeklyReport::statusFor(49)['key'])->toBe('kurang');
 
     // A threshold configured without a colour still yields one.
     config(['plan_visit.report.status_thresholds' => [['min' => 0, 'key' => 'ada', 'label' => 'Ada']]]);
 
-    expect(PlanVisitWeeklyReport::statusFor(10.0))->toBe(['key' => 'ada', 'label' => 'Ada', 'color' => 'gray']);
+    expect(PlanVisitWeeklyReport::statusFor(10))->toBe(['key' => 'ada', 'label' => 'Ada', 'color' => 'gray']);
+});
+
+test('porsi plan has its own colour thresholds', function (): void {
+    // Default: >= 70 green, 50 to 69 amber, below 50 red. The mockup's 94 and 78 are green, 43 is red.
+    expect(PlanVisitWeeklyReport::porsiColorFor(94))->toBe('success')
+        ->and(PlanVisitWeeklyReport::porsiColorFor(78))->toBe('success')
+        ->and(PlanVisitWeeklyReport::porsiColorFor(70))->toBe('success')
+        ->and(PlanVisitWeeklyReport::porsiColorFor(69))->toBe('warning')
+        ->and(PlanVisitWeeklyReport::porsiColorFor(50))->toBe('warning')
+        ->and(PlanVisitWeeklyReport::porsiColorFor(49))->toBe('danger')
+        ->and(PlanVisitWeeklyReport::porsiColorFor(43))->toBe('danger')
+        ->and(PlanVisitWeeklyReport::porsiColorFor(null))->toBe('gray')
+        // The same 78 is amber as a plan visit status.
+        ->and(PlanVisitWeeklyReport::statusColorFor(78))->toBe('warning');
+
+    config(['plan_visit.report.porsi_thresholds' => [['min' => 80, 'color' => 'success'], ['min' => 0, 'color' => 'danger']]]);
+
+    expect(PlanVisitWeeklyReport::porsiColorFor(78))->toBe('danger');
 });
 
 test('the team report has one row per sales and sums them', function (): void {
@@ -409,9 +471,9 @@ test('the team report has one row per sales and sums them', function (): void {
         'plan_tervisit' => 2,
         'plan_tidak_tervisit' => 1,
         'extracall' => 1,
-        'persen_plan_visit' => 66.7,
-        'persen_extracall' => 33.3,
-        'porsi_plan' => 66.7,
+        'persen_plan_visit' => 67,
+        'persen_extracall' => 33,
+        'porsi_plan' => 67,
         'status' => ['key' => 'perlu_perhatian', 'label' => 'Perlu perhatian', 'color' => 'danger'],
     ])
         // Highest % plan visit first; sales without plan or visit are left out.
@@ -421,7 +483,7 @@ test('the team report has one row per sales and sums them', function (): void {
             'atasan' => ['id' => $boss->id, 'nama_lengkap' => 'BOSS'],
             'total_plan' => 1,
             'plan_tervisit' => 1,
-            'persen_plan_visit' => 100.0,
+            'persen_plan_visit' => 100,
             'status' => ['key' => 'tercapai', 'label' => 'Tercapai', 'color' => 'success'],
             'kunjungan_per_hari' => ['senin' => 1, 'selasa' => 0, 'rabu' => 0, 'kamis' => 0, 'jumat' => 0, 'sabtu' => 0, 'minggu' => 0],
         ])
@@ -434,9 +496,9 @@ test('the team report has one row per sales and sums them', function (): void {
             'plan_tervisit' => 1,
             'plan_tidak_tervisit' => 1,
             'extracall' => 1,
-            'persen_plan_visit' => 50.0,
-            'persen_extracall' => 50.0,
-            'porsi_plan' => 50.0,
+            'persen_plan_visit' => 50,
+            'persen_extracall' => 50,
+            'porsi_plan' => 50,
         ])
         ->and($data['rows'][1]['kunjungan_per_hari'])->toMatchArray(['kamis' => 2, 'sabtu' => 1])
         ->and($idle->exists)->toBeTrue();

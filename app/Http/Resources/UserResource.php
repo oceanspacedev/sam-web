@@ -87,6 +87,10 @@ class UserResource extends JsonResource
             'can_monitor_visit' => $user->can('ViewAny:Visit'),
             'can_manage_user' => $user->can('ViewAny:User'),
 
+            // Weekly Plan Visit report: own numbers, and the team view
+            'can_view_plan_visit_report' => $user->can('ViewAny:PlanVisit'),
+            'can_view_team_plan_visit_report' => $user->can('View:LaporanPlanVisit'),
+
             // User management actions
             'can_create_user' => $user->can('Create:User'),
             'can_update_user' => $user->can('Update:User'),

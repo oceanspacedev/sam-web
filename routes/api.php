@@ -7,6 +7,7 @@ use App\Http\Controllers\API\Management\DivisionController as ManagementDivision
 use App\Http\Controllers\API\Management\RegionController as ManagementRegionController;
 use App\Http\Controllers\API\OutletController;
 use App\Http\Controllers\API\PlanVisitController;
+use App\Http\Controllers\API\PlanVisitReportController;
 use App\Http\Controllers\API\RegisterController;
 use App\Http\Controllers\API\UserController;
 use App\Http\Controllers\API\VisitController;
@@ -69,6 +70,10 @@ Route::middleware(['auth:sanctum', 'logku'])->group(function () {
     Route::post('planvisit', [PlanVisitController::class, 'store']);
     Route::post('planvisit/bulk', [PlanVisitController::class, 'bulk']);
     Route::delete('planvisit/{id}', [PlanVisitController::class, 'destroy'])->whereNumber('id');
+
+    // PLANVISIT REPORT (weekly plan vs actual, unique per dealer)
+    Route::get('planvisit/report', [PlanVisitReportController::class, 'mine']);
+    Route::get('planvisit/report/team', [PlanVisitReportController::class, 'team']);
 
     // REGISTERS Resource (NOO & LEAD workflow)
     Route::prefix('registers')->group(function () {

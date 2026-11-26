@@ -103,6 +103,8 @@ class RolePermissionSeeder extends Seeder
             // Visit monitoring
             'ViewAny:Visit', 'View:Visit',
             'ViewAny:PlanVisit', 'View:PlanVisit',
+            // Weekly Plan Visit report (Laporan > Plan Visit, team view)
+            'View:LaporanPlanVisit',
             // Export reports
             'Export:Visit', 'Export:PlanVisit',
         ];

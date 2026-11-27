@@ -32,6 +32,11 @@ class PlanVisit extends Model
         'id',
     ];
 
+    /** Stored columns that place a plan; a save of a copy loaded before they changed is refused. */
+    public const STORED_PLACEMENT_COLUMNS = [
+        'user_id', 'visitable_type', 'visitable_id', 'schedule_scope', 'period_start', 'deleted_at',
+    ];
+
     /** Columns whose change can put the plan into a (new) week. */
     private const WEEK_PLACEMENT_COLUMNS = [
         'user_id', 'visitable_type', 'visitable_id', 'schedule_scope', 'period_start', 'tanggal_visit', 'deleted_at',
@@ -372,8 +377,26 @@ class PlanVisit extends Model
             return parent::save($options);
         }
 
-        return PlanVisitWriteLock::forUser((int) $this->user_id, $this->getConnection(), fn (): bool => parent::save($options));
+        // A re-save from this model's own events, inside the guarded save below.
+        if ($this->savingUnderWriteLock) {
+            return parent::save($options);
+        }
+
+        return PlanVisitWriteLock::forUser((int) $this->user_id, $this->getConnection(), function () use ($options): bool {
+            $this->savingUnderWriteLock = true;
+
+            try {
+                PlanVisitWriteLock::assertCurrentPlacement($this, self::STORED_PLACEMENT_COLUMNS);
+
+                return parent::save($options);
+            } finally {
+                $this->savingUnderWriteLock = false;
+            }
+        });
     }
+
+    /** Set while this instance is saved under the sales lock (see save()). */
+    private bool $savingUnderWriteLock = false;
 
     /**
      * @param  bool  $current  read the latest committed row (after a failed insert,

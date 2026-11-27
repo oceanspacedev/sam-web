@@ -1,5 +1,8 @@
 <?php
 
+// PLANNED visits here are stored data (orphan or linked before the plan); written past the observer,
+// which would demote an unmatched PLANNED label on a live write.
+
 use App\Models\Outlet;
 use App\Models\PlanVisit;
 use App\Models\Role;
@@ -16,21 +19,21 @@ it('downgrades planned visits that are not linked to any plan visit', function (
     ]);
     $outlet = Outlet::factory()->create();
 
-    $orphan = Visit::factory()->create([
+    $orphan = Visit::withoutEvents(fn () => Visit::factory()->create([
         'user_id' => $user->id,
         'visitable_type' => Outlet::class,
         'visitable_id' => $outlet->id,
         'tanggal_visit' => '2026-07-20',
         'tipe_visit' => 'PLANNED',
-    ]);
+    ]));
 
-    $linked = Visit::factory()->create([
+    $linked = Visit::withoutEvents(fn () => Visit::factory()->create([
         'user_id' => $user->id,
         'visitable_type' => Outlet::class,
         'visitable_id' => $outlet->id,
         'tanggal_visit' => '2026-07-21',
         'tipe_visit' => 'PLANNED',
-    ]);
+    ]));
 
     PlanVisit::factory()->create([
         'user_id' => $user->id,
@@ -52,13 +55,13 @@ it('dry-run does not change orphan planned visits', function () {
     ]);
     $outlet = Outlet::factory()->create();
 
-    $orphan = Visit::factory()->create([
+    $orphan = Visit::withoutEvents(fn () => Visit::factory()->create([
         'user_id' => $user->id,
         'visitable_type' => Outlet::class,
         'visitable_id' => $outlet->id,
         'tanggal_visit' => '2026-07-20',
         'tipe_visit' => 'PLANNED',
-    ]);
+    ]));
 
     Artisan::call('visits:clean-orphan-planned', ['--dry-run' => true]);
 

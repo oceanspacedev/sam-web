@@ -18,7 +18,7 @@ use Tests\TestCase;
  * Run: vendor/bin/pest -c <phpunit config pointing at MySQL> tests/Concurrency
  */
 
-uses(TestCase::class, DatabaseTruncation::class);
+uses(TestCase::class, DatabaseTruncation::class, \Tests\Concerns\BuildsPlanVisitReportData::class);
 
 beforeEach(function (): void {
     if (DB::getDriverName() !== 'mysql') {
@@ -26,6 +26,7 @@ beforeEach(function (): void {
     }
 
     config(['database.connections.second' => config('database.connections.'.DB::getDefaultConnection())]);
+    config(['plan_visit.lock_wait_seconds' => 1]);
     $this->sales = User::factory()->create();
     $this->outlet = Outlet::factory()->create();
 });
@@ -89,7 +90,7 @@ test('a plan write waits for another write of the same sales and reports plan_bu
     $second->beginTransaction();
     $second->table('users')->where('id', $this->sales->id)->lockForUpdate()->value('id');
 
-    DB::statement('SET SESSION innodb_lock_wait_timeout = 1');
+    $started = microtime(true);
 
     try {
         expect(fn () => PlanVisit::createOrRestoreForPeriod([
@@ -99,9 +100,12 @@ test('a plan write waits for another write of the same sales and reports plan_bu
             ...PlanVisit::schedulePayload('2026-11-24'),
         ]))->toThrow(PlanVisitBusyException::class);
     } finally {
-        DB::statement('SET SESSION innodb_lock_wait_timeout = 50');
         $second->rollBack();
     }
+
+    // Bounded by plan_visit.lock_wait_seconds (1 here), not retried.
+    expect(microtime(true) - $started)->toBeLessThan(2.5)
+        ->and((int) DB::selectOne('SELECT @@innodb_lock_wait_timeout AS s')->s)->toBe(50);
 
     expect(PlanVisit::query()->count())->toBe(0);
 
@@ -130,8 +134,6 @@ test('a visit of the sales waits until an uncommitted plan write (import chunk) 
     ]);
 
     // B: a check-in of the same sales cannot classify against the uncommitted plan; it waits.
-    DB::connection('second')->statement('SET SESSION innodb_lock_wait_timeout = 1');
-
     expect(fn () => (new Visit)->setConnection('second')->forceFill([
         'user_id' => $this->sales->id,
         'visitable_type' => Outlet::class,
@@ -145,4 +147,79 @@ test('a visit of the sales waits until an uncommitted plan write (import chunk) 
     DB::commit();
 
     expect(Visit::query()->count())->toBe(0);
+});
+
+test('a visit saved in an older snapshot still matches a plan committed by another connection', function (): void {
+    DB::beginTransaction();
+    PlanVisit::query()->count(); // A's snapshot
+
+    DB::connection('second')->table('plan_visits')->insert(concurrencyPlanRow($this->sales, $this->outlet, '2026-11-24'));
+
+    $visit = Visit::create([
+        'user_id' => $this->sales->id,
+        'visitable_type' => Outlet::class,
+        'visitable_id' => $this->outlet->id,
+        'tanggal_visit' => '2026-11-24',
+        'tipe_visit' => 'EXTRACALL',
+        'check_in_time' => '2026-11-24 10:00:00',
+        'latlong_in' => '0,0',
+    ]);
+
+    DB::commit();
+
+    expect($visit->fresh()->tipe_visit)->toBe('PLANNED')
+        ->and(PlanVisit::query()->value('realized_visit_id'))->toBe($visit->id);
+});
+
+test('inside a caller transaction a lock timeout is left to that transaction (fails as a unit)', function (): void {
+    $second = DB::connection('second');
+    $second->beginTransaction();
+    $second->table('users')->where('id', $this->sales->id)->lockForUpdate()->value('id');
+
+    DB::beginTransaction(); // the import chunk
+
+    try {
+        expect(fn () => PlanVisit::createOrRestoreForPeriod([
+            'user_id' => $this->sales->id,
+            'visitable_type' => Outlet::class,
+            'visitable_id' => $this->outlet->id,
+            ...PlanVisit::schedulePayload('2026-11-24'),
+        ]))->toThrow(\Illuminate\Database\DeadlockException::class);
+    } finally {
+        $second->rollBack();
+    }
+});
+
+test('the check-in checks run under the sales lock: a check-in waits for an uncommitted visit, then sees it', function (): void {
+    \Illuminate\Support\Facades\Storage::fake('public');
+    \Illuminate\Support\Facades\Storage::fake('s3');
+    $this->withoutMiddleware(\App\Http\Middleware\RateLimitUploads::class);
+
+    $org = $this->reportHierarchy();
+    $sales = $this->reportSales($org);
+    $first = $this->reportOutlet($org, ['nama_outlet' => 'TOKO PERTAMA']);
+    $second = $this->reportOutlet($org);
+    $checkin = fn () => $this->actingAs($sales, 'sanctum')->postJson('/api/visit/checkin', [
+        'outlet_id' => $second->id,
+        'latlong_in' => '-6.2000,106.8166',
+        'tipe_visit' => 'EXTRACALL',
+        'picture_visit' => \Illuminate\Http\UploadedFile::fake()->image('in.jpg', 800, 600),
+    ]);
+
+    // B: another check-in of this sales, not committed yet (no check-out).
+    $b = DB::connection('second');
+    $b->beginTransaction();
+    $b->table('users')->where('id', $sales->id)->lockForUpdate()->value('id');
+    $b->table('visits')->insert([
+        'user_id' => $sales->id, 'visitable_type' => Outlet::class, 'visitable_id' => $first->id,
+        'tanggal_visit' => today()->toDateString(), 'tipe_visit' => 'EXTRACALL',
+        'check_in_time' => now(), 'latlong_in' => '0,0', 'created_at' => now(), 'updated_at' => now(),
+    ]);
+
+    $checkin()->assertStatus(400)->assertJsonPath('meta.message', 'Check-in sebelumnya masih diproses. Coba lagi sebentar.');
+
+    $b->commit();
+
+    $checkin()->assertStatus(400)->assertJsonPath('meta.message', 'Belum check out dari TOKO PERTAMA');
+    expect(Visit::query()->count())->toBe(1);
 });

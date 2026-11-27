@@ -20,7 +20,7 @@ class Visit extends Model
     }
 
     /** Columns whose change can make the visit count in another (sales, target, day). */
-    private const MATCH_COLUMNS = ['user_id', 'visitable_type', 'visitable_id', 'tanggal_visit', 'deleted_at'];
+    public const MATCH_COLUMNS = ['user_id', 'visitable_type', 'visitable_id', 'tanggal_visit', 'deleted_at'];
 
     protected $guarded = [
         'id',
@@ -42,8 +42,26 @@ class Visit extends Model
             return parent::save($options);
         }
 
-        return PlanVisitWriteLock::forUser((int) $this->user_id, $this->getConnection(), fn (): bool => parent::save($options));
+        // A re-save from this model's own events, inside the guarded save below.
+        if ($this->savingUnderWriteLock) {
+            return parent::save($options);
+        }
+
+        return PlanVisitWriteLock::forUser((int) $this->user_id, $this->getConnection(), function () use ($options): bool {
+            $this->savingUnderWriteLock = true;
+
+            try {
+                PlanVisitWriteLock::assertCurrentPlacement($this, self::MATCH_COLUMNS);
+
+                return parent::save($options);
+            } finally {
+                $this->savingUnderWriteLock = false;
+            }
+        });
     }
+
+    /** Set while this instance is saved under the sales lock (see save()). */
+    private bool $savingUnderWriteLock = false;
 
     /**
      * The whole restore, including the re-match in VisitObserver::restored(),

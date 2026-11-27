@@ -327,22 +327,31 @@ test('inside an import-like transaction a refused row rolls back alone and the n
     expect(PlanVisit::query()->orderBy('id')->pluck('visitable_id')->all())->toBe([$outlet->id, $other->id]);
 });
 
-test('a lock wait timeout or deadlock is reported as plan_busy, not as a server error', function () {
-    ['sales' => $sales, 'outlet' => $outlet] = oneWeekFixture();
+test('inside an import chunk a lock timeout or deadlock fails the chunk as a unit, not as a row error', function () {
+    ['sales' => $sales, 'outlet' => $outlet, 'division' => $division] = oneWeekFixture();
 
-    $timeout = new \Illuminate\Database\QueryException('mysql', 'select 1', [], new PDOException('Lock wait timeout exceeded'));
+    // The test transaction plays the import chunk's transaction.
+    $timeout = new \Illuminate\Database\QueryException('mysql', 'select 1', [], new PDOException('SQLSTATE[HY000]: General error: 1205 Lock wait timeout exceeded; try restarting transaction'));
     $timeout->errorInfo = ['HY000', 1205, 'Lock wait timeout exceeded; try restarting transaction'];
     PlanVisit::creating(function () use ($timeout): void {
         throw $timeout;
     });
 
-    $this->actingAs($sales, 'sanctum')
-        ->postJson('/api/planvisit', ['outlet_id' => $outlet->id, 'tanggal_visit' => '2026-11-24'])
-        ->assertStatus(400)
-        ->assertJsonPath('meta.message', 'Plan visit lain untuk sales ini masih diproses. Coba lagi sebentar.')
-        ->assertJsonPath('data.reason', 'plan_busy');
+    $import = new PlanVisitImport(null, 'weekly');
+    $row = Mockery::mock(Row::class);
+    $row->shouldReceive('getIndex')->andReturn(2);
+    $row->shouldReceive('toArray')->andReturn([
+        'username' => $sales->username,
+        'kode_outlet' => $outlet->kode_outlet,
+        'divisi' => $division->name,
+        'schedule_week' => '48',
+        'schedule_year' => '2026',
+    ]);
 
-    expect(PlanVisit::query()->count())->toBe(0);
+    expect(fn () => $import->onRow($row))->toThrow(\Illuminate\Database\DeadlockException::class);
+
+    $summary = (fn () => $this->getSummary())->call($import);
+    expect($summary['error_total'])->toBe(0);
 });
 
 // --- Admin web and import ----------------------------------------------
@@ -551,6 +560,77 @@ test('the admin bulk restore keeps one PLANNED visit per week', function () {
     expect(Visit::query()->whereKey([$tuesday->id, $wednesday->id])->count())->toBe(2)
         ->and(Visit::query()->where('visitable_id', $outlet->id)->where('tipe_visit', 'PLANNED')->count())->toBe(1)
         ->and($plan->fresh()->realized_visit_id)->not->toBeNull();
+});
+
+test('two PLANNED visits validated before either was saved: only the first keeps PLANNED', function () {
+    ['sales' => $sales, 'outlet' => $outlet] = oneWeekFixture();
+    $plan = oneWeekPlan($sales, $outlet, '2026-11-24');
+
+    // Both admin forms validated PLANNED against the still-open plan, then saved in turn.
+    $visit = fn (string $date) => Visit::create([
+        'user_id' => $sales->id,
+        'visitable_type' => Outlet::class,
+        'visitable_id' => $outlet->id,
+        'tanggal_visit' => $date,
+        'tipe_visit' => 'PLANNED',
+        'check_in_time' => $date.' 10:00:00',
+        'latlong_in' => '0,0',
+    ]);
+    $tuesday = $visit('2026-11-24');
+    $wednesday = $visit('2026-11-25');
+
+    expect($tuesday->fresh()->tipe_visit)->toBe('PLANNED')
+        ->and($wednesday->fresh()->tipe_visit)->toBe('EXTRACALL')
+        ->and($plan->fresh()->realized_visit_id)->toBe($tuesday->id);
+});
+
+test('a plan copy loaded before another request moved or re-targeted it cannot be saved', function () {
+    ['sales' => $sales, 'outlet' => $outlet, 'other' => $other] = oneWeekFixture();
+    oneWeekPlan($sales, $other, '2026-12-01');
+    $plan = oneWeekPlan($sales, $outlet, '2026-11-24');
+
+    $copyA = PlanVisit::findOrFail($plan->id);
+    $copyB = PlanVisit::findOrFail($plan->id);
+
+    // B re-targets to an outlet already planned next week; A then moves its old copy to next week.
+    $copyB->update(['visitable_id' => $other->id]);
+
+    expect(fn () => $copyA->update(['tanggal_visit' => '2026-12-03']))
+        ->toThrow(\App\Exceptions\PlanVisitStaleException::class, 'Data ini baru saja diubah di tempat lain. Muat ulang halaman lalu coba lagi.');
+
+    expect(PlanVisit::query()->where('visitable_id', $other->id)->count())->toBe(2) // B's re-target in this week + next week's
+        ->and(PlanVisit::query()->where('visitable_id', $other->id)->whereDate('period_start', '>=', '2026-11-30')->count())->toBe(1);
+
+    // A freshly loaded copy saves normally.
+    PlanVisit::findOrFail($plan->id)->update(['tanggal_visit' => '2026-11-26']);
+    expect(PlanVisit::findOrFail($plan->id)->period_start->toDateString())->toBe('2026-11-26');
+});
+
+test('a visit copy loaded before another request moved it cannot be saved', function () {
+    ['sales' => $sales, 'outlet' => $outlet, 'other' => $other] = oneWeekFixture();
+    $visit = oneWeekVisit($sales, $outlet, '2026-11-24');
+
+    $copyA = Visit::findOrFail($visit->id);
+    Visit::findOrFail($visit->id)->update(['visitable_id' => $other->id]);
+
+    expect(fn () => $copyA->update(['tanggal_visit' => '2026-11-25']))
+        ->toThrow(\App\Exceptions\PlanVisitStaleException::class);
+    expect(Visit::findOrFail($visit->id)->tanggal_visit->toDateString())->toBe('2026-11-24');
+});
+
+test('the admin edit form shows a stale-record error when the plan changed meanwhile', function () {
+    ['sales' => $sales, 'outlet' => $outlet, 'other' => $other] = oneWeekFixture();
+    $this->actingAs(oneWeekAdmin());
+    $plan = oneWeekPlan($sales, $outlet, '2026-12-01');
+
+    $page = Livewire::test(EditPlanVisitPage::class, ['record' => $plan->getRouteKey()]);
+    PlanVisit::findOrFail($plan->id)->update(['visitable_id' => $other->id]);
+
+    $page->fillForm(['schedule_scope' => 'daily', 'tanggal_visit' => '2026-12-03'])
+        ->call('save')
+        ->assertHasFormErrors(['tanggal_visit' => 'Data ini baru saja diubah di tempat lain. Muat ulang halaman lalu coba lagi.']);
+
+    expect(PlanVisit::findOrFail($plan->id)->period_start->toDateString())->toBe('2026-12-01');
 });
 
 // --- Existing data -------------------------------------------------------

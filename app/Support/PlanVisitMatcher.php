@@ -126,7 +126,7 @@ class PlanVisitMatcher
             ? Carbon::parse($visit->check_out_time)
             : ($visit->check_in_time ? Carbon::parse($visit->check_in_time) : now());
 
-        $periodKeyPlans = PlanVisit::query()
+        $periodKeyPlans = PlanVisitWriteLock::current(PlanVisit::query())
             ->where('user_id', $primary->user_id)
             ->where('visitable_type', $primary->visitable_type)
             ->where('visitable_id', $primary->visitable_id)

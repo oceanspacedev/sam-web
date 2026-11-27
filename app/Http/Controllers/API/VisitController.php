@@ -17,7 +17,6 @@ use App\Models\User;
 use App\Models\Visit;
 use App\Services\FileUploadService;
 use App\Services\SystemSettingResolver;
-use App\Support\PlanVisitMatcher;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\MorphTo;
@@ -454,21 +453,6 @@ class VisitController extends Controller
                     $this->enforceLeadVisitLimit($user, $target);
                 }
 
-                $tipeVisit = $request->tipe_visit;
-
-                $hasPlannedTarget = PlanVisitMatcher::shouldMarkPlanned(
-                    (int) $user->id,
-                    $visitableType,
-                    (int) $target->id,
-                    today(),
-                );
-
-                if ($hasPlannedTarget) {
-                    $tipeVisit = 'PLANNED';
-                } elseif ($tipeVisit === 'PLANNED') {
-                    $tipeVisit = 'EXTRACALL';
-                }
-
                 // Check max visit per day (for both outlet and register)
                 $this->enforceMaxVisitPerDay($user, $target);
 
@@ -492,7 +476,7 @@ class VisitController extends Controller
                     'user_id' => $user->id,
                     'visitable_type' => $visitableType,
                     'visitable_id' => $target->id,
-                    'tipe_visit' => $tipeVisit,
+                    'tipe_visit' => 'EXTRACALL',
                     'latlong_in' => $request->latlong_in,
                     'check_in_time' => now(),
                     'picture_visit_in' => $temporaryPath,

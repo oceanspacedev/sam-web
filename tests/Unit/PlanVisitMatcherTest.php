@@ -28,12 +28,11 @@ it('does not match the previous weekly plan on monday', function () {
     $lastWeek = matcherWeeklyPlan($user, $outlet, $lastMonday);
     $thisWeek = matcherWeeklyPlan($user, $outlet, $thisMonday);
 
-    $matches = PlanVisitMatcher::unrealizedPlansForVisit(
+    $matches = PlanVisitMatcher::availablePlans(
         $user->id,
         Outlet::class,
-        $outlet->id,
         $thisMonday,
-    );
+    )->where('visitable_id', $outlet->id)->get();
 
     expect($matches->pluck('id')->all())->toBe([$thisWeek->id])
         ->and(PlanVisitMatcher::shouldMarkPlanned($user->id, Outlet::class, $outlet->id, $thisMonday))->toBeTrue();
@@ -48,67 +47,10 @@ it('does not match the previous weekly plan on monday', function () {
         'latlong_in' => '0,0',
     ]));
 
-    PlanVisitMatcher::realizeMatchingPlans($visit);
+    expect(PlanVisitMatcher::realizePlan($visit))->toBeTrue();
 
     expect($thisWeek->fresh()->realized_visit_id)->toBe($visit->id)
         ->and($lastWeek->fresh()->realized_at)->toBeNull();
-});
-
-it('still matches a daily plan within the plus or minus one day window', function () {
-    $user = User::factory()->create();
-    $outlet = Outlet::factory()->create();
-    $tuesday = Carbon::parse('2026-08-25')->startOfDay();
-
-    $yesterdayPlan = PlanVisit::create(array_merge(
-        PlanVisit::schedulePayload($tuesday->copy()->subDay(), 'daily'),
-        [
-            'user_id' => $user->id,
-            'visitable_type' => Outlet::class,
-            'visitable_id' => $outlet->id,
-        ]
-    ));
-
-    $matches = PlanVisitMatcher::unrealizedPlansForVisit(
-        $user->id,
-        Outlet::class,
-        $outlet->id,
-        $tuesday,
-    );
-
-    expect($matches->pluck('id')->all())->toBe([$yesterdayPlan->id]);
-});
-
-it('prefers the daily plan whose date is the visit date over the plus or minus one neighbour', function () {
-    $user = User::factory()->create();
-    $outlet = Outlet::factory()->create();
-    $tuesday = Carbon::parse('2026-08-25')->startOfDay();
-
-    PlanVisit::create(array_merge(
-        PlanVisit::schedulePayload($tuesday->copy()->subDay(), 'daily'),
-        [
-            'user_id' => $user->id,
-            'visitable_type' => Outlet::class,
-            'visitable_id' => $outlet->id,
-        ]
-    ));
-    // Two daily plans in one week exist only in data from before one-plan-per-week.
-    $todayPlan = PlanVisit::withoutEvents(fn () => PlanVisit::create(array_merge(
-        PlanVisit::schedulePayload($tuesday, 'daily'),
-        [
-            'user_id' => $user->id,
-            'visitable_type' => Outlet::class,
-            'visitable_id' => $outlet->id,
-        ]
-    )));
-
-    $matches = PlanVisitMatcher::unrealizedPlansForVisit(
-        $user->id,
-        Outlet::class,
-        $outlet->id,
-        $tuesday,
-    );
-
-    expect($matches->first()->id)->toBe($todayPlan->id);
 });
 
 it('counts a PLANNED visit in the week as the one planned visit of its week, whichever plan old data linked it to', function () {
@@ -118,7 +60,7 @@ it('counts a PLANNED visit in the week as the one planned visit of its week, whi
     $thisMonday = Carbon::parse('2026-08-24')->startOfDay();
 
     $lastWeek = matcherWeeklyPlan($user, $outlet, $lastMonday);
-    $thisWeek = matcherWeeklyPlan($user, $outlet, $thisMonday);
+    matcherWeeklyPlan($user, $outlet, $thisMonday);
 
     $mondayVisit = Visit::withoutEvents(fn () => Visit::create([
         'user_id' => $user->id,
@@ -131,8 +73,7 @@ it('counts a PLANNED visit in the week as the one planned visit of its week, whi
     ]));
     $lastWeek->markAsRealized($mondayVisit, $thisMonday->copy()->setTime(10, 0));
 
-    expect(PlanVisitMatcher::periodAlreadyConsumed($thisWeek, $thisMonday->copy()->addDays(3)))->toBeTrue()
-        ->and(PlanVisitMatcher::shouldMarkPlanned($user->id, Outlet::class, $outlet->id, $thisMonday->copy()->addDays(3)))->toBeFalse()
+    expect(PlanVisitMatcher::shouldMarkPlanned($user->id, Outlet::class, $outlet->id, $thisMonday->copy()->addDays(3)))->toBeFalse()
         // The Monday visit itself still counts as planned.
         ->and(PlanVisitMatcher::shouldMarkPlanned($user->id, Outlet::class, $outlet->id, $thisMonday, $mondayVisit->id))->toBeTrue();
 });

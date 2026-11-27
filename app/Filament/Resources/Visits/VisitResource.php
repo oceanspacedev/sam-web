@@ -16,6 +16,7 @@ use App\Services\SystemSettingResolver;
 use App\Support\FilamentMorphVisitableSearch;
 use App\Support\FilamentOrganizationalScope;
 use App\Support\FilamentTableEagerLoad;
+use App\Support\PlanVisitMatcher;
 use App\Support\ScopedUserSelectOptions;
 use App\Support\StorageDisk;
 use App\Support\VisitTargetSelectOptions;
@@ -49,6 +50,7 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\HtmlString;
+use Illuminate\Validation\ValidationException;
 
 class VisitResource extends Resource
 {
@@ -64,7 +66,7 @@ class VisitResource extends Resource
      *
      * @param  array<string, mixed>  $data
      */
-    public static function assertPlannedIsBackedByPlan(array $data, ?\App\Models\Visit $record = null): void
+    public static function assertPlannedIsBackedByPlan(array $data, ?Visit $record = null): void
     {
         if (strtoupper((string) ($data['tipe_visit'] ?? '')) !== 'PLANNED') {
             return;
@@ -86,63 +88,17 @@ class VisitResource extends Resource
             && (int) $record->user_id === $userId
             && (string) $record->visitable_type === $type
             && (int) $record->visitable_id === $targetId
-            && \Illuminate\Support\Carbon::parse($record->tanggal_visit)->isSameDay(\Illuminate\Support\Carbon::parse($date))) {
+            && Carbon::parse($record->tanggal_visit)->isSameDay(Carbon::parse($date))) {
             return;
         }
 
-        // One PLANNED visit per user, target and day, whichever plan (weekly
-        // or daily) the other one realized.
-        $sameDayPlanned = \App\Models\Visit::query()
-            ->where('user_id', $userId)
-            ->where('visitable_type', $type)
-            ->where('visitable_id', $targetId)
-            ->where('tipe_visit', 'PLANNED')
-            ->whereDate('tanggal_visit', \Illuminate\Support\Carbon::parse($date)->toDateString())
-            ->when($record, fn ($query) => $query->whereKeyNot($record->id))
-            ->exists();
-
-        if ($sameDayPlanned) {
-            throw \Illuminate\Validation\ValidationException::withMessages([
-                'data.tipe_visit' => 'Sudah ada visit PLANNED untuk user dan target ini pada tanggal yang sama. Pilih EXTRACALL.',
-            ]);
-        }
-
-        // An edited visit that already realizes a plan for this target keeps
-        // it, as long as the new date still falls in that plan's period;
-        // otherwise VisitObserver would drop the link and save it as EXTRACALL.
-        if ($record && \App\Models\PlanVisit::query()
-            ->where('realized_visit_id', $record->id)
-            ->where('user_id', $userId)
-            ->where('visitable_type', $type)
-            ->where('visitable_id', $targetId)
-            ->get()
-            ->contains(fn (\App\Models\PlanVisit $plan): bool => static::planCoversDate($plan, $date))) {
+        if (PlanVisitMatcher::shouldMarkPlanned($userId, $type, $targetId, $date, $record?->id)) {
             return;
         }
 
-        if (\App\Support\PlanVisitMatcher::shouldMarkPlanned($userId, $type, $targetId, $date, $record?->id)) {
-            return;
-        }
-
-        throw \Illuminate\Validation\ValidationException::withMessages([
+        throw ValidationException::withMessages([
             'data.tipe_visit' => 'Tidak ada plan visit yang belum terealisasi untuk user, target, dan periode ini. Pilih EXTRACALL.',
         ]);
-    }
-
-    /**
-     * Same window PlanVisitMatcher uses: the weekly period, or the daily
-     * plan's day ±1.
-     */
-    protected static function planCoversDate(\App\Models\PlanVisit $plan, mixed $date): bool
-    {
-        $day = \Illuminate\Support\Carbon::parse($date)->startOfDay();
-        $start = \Illuminate\Support\Carbon::parse($plan->period_start)->startOfDay();
-
-        if ($plan->schedule_scope === 'daily') {
-            return $day->between($start->copy()->subDay(), $start->copy()->addDay());
-        }
-
-        return $day->between($start, \Illuminate\Support\Carbon::parse($plan->period_end ?? $plan->period_start)->startOfDay());
     }
 
     public static function form(Schema $schema): Schema
@@ -228,7 +184,7 @@ class VisitResource extends Resource
                                             ? 'Pilih target dari Plan Visit'
                                             : 'Cari target berdasarkan nama/kode'))
                                     ->helperText(fn (callable $get) => $get('tipe_visit') === 'PLANNED' && $get('user_id')
-                                        ? 'Hanya menampilkan target yang ada di Plan Visit untuk user dan tanggal yang dipilih'
+                                        ? 'Hanya menampilkan target yang ada di Plan Visit untuk user dan minggu yang dipilih'
                                         : ($get('tipe_visit') === 'EXTRACALL' && $get('user_id')
                                             ? 'Hanya menampilkan target sesuai scope user yang dipilih'
                                             : null))

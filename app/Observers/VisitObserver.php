@@ -18,56 +18,37 @@ class VisitObserver
         $this->calculateDurasiVisit($visit);
     }
 
-    /**
-     * The visit takes an open plan of
-     * its week, or a PLANNED label is not backed and becomes EXTRACALL: two
-     * requests that both validated PLANNED before either was saved cannot both keep it.
-     */
     public function created(Visit $visit): void
     {
-        $this->markRelatedPlanVisit($visit, demoteWhenUnmatched: true);
+        $this->matchPlan($visit);
     }
 
     public function updated(Visit $visit): void
     {
-        // Moved to another user, target or day: the old plan link no longer fits.
-        $moved = $visit->wasChanged(self::MATCH_KEY);
-        if ($moved) {
-            PlanVisit::query()
-                ->where('realized_visit_id', $visit->id)
-                ->get()
-                ->each(function (PlanVisit $plan): void {
-                    $plan->clearRealization();
-                });
+        $dateChanged = $visit->wasChanged('tanggal_visit');
+        $targetChanged = $visit->wasChanged(['user_id', 'visitable_type', 'visitable_id']);
+        $placementChanged = $dateChanged || $targetChanged;
+
+        if ($targetChanged || ($dateChanged && $this->isoMonday($visit->tanggal_visit) !== $this->isoMonday($visit->getOriginal('tanggal_visit')))) {
+            $this->deleted($visit);
         }
 
-        if (strtoupper((string) $visit->tipe_visit) !== 'PLANNED') {
-            if ($visit->wasChanged('tipe_visit')) {
-                PlanVisit::query()
-                    ->where('realized_visit_id', $visit->id)
-                    ->get()
-                    ->each(function (PlanVisit $plan): void {
-                        $plan->clearRealization();
-                    });
-            }
-
-            return;
+        if ($placementChanged || $visit->wasChanged('tipe_visit')) {
+            $this->matchPlan($visit);
+        } elseif ($visit->tipe_visit === 'PLANNED') {
+            // Allow a legacy PLANNED visit to pick up its plan on save.
+            $this->matchPlan($visit, preserveUnmatched: true);
         }
-
-        $this->markRelatedPlanVisit($visit, demoteWhenUnmatched: $moved);
     }
 
-    private const MATCH_KEY = ['user_id', 'visitable_type', 'visitable_id', 'tanggal_visit'];
+    private function isoMonday(?Carbon $date): ?string
+    {
+        return $date?->copy()->startOfWeek(Carbon::MONDAY)->toDateString();
+    }
 
-    /**
-     * Deleting the visit cleared its plan link, and the week may have been
-     * used by another visit since. A restored visit is matched again like a
-     * new one: it takes an open plan of its week or, if none is left, a
-     * PLANNED label becomes EXTRACALL, so a week never has two PLANNED visits.
-     */
     public function restored(Visit $visit): void
     {
-        $this->markRelatedPlanVisit($visit, demoteWhenUnmatched: true);
+        $this->matchPlan($visit);
     }
 
     public function deleted(Visit $visit): void
@@ -75,35 +56,18 @@ class VisitObserver
         PlanVisit::query()
             ->where('realized_visit_id', $visit->id)
             ->get()
-            ->each(function (PlanVisit $plan): void {
-                $plan->clearRealization();
-            });
+            ->each(fn (PlanVisit $plan) => $plan->clearRealization());
     }
 
-    protected function markRelatedPlanVisit(Visit $visit, bool $demoteWhenUnmatched = false): void
+    private function matchPlan(Visit $visit, bool $preserveUnmatched = false): void
     {
-        // A visit realizes one plan period. Saving it again (check-out, an
-        // edit) must not let it take a second plan, e.g. tomorrow's daily
-        // plan through the ±1 day window.
-        if (PlanVisit::query()->where('realized_visit_id', $visit->id)->exists()) {
-            return;
-        }
+        $hasPlan = PlanVisit::query()->where('realized_visit_id', $visit->id)->exists()
+            || PlanVisitMatcher::realizePlan($visit);
 
-        $realizedPlans = PlanVisitMatcher::realizeMatchingPlans($visit);
+        $type = $hasPlan ? 'PLANNED' : 'EXTRACALL';
 
-        if ($realizedPlans->isEmpty()) {
-            // A moved PLANNED visit with no plan at its new target/day is not planned.
-            if ($demoteWhenUnmatched && strtoupper((string) $visit->tipe_visit) === 'PLANNED') {
-                Visit::withoutEvents(fn () => $visit->forceFill(['tipe_visit' => 'EXTRACALL'])->save());
-            }
-
-            return;
-        }
-
-        if ($visit->tipe_visit !== 'PLANNED') {
-            Visit::withoutEvents(function () use ($visit) {
-                $visit->forceFill(['tipe_visit' => 'PLANNED'])->save();
-            });
+        if ($visit->tipe_visit !== $type && ($hasPlan || ! $preserveUnmatched)) {
+            $visit->forceFill(['tipe_visit' => $type])->saveQuietly();
         }
     }
 

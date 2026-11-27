@@ -128,7 +128,7 @@ class PlanVisitObserver
             return;
         }
 
-        if (PlanVisitMatcher::realizeMatchingPlans($visit)->isNotEmpty()) {
+        if (PlanVisitMatcher::realizePlan($visit)) {
             return;
         }
 

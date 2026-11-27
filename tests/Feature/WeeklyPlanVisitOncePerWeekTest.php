@@ -79,7 +79,7 @@ function weeklyOnceCheckin(int $outletId, string $tipeVisit = 'PLANNED'): array
     ];
 }
 
-test('first weekly planned check-in is PLANNED and second same-outlet visit in week is EXTRACALL', function () {
+test('Monday check-in realizes a daily or weekly plan and Friday check-in is EXTRACALL', function (string $scope) {
     $hierarchy = weeklyOnceHierarchy();
     $user = weeklyOnceUser($hierarchy);
     $outlet = weeklyOnceOutlet($hierarchy, 'ONCE-001');
@@ -88,7 +88,7 @@ test('first weekly planned check-in is PLANNED and second same-outlet visit in w
     Carbon::setTestNow($monday->copy()->setTime(10, 0));
 
     PlanVisit::create(array_merge(
-        PlanVisit::schedulePayload($monday, 'weekly'),
+        PlanVisit::schedulePayload($scope === 'daily' ? $monday->copy()->addDays(4) : $monday, $scope),
         [
             'user_id' => $user->id,
             'visitable_type' => Outlet::class,
@@ -110,7 +110,7 @@ test('first weekly planned check-in is PLANNED and second same-outlet visit in w
     expect($plan->realized_at)->not->toBeNull()
         ->and($plan->realized_visit_id)->toBe($first->json('data.id'));
 
-    Carbon::setTestNow($monday->copy()->addDays(3)->setTime(14, 0));
+    Carbon::setTestNow($monday->copy()->addDays(4)->setTime(14, 0));
 
     $second = $this->actingAs($user, 'sanctum')
         ->postJson('/api/visit/checkin', weeklyOnceCheckin($outlet->id, 'PLANNED'));
@@ -128,7 +128,7 @@ test('first weekly planned check-in is PLANNED and second same-outlet visit in w
     expect($plannedCount)->toBe(1);
 
     Carbon::setTestNow();
-});
+})->with(['daily', 'weekly']);
 
 test('orphan PLANNED visit blocks second PLANNED in same weekly period', function () {
     $hierarchy = weeklyOnceHierarchy('orphan');

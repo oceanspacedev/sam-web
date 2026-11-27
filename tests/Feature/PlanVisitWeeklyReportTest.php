@@ -65,13 +65,12 @@ test('a visit on another day of the week fulfils a daily plan', function (): voi
     $sales = $this->reportSales();
     $outlet = $this->reportOutlet();
 
-    // Planned for Tuesday, visited on Friday: outside the check-in's ±1 day matching window.
     $plan = $this->planFor($sales, $outlet, '2026-12-08');
-    $this->visitFor($sales, $outlet, '2026-12-11');
+    $visit = $this->visitFor($sales, $outlet, '2026-12-11');
 
     $summary = $this->report->forUser($sales, $this->week)['summary'];
 
-    expect($plan->fresh()->realized_at)->toBeNull()
+    expect($plan->fresh()->realized_visit_id)->toBe($visit->id)
         ->and($summary['plan_tervisit'])->toBe(1)
         ->and($summary['extracall'])->toBe(0);
 });

@@ -575,7 +575,7 @@ Input:
 
 Output `200`: `meta.message = "Check-in berhasil"`, `data = VisitResource`.
 
-Business rules include: no active same-day visit, planned visit must exist today when `tipe_visit=PLANNED`, approved/rejected registers cannot be visited as register targets, LEAD visit limit is 4 per month.
+The server sets the visit type. An open daily or weekly plan for the same sales rep, target, and ISO week makes the visit `PLANNED` and the visit realizes that plan. For example, Monday can realize a daily plan for Friday in the same week. Subsequent visits that week are `EXTRACALL`. The request still accepts either value for `tipe_visit`. Check-in also requires no active same-day visit. Approved or rejected registers cannot be visited as register targets, and LEAD visits are limited to four per month.
 
 ### `POST /api/visit/{id}/checkout`
 

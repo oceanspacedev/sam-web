@@ -449,7 +449,7 @@ test('a second visit in the week is EXTRACALL once the daily plan is realized', 
         ->and(PlanVisitMatcher::shouldMarkPlanned($sales->id, Outlet::class, $outlet->id, '2026-11-25'))->toBeFalse();
 });
 
-test('a visit never realizes a daily plan of another ISO week through the one-day window', function () {
+test('a visit never realizes a daily plan in another ISO week', function () {
     ['sales' => $sales, 'outlet' => $outlet, 'other' => $other] = oneWeekFixture();
 
     $sunday = oneWeekPlan($sales, $outlet, '2026-11-29');
@@ -463,10 +463,10 @@ test('a visit never realizes a daily plan of another ISO week through the one-da
         ->and($sunday->fresh()->realized_at)->toBeNull()
         ->and($monday->fresh()->realized_at)->toBeNull();
 
-    // Inside the week the window still works: Saturday's visit realizes Sunday's plan.
-    $saturdayVisit = oneWeekVisit($sales, $outlet, '2026-11-28');
-    expect($saturdayVisit->fresh()->tipe_visit)->toBe('PLANNED')
-        ->and($sunday->fresh()->realized_visit_id)->toBe($saturdayVisit->id);
+    // Monday can realize the Sunday plan in the same ISO week.
+    $sameWeekVisit = oneWeekVisit($sales, $outlet, '2026-11-23');
+    expect($sameWeekVisit->fresh()->tipe_visit)->toBe('PLANNED')
+        ->and($sunday->fresh()->realized_visit_id)->toBe($sameWeekVisit->id);
 });
 
 test('restoring a deleted PLANNED visit after another visit took the week makes it EXTRACALL', function () {
@@ -491,9 +491,9 @@ test('restoring a deleted PLANNED visit after another visit took the week makes 
 
 test('a restored visit whose week is still open takes the plan again', function () {
     ['sales' => $sales, 'outlet' => $outlet] = oneWeekFixture();
-    $plan = oneWeekPlan($sales, $outlet, '2026-11-24');
+    $plan = oneWeekPlan($sales, $outlet, '2026-11-27');
 
-    $visit = oneWeekVisit($sales, $outlet, '2026-11-24');
+    $visit = oneWeekVisit($sales, $outlet, '2026-11-23');
     $visit->delete();
     expect($plan->fresh()->realized_at)->toBeNull();
 

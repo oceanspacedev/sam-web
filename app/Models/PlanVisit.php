@@ -316,15 +316,4 @@ class PlanVisit extends Model
     {
         return $this->schedule_scope === 'weekly';
     }
-
-    public function visitCoversDate(Carbon|string $date): bool
-    {
-        $date = $date instanceof Carbon ? $date : Carbon::parse($date);
-
-        if ($this->isWeekly() && $this->period_start && $this->period_end) {
-            return $date->between($this->period_start, $this->period_end);
-        }
-
-        return $this->tanggal_visit ? $date->isSameDay(Carbon::parse($this->tanggal_visit)) : false;
-    }
 }

@@ -27,7 +27,7 @@ use Illuminate\Support\Facades\DB;
  * Total plan = |P|, plan tervisit = |P ∩ V|, plan tidak tervisit = |P − V|,
  * extracall = |V − P|. Any visit in the week fulfils the plan, whatever day it
  * was planned for, so the numbers are deliberately NOT taken from `tipe_visit`
- * or `realized_at` (those follow the ±1 day matching rule of the check-in).
+ * or `realized_at`. The report independently uses the recorded visit dates and plan set.
  */
 class PlanVisitWeeklyReport
 {

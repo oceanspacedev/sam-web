@@ -87,16 +87,19 @@ test('an off-day visit counts as extracall even after a scheduled visit', functi
         ->and($data['total_kunjungan'])->toBe(3);
 });
 
-test('a PLANNED visit without an active plan still counts and the unvisited total stays nonnegative', function (): void {
+test('a PLANNED visit for a deleted plan does not count toward another active plan', function (): void {
     $sales = $this->reportSales();
     $outlet = $this->reportOutlet();
+    $unvisited = $this->reportOutlet();
+    $this->planFor($sales, $unvisited, '2026-12-11');
     $plan = $this->planFor($sales, $outlet, '2026-12-11');
     $this->visitFor($sales, $outlet, '2026-12-11');
     $plan->delete();
+
     $data = $this->report->forUser($sales, $this->week);
 
-    expect($data['summary'])->toMatchArray(['total_plan' => 0, 'plan_tervisit' => 1, 'plan_tidak_tervisit' => 0, 'extracall' => 0])
-        ->and($data['plan_belum_tervisit'])->toBe([]);
+    expect($data['summary'])->toMatchArray(['total_plan' => 1, 'plan_tervisit' => 0, 'plan_tidak_tervisit' => 1, 'extracall' => 0, 'persen_plan_visit' => 0])
+        ->and(array_column($data['plan_belum_tervisit'], 'id'))->toBe([$unvisited->id]);
 });
 
 test('unplanned dealers are extracall and unvisited plans are listed', function (): void {

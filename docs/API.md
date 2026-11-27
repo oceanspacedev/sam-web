@@ -713,7 +713,7 @@ How it counts (all dates in `timezone`, the week is Monday 00:00 to the next Mon
 
 - A dealer is the pair `(visitable_type, visitable_id)`; LEAD/NOO targets count as dealers unless `plan_visit.report.include_registers` is false.
 - `total_plan` = distinct dealers with an active daily or weekly plan whose `period_start` falls in the week.
-- `plan_tervisit` = distinct dealers with an active `PLANNED` visit dated in the week, including visits without a counted plan.
+- `plan_tervisit` = distinct dealers counted in `total_plan` that also have an active `PLANNED` visit dated in the week.
 - `plan_tidak_tervisit` = `max(0, total_plan - plan_tervisit)`. `extracall` = distinct dealers with an active `EXTRACALL` visit dated in the week. A dealer can count in both visit categories.
 - `week.locked_at` is the next Monday at 00:00 Asia/Jakarta. `week.locked` becomes true at that boundary. Sementara and Final describe the week’s date status. The report always uses active rows. Wednesday 17:00 is the weekly plan creation deadline only.
 - `persen_plan_visit = plan_tervisit / total_plan`, `persen_extracall = extracall / total_plan`, `porsi_plan = plan_tervisit / (plan_tervisit + extracall)`; whole numbers, each rounded once from the exact ratio, half up (5/13 is `38`, 17/19 is `89`), `null` when the denominator is zero. Clients show them as they are and never round again; the admin page and the Excel export show the same values.
@@ -760,7 +760,7 @@ Output `200`:
 }
 ```
 
-`plan_belum_tervisit` lists all dealers with an active plan and no PLANNED visit that week, sorted by name. Its length can differ from the summary subtraction when a PLANNED visit has no active plan. The list is unpaginated; `target_type` is `outlet` or `register`. `kode_outlet`, `nama_outlet` and `distric` are nullable: a dealer that was permanently removed is still listed (last), with these three `null`.
+`plan_belum_tervisit` lists all dealers with an active plan and no PLANNED visit that week, sorted by name. Its length equals `plan_tidak_tervisit`. The list is unpaginated; `target_type` is `outlet` or `register`. `kode_outlet`, `nama_outlet` and `distric` are nullable: a dealer that was permanently removed is still listed (last), with these three `null`.
 
 Output `403`: the role lacks `ViewAny:PlanVisit`. Output `422`: invalid `week`, `year` or `date`.
 

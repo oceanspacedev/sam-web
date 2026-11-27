@@ -260,7 +260,7 @@ class PlanVisitWeeklyReport
 
         return DB::query()
             ->fromSub($dealers, 'dealers')
-            ->selectRaw('user_id, SUM(planned) as total_plan, SUM(planned_visit) as plan_tervisit, SUM(extracall) as extracall')
+            ->selectRaw('user_id, SUM(planned) as total_plan, SUM(planned * planned_visit) as plan_tervisit, SUM(extracall) as extracall')
             ->groupBy('user_id')
             ->get()
             ->keyBy(fn (object $row): int => (int) $row->user_id);

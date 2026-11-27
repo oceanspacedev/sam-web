@@ -2,35 +2,20 @@
 
 namespace App\Support;
 
+use App\Services\SystemSettingResolver;
 use Carbon\Carbon;
 
 /**
- * The weekly plan deadline (config plan_visit.upload_cutoff, default Wednesday 17:00).
+ * The weekly plan deadline (Settings > System Settings "Batas plan mingguan",
+ * per sales like H+N; default Wednesday 17:00).
  *
- * A week can still be planned until its cut-off; after it, the earliest week is
+ * Only a deadline for creating weekly plans: the report does not use it. A
+ * week can still be planned until its cut-off; after it, the earliest week is
  * next week. The Excel import and the mobile app follow the same rule, so a plan
  * made late is refused the same way wherever it comes from.
  */
 class PlanVisitWeeklyCutoff
 {
-    public const DAY_OFFSETS = [
-        'monday' => 0,
-        'senin' => 0,
-        'tuesday' => 1,
-        'selasa' => 1,
-        'wednesday' => 2,
-        'rabu' => 2,
-        'thursday' => 3,
-        'kamis' => 3,
-        'friday' => 4,
-        'jumat' => 4,
-        'jum\'at' => 4,
-        'saturday' => 5,
-        'sabtu' => 5,
-        'sunday' => 6,
-        'minggu' => 6,
-    ];
-
     public const DAY_LABELS = [
         0 => 'Senin',
         1 => 'Selasa',
@@ -42,76 +27,42 @@ class PlanVisitWeeklyCutoff
     ];
 
     /** The cut-off moment of the week that contains $referenceDate. */
-    public static function cutoffFor(Carbon $referenceDate): Carbon
+    public static function cutoffFor(Carbon $referenceDate, ?PlanVisitSettings $settings = null): Carbon
     {
-        [$hour, $minute] = self::clock();
+        $settings = self::settings($settings);
 
         return $referenceDate
             ->copy()
             ->startOfWeek(Carbon::MONDAY)
-            ->addDays(self::dayOffset())
-            ->setTime($hour, $minute);
+            ->addDays($settings->cutoffDay)
+            ->setTime($settings->cutoffHour, $settings->cutoffMinute);
     }
 
     /** Monday of the earliest week that can still be planned at $now. */
-    public static function earliestWeekStart(Carbon $now): Carbon
+    public static function earliestWeekStart(Carbon $now, ?PlanVisitSettings $settings = null): Carbon
     {
         $monday = $now->copy()->startOfDay()->startOfWeek(Carbon::MONDAY);
 
-        return $now->gt(self::cutoffFor($now)) ? $monday->addWeek() : $monday;
+        return $now->gt(self::cutoffFor($now, $settings)) ? $monday->addWeek() : $monday;
     }
 
     /** Whether the week that contains $date can still be planned at $now. */
-    public static function allowsWeek(Carbon $date, Carbon $now): bool
+    public static function allowsWeek(Carbon $date, Carbon $now, ?PlanVisitSettings $settings = null): bool
     {
-        return $date->copy()->startOfWeek(Carbon::MONDAY)->gte(self::earliestWeekStart($now));
+        return $date->copy()->startOfWeek(Carbon::MONDAY)->gte(self::earliestWeekStart($now, $settings));
     }
 
     /** "Rabu 17.00" */
-    public static function label(): string
+    public static function label(?PlanVisitSettings $settings = null): string
     {
-        [$hour, $minute] = self::clock();
+        $settings = self::settings($settings);
 
-        return self::DAY_LABELS[self::dayOffset()].' '.sprintf('%02d.%02d', $hour, $minute);
+        return self::DAY_LABELS[$settings->cutoffDay].' '.sprintf('%02d.%02d', $settings->cutoffHour, $settings->cutoffMinute);
     }
 
-    public static function dayOffset(): int
+    /** The rules of one sales; without them, the Global level (Settings > System Settings). */
+    private static function settings(?PlanVisitSettings $settings): PlanVisitSettings
     {
-        $day = strtolower(trim((string) config('plan_visit.upload_cutoff.day', 'wednesday')));
-
-        if (array_key_exists($day, self::DAY_OFFSETS)) {
-            return self::DAY_OFFSETS[$day];
-        }
-
-        if (is_numeric($day)) {
-            $offset = (int) $day;
-
-            if ($offset >= 0 && $offset <= 6) {
-                return $offset;
-            }
-        }
-
-        return self::DAY_OFFSETS['wednesday'];
-    }
-
-    /**
-     * @return array{0:int,1:int}
-     */
-    public static function clock(): array
-    {
-        $time = trim((string) config('plan_visit.upload_cutoff.time', '17:00'));
-
-        if (! preg_match('/^(\d{1,2})(?::|\.)(\d{2})$/', $time, $matches)) {
-            return [17, 0];
-        }
-
-        $hour = (int) $matches[1];
-        $minute = (int) $matches[2];
-
-        if ($hour < 0 || $hour > 23 || $minute < 0 || $minute > 59) {
-            return [17, 0];
-        }
-
-        return [$hour, $minute];
+        return $settings ?? app(SystemSettingResolver::class)->planVisitSettingsGlobal();
     }
 }

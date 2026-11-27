@@ -714,13 +714,15 @@ Without parameters the current week is reported. `user_id` and `cluster_id` are 
 
 How it counts (all dates in `timezone`, the week is Monday 00:00 to the next Monday 00:00):
 
-- A dealer is the pair `(visitable_type, visitable_id)`; LEAD/NOO targets count as dealers unless `plan_visit.report.include_registers` is false.
+- Three report rules come from the admin Settings > System Settings, section "Plan mingguan & laporan plan visit", and are resolved per sales like H+N: each field from the nearest level of the sales' organisation (Cluster, then Region, Divisi, Badan Usaha, Global) that sets it, else the system default. The rules are whether LEAD/NOO count (default yes), the status minimums (default Tercapai 90, Siap-siap 70) and the porsi plan minimums (default green 70, amber 50). A sales' organisation is the most specific unit the sales is assigned to (cluster, else region, else divisi, else badan usaha), and the path above it comes from that unit. With several units on that level, the lowest id wins.
+- A dealer is the pair `(visitable_type, visitable_id)`; LEAD/NOO targets count as dealers unless the sales' "LEAD/NOO dihitung di laporan" rule is off.
 - `total_plan` = distinct dealers with an active daily or weekly plan whose `period_start` falls in the week.
 - `plan_tervisit` = distinct dealers counted in `total_plan` that also have an active `PLANNED` visit dated in the week.
 - `plan_tidak_tervisit` = `max(0, total_plan - plan_tervisit)`. `extracall` = distinct dealers with an active `EXTRACALL` visit dated in the week. A dealer can count in both visit categories.
-- `week.locked_at` is the next Monday at 00:00 Asia/Jakarta. `week.locked` becomes true at that boundary. Sementara and Final describe the week’s date status. The report always uses active rows. Wednesday 17:00 is the weekly plan creation deadline only.
+- `week.locked_at` is the next Monday at 00:00 Asia/Jakarta. `week.locked` becomes true at that boundary. Sementara and Final describe the week’s date status. The report always uses active rows. The weekly plan creation deadline is the sales' "Batas buat plan mingguan" setting (default Wednesday 17:00), resolved per sales the same way; it applies to weekly plan creation from the app, the admin form and the Excel import, and does not affect the report.
 - `persen_plan_visit = plan_tervisit / total_plan`, `persen_extracall = extracall / total_plan`, `porsi_plan = plan_tervisit / (plan_tervisit + extracall)`; whole numbers, each rounded once from the exact ratio, half up (5/13 is `38`, 17/19 is `89`), `null` when the denominator is zero. Clients show them as they are and never round again; the admin page and the Excel export show the same values.
-- `status` = `{key, label, color}` from `plan_visit.report.status_thresholds` applied to `persen_plan_visit` (default: `tercapai` >= 90 `success`, `siap_siap` 70 to 89 `warning`, `perlu_perhatian` below 70 `danger`). It is decided on the whole number that is returned, so a `persen_plan_visit` of 90 is always `tercapai`; `null` when there is no plan. `color` is the threshold's colour token.
+- `status` = `{key, label, color}` from the sales' status minimums applied to `persen_plan_visit` (default: `tercapai` >= 90 `success`, `siap_siap` 70 to 89 `warning`, `perlu_perhatian` below 70 `danger`). Keys, labels and colours are fixed; only the two minimums are configurable. The admin form keeps each warning minimum strictly below its success minimum; if a later change on a higher level meets a lower level's own value, the warning minimum is used as success − 1. It is decided on the whole number that is returned, so under the defaults a `persen_plan_visit` of 90 is always `tercapai`; `null` when there is no plan. `color` is the threshold's colour token.
+- `porsi_color` = colour token of `porsi_plan` from the sales' porsi minimums (default `success` >= 70, `warning` 50 to 69, `danger` below 50); `gray` when `porsi_plan` is `null`.
 - `kunjungan_per_hari` always has seven days (Senin to Minggu); `total` = distinct dealers visited that day, planned or not, so the days can sum to more than the weekly unique total. `total_kunjungan` is their sum.
 - A visit counts when it is active and its `tanggal_visit` is in the week. "From check-in" means no check-out is needed. A visit an admin recorded on the web panel with an empty `check_in_time` counts too, as it does everywhere else in the system. The unvisited list uses the same rule.
 
@@ -743,6 +745,7 @@ Output `200`:
       "persen_plan_visit": 83,
       "persen_extracall": 23,
       "porsi_plan": 78,
+      "porsi_color": "success",
       "status": { "key": "siap_siap", "label": "Siap-siap", "color": "warning" }
     },
     "kunjungan_per_hari": [
@@ -782,6 +785,8 @@ An empty filter value means no filter; `0`, a negative or a non-numeric value is
 
 One row per sales that has a plan or a visit in the week, highest `persen_plan_visit` first. `summary` is the sum of the rows (a dealer planned by two sales counts once for each).
 
+Each row is counted and coloured with its own sales' rules: LEAD/NOO, and `status`/`porsi_color` thresholds. The `summary` status and `porsi_color` use the caller's own resolved rules, or the Global level when the caller has no organisation assignment. So in a team whose regions use different rules, a row and the summary can colour the same percentage differently. The Excel export fills each row's `(%) PLAN VISIT` cell with that sales' status colour, and a note on the cell gives the status and the porsi plan colour.
+
 Output `200`:
 
 ```json
@@ -795,7 +800,7 @@ Output `200`:
     "filters": { "cluster_id": null },
     "summary": {
       "sales_count": 3, "total_plan": 90, "plan_tervisit": 70, "plan_tidak_tervisit": 20, "extracall": 29,
-      "persen_plan_visit": 78, "persen_extracall": 32, "porsi_plan": 71,
+      "persen_plan_visit": 78, "persen_extracall": 32, "porsi_plan": 71, "porsi_color": "success",
       "status": { "key": "siap_siap", "label": "Siap-siap", "color": "warning" }
     },
     "rows": [
@@ -804,7 +809,7 @@ Output `200`:
         "atasan": { "id": 4, "nama_lengkap": "ASM SUPERVISOR" },
         "clusters": [ { "id": 7, "name": "CSW1" } ],
         "total_plan": 30, "plan_tervisit": 30, "plan_tidak_tervisit": 0, "extracall": 2,
-        "persen_plan_visit": 100, "persen_extracall": 7, "porsi_plan": 94,
+        "persen_plan_visit": 100, "persen_extracall": 7, "porsi_plan": 94, "porsi_color": "success",
         "status": { "key": "tercapai", "label": "Tercapai", "color": "success" },
         "kunjungan_per_hari": { "senin": 6, "selasa": 3, "rabu": 4, "kamis": 6, "jumat": 3, "sabtu": 4, "minggu": 0 }
       }

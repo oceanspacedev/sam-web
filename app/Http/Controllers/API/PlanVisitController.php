@@ -407,7 +407,7 @@ class PlanVisitController extends Controller
             : Register::visibleTo($user)->whereIn('id', $registerIds)->get()->keyBy('id');
 
         $periodStart = Carbon::parse($tanggalVisit)->startOfDay();
-        $cutoff = $scheduleScope === 'weekly' ? $this->weeklyCutoff($periodStart) : null;
+        $cutoff = $scheduleScope === 'weekly' ? $this->weeklyCutoff($user, $periodStart) : null;
         $created = [];
         $failed = [];
         $cutoffBlocked = 0;
@@ -560,7 +560,7 @@ class PlanVisitController extends Controller
                 User::query()->whereKey($user->id)->lockForUpdate()->firstOrFail();
 
                 if ($scheduleScope === 'weekly') {
-                    $cutoff = $bulkWeekOpen === null ? $this->weeklyCutoff($periodStart) : null;
+                    $cutoff = $bulkWeekOpen === null ? $this->weeklyCutoff($user, $periodStart) : null;
                     if ($cutoff || $bulkWeekOpen === false) {
                         (new PlanVisit($attributes))->assertPlacementAllowed();
 
@@ -648,25 +648,27 @@ class PlanVisitController extends Controller
     }
 
     /**
-     * Weekly plans follow the same cut-off as the admin weekly import.
+     * Weekly plans follow the same cut-off as the admin weekly import: the
+     * sales' own System Settings "Batas buat plan mingguan" (default Rabu 17:00).
      *
      * @return array{reason: string, message: string, period_start: string, earliest_period_start: string}|null
      */
-    private function weeklyCutoff(Carbon $periodStart): ?array
+    private function weeklyCutoff(User $sales, Carbon $periodStart): ?array
     {
         $now = now();
+        $settings = $this->systemSettings->planVisitSettingsForUser($sales);
 
-        if (PlanVisitWeeklyCutoff::allowsWeek($periodStart, $now)) {
+        if (PlanVisitWeeklyCutoff::allowsWeek($periodStart, $now, $settings)) {
             return null;
         }
 
-        $earliest = PlanVisitWeeklyCutoff::earliestWeekStart($now);
+        $earliest = PlanVisitWeeklyCutoff::earliestWeekStart($now, $settings);
         $requested = $periodStart->copy()->startOfWeek(Carbon::MONDAY);
 
         return [
             'reason' => 'weekly_cutoff',
             'message' => 'Plan mingguan mulai '.$requested->locale('id')->translatedFormat('d M Y')
-                .' sudah melewati batas '.PlanVisitWeeklyCutoff::label()
+                .' sudah melewati batas '.PlanVisitWeeklyCutoff::label($settings)
                 .'. Pilih minggu mulai '.$earliest->locale('id')->translatedFormat('d M Y').' atau gunakan plan harian.',
             'period_start' => $requested->toDateString(),
             'earliest_period_start' => $earliest->toDateString(),

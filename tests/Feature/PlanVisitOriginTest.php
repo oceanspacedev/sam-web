@@ -1,5 +1,6 @@
 <?php
 
+use App\Filament\Resources\PlanVisits\PlanVisitResource;
 use App\Http\Resources\PlanVisit\PlanVisitCompactResource;
 use App\Models\BadanUsaha;
 use App\Models\Cluster;
@@ -8,9 +9,11 @@ use App\Models\Outlet;
 use App\Models\PlanVisit;
 use App\Models\Region;
 use App\Models\Role;
+use App\Models\SystemSetting;
 use App\Models\User;
 use App\Support\PlanVisitWeeklyCutoff;
 use Carbon\Carbon;
+use Illuminate\Validation\ValidationException;
 
 // Wednesday, before the default Wednesday 17:00 weekly cut-off.
 beforeEach(function () {
@@ -131,6 +134,40 @@ test('weekly plans follow the weekly cut-off instead of the daily H+N rule', fun
         ->assertJsonPath('meta.message', fn (string $message) => str_contains($message, PlanVisitWeeklyCutoff::label()));
 
     expect(PlanVisit::query()->count())->toBe(0);
+});
+
+test('weekly creation honours the cut-off of the sales cluster', function () {
+    ['user' => $user, 'outlet' => $outlet] = originPlanFixture();
+    ['user' => $other, 'outlet' => $otherOutlet] = originPlanFixture('ORG-002');
+    $cluster = $user->clusters()->first();
+
+    SystemSetting::factory()->global()->create();
+    SystemSetting::factory()->forCluster($cluster)->inheriting()->create([
+        'badanusaha_id' => $cluster->badanusaha_id, 'division_id' => $cluster->divisi_id, 'region_id' => $cluster->region_id,
+        'plan_cutoff_day' => 3, 'plan_cutoff_time' => '12:00',
+    ]);
+
+    // Thursday 11:00: the Global cut-off (Rabu 17.00) has passed, the cluster's (Kamis 12.00) not yet.
+    Carbon::setTestNow(Carbon::parse('2026-07-23 11:00:00'));
+    $weekly = fn (User $sales, Outlet $target) => $this->actingAs($sales, 'sanctum')->postJson('/api/planvisit', [
+        'tanggal_visit' => '2026-07-20',
+        'schedule_scope' => 'weekly',
+        'outlet_id' => $target->id,
+    ]);
+
+    $weekly($user, $outlet)->assertOk();
+    $weekly($other, $otherOutlet)->assertStatus(400)
+        ->assertJsonPath('meta.message', fn (string $message) => str_contains($message, 'Rabu 17.00'));
+
+    // The admin form checks the cut-off of the sales the plan is for.
+    PlanVisitResource::assertWeeklyCreationAllowed(['schedule_scope' => 'weekly', 'period_start' => '2026-07-20', 'user_id' => $user->id]);
+    expect(fn () => PlanVisitResource::assertWeeklyCreationAllowed(['schedule_scope' => 'weekly', 'period_start' => '2026-07-20', 'user_id' => $other->id]))
+        ->toThrow(ValidationException::class);
+
+    Carbon::setTestNow(Carbon::parse('2026-07-23 12:00:01'));
+    PlanVisit::query()->forceDelete();
+    $weekly($user, $outlet)->assertStatus(400)
+        ->assertJsonPath('meta.message', fn (string $message) => str_contains($message, 'Kamis 12.00'));
 });
 
 test('a weekly plan for the same target and week is refused once', function () {

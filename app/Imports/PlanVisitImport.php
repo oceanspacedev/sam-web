@@ -7,10 +7,12 @@ use App\Jobs\SendImportNotification;
 use App\Models\Outlet;
 use App\Models\PlanVisit;
 use App\Models\User;
+use App\Services\SystemSettingResolver;
 use App\Support\ImportOrganizationalResolver;
 use App\Support\ImportSpreadsheetValidator;
 use App\Support\ImportSummaryStore;
 use App\Support\OrganizationalName;
+use App\Support\PlanVisitSettings;
 use App\Support\PlanVisitWeeklyCutoff;
 use App\Support\StorageDisk;
 use Carbon\Carbon;
@@ -115,6 +117,9 @@ class PlanVisitImport implements OnEachRow, ShouldQueue, WithChunkReading, WithE
             if (! $user) {
                 throw new Exception('User dengan username '.$username.' tidak ditemukan.');
             }
+
+            // The weekly cut-off is the sales' own (System Settings, per wilayah).
+            $this->assertScheduleDateIsAllowed($tanggal, $user);
 
             $division = $this->organizationalResolver()->resolveDivisionModelForImport(
                 $divisionName,
@@ -249,9 +254,10 @@ class PlanVisitImport implements OnEachRow, ShouldQueue, WithChunkReading, WithE
         $this->handleImportFailed($this->exceptionFromImportFailed($event));
     }
 
-    public static function uploadCutoffLabel(): string
+    /** "Rabu 17.00" for these rules; without them, the Global level. */
+    public static function uploadCutoffLabel(?PlanVisitSettings $settings = null): string
     {
-        return PlanVisitWeeklyCutoff::label();
+        return PlanVisitWeeklyCutoff::label($settings);
     }
 
     private function handleImportFailed(?Throwable $exception = null): void
@@ -389,10 +395,7 @@ class PlanVisitImport implements OnEachRow, ShouldQueue, WithChunkReading, WithE
     private function resolveScheduleDate(array $row): Carbon
     {
         if ($this->scheduleScope === 'weekly' && $this->hasWeeklyColumns($row)) {
-            $weekDate = $this->resolveWeeklyDate($row);
-            $this->assertScheduleDateIsAllowed($weekDate);
-
-            return $weekDate;
+            return $this->resolveWeeklyDate($row);
         }
 
         $tanggalVisitRaw = $this->requireValue($row, ['tanggal_visit'], 'tanggal_visit');
@@ -401,10 +404,7 @@ class PlanVisitImport implements OnEachRow, ShouldQueue, WithChunkReading, WithE
             throw new Exception('Tanggal tidak valid, pastikan kolom tanggal_visit bertipe text dengan format yyyy-mm-dd.');
         }
 
-        $tanggal = Carbon::parse($tanggalVisitRaw);
-        $this->assertScheduleDateIsAllowed($tanggal);
-
-        return $tanggal;
+        return Carbon::parse($tanggalVisitRaw);
     }
 
     private function hasWeeklyColumns(array $row): bool
@@ -460,14 +460,15 @@ class PlanVisitImport implements OnEachRow, ShouldQueue, WithChunkReading, WithE
         return $digits === '' ? null : (int) $digits;
     }
 
-    private function assertScheduleDateIsAllowed(Carbon $tanggal): void
+    private function assertScheduleDateIsAllowed(Carbon $tanggal, User $sales): void
     {
         $now = $this->submittedAt->copy();
         $today = $now->copy()->startOfDay();
 
         if ($this->scheduleScope === 'weekly') {
-            $cutoffTime = self::uploadCutoffTimeFor($today);
-            $cutoffLabel = self::uploadCutoffLabel();
+            $settings = app(SystemSettingResolver::class)->planVisitSettingsForUser($sales);
+            $cutoffTime = PlanVisitWeeklyCutoff::cutoffFor($today, $settings);
+            $cutoffLabel = self::uploadCutoffLabel($settings);
             if ($tanggal->isoWeekYear === $now->isoWeekYear && $tanggal->weekOfYear === $now->weekOfYear && $now->gt($cutoffTime)) {
                 throw new Exception('Plan minggu '.$tanggal->weekOfYear.' sudah melewati batas cut-off '.$cutoffLabel.'.');
             }
@@ -490,11 +491,6 @@ class PlanVisitImport implements OnEachRow, ShouldQueue, WithChunkReading, WithE
         if ($tanggal->lt($minimumAllowedDate)) {
             throw new Exception('Tanggal '.$tanggal->format('Y-m-d').' tidak valid. Minimal satu minggu dari hari ini (>= '.$minimumAllowedDate->format('Y-m-d').').');
         }
-    }
-
-    private static function uploadCutoffTimeFor(Carbon $referenceDate): Carbon
-    {
-        return PlanVisitWeeklyCutoff::cutoffFor($referenceDate);
     }
 
     private function requireValue(array $row, array $keys, string $label): string

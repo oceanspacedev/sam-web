@@ -125,3 +125,39 @@ test('the generated workbook matches the template layout', function (): void {
         ->and($sheet->getColumnDimension('K')->getWidth())->toBeLessThan(2.0)
         ->and($sheet->getStyle('E1')->getFill()->getStartColor()->getRGB())->toBe('FFFF00');
 });
+
+test('each row is coloured by its own sales thresholds', function (): void {
+    // Two sales at 90% plan visit and 85% porsi: one under the defaults, one under
+    // a stricter region (Tercapai from 95, porsi green from 90).
+    $row = planVisitExportReport()['rows'][0];
+    $report = planVisitExportReport();
+    $report['week']['locked'] = true;
+    $report['rows'] = [
+        [...$row, 'persen_plan_visit' => 90, 'porsi_plan' => 85, 'porsi_color' => 'success',
+            'status' => ['key' => 'tercapai', 'label' => 'Tercapai', 'color' => 'success']],
+        [...$row, 'user' => ['id' => 3, 'username' => 'strict', 'nama_lengkap' => 'STRICT'], 'persen_plan_visit' => 90, 'porsi_plan' => 85, 'porsi_color' => 'warning',
+            'status' => ['key' => 'siap_siap', 'label' => 'Siap-siap', 'color' => 'warning']],
+        [...$row, 'persen_plan_visit' => null, 'porsi_plan' => null, 'porsi_color' => 'gray', 'status' => null],
+    ];
+
+    $path = tempnam(sys_get_temp_dir(), 'lpv').'.xlsx';
+    file_put_contents($path, Excel::raw(new PlanVisitWeeklyReportExport($report), \Maatwebsite\Excel\Excel::XLSX));
+    $sheet = IOFactory::load($path)->getActiveSheet();
+    @unlink($path);
+
+    expect($sheet->getStyle('I2')->getFill()->getStartColor()->getRGB())->toBe(PlanVisitWeeklyReportExport::STATUS_FILLS['success'])
+        ->and($sheet->getStyle('I3')->getFill()->getStartColor()->getRGB())->toBe(PlanVisitWeeklyReportExport::STATUS_FILLS['warning'])
+        ->and($sheet->getStyle('I4')->getFill()->getFillType())->toBe('none')
+        ->and($sheet->getComment('I2')->getText()->getPlainText())->toBe('Tercapai. Porsi plan 85% (hijau).')
+        ->and($sheet->getComment('I3')->getText()->getPlainText())->toBe('Siap-siap. Porsi plan 85% (kuning).')
+        ->and($sheet->getComment('I4')->getText()->getPlainText())->toBe('');
+
+    // A provisional week is not coloured, as on the admin page.
+    $report['week']['locked'] = false;
+    file_put_contents($path, Excel::raw(new PlanVisitWeeklyReportExport($report), \Maatwebsite\Excel\Excel::XLSX));
+    $provisional = IOFactory::load($path)->getActiveSheet();
+    @unlink($path);
+
+    expect($provisional->getStyle('I2')->getFill()->getFillType())->toBe('none')
+        ->and($provisional->getComment('I2')->getText()->getPlainText())->toBe('');
+});

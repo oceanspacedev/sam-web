@@ -5,6 +5,9 @@ namespace App\Services;
 use App\Models\Outlet;
 use App\Models\Register;
 use App\Models\SystemSetting;
+use App\Models\User;
+use App\Support\PlanVisitSettings;
+use Illuminate\Support\Facades\DB;
 
 class SystemSettingResolver
 {
@@ -21,6 +24,13 @@ class SystemSettingResolver
     ];
 
     private ?SystemSetting $globalSetting = null;
+
+    /**
+     * Organisation path of each sales already looked up: [user id => [bu, div, region, cluster]].
+     *
+     * @var array<int, array{0: ?int, 1: ?int, 2: ?int, 3: ?int}>
+     */
+    private array $userPaths = [];
 
     public function resolveForModel(Outlet|Register $target): ?SystemSetting
     {
@@ -97,6 +107,7 @@ class SystemSettingResolver
     public function flush(): void
     {
         $this->isLoaded = false;
+        $this->userPaths = [];
     }
 
     /**
@@ -232,6 +243,141 @@ class SystemSettingResolver
         $days = (int) ($this->resolveFieldForIds('plan_visit_min_days', $badanusahaId, $divisionId, $regionId, $clusterId)['value'] ?? $fallback);
 
         return max(0, $days);
+    }
+
+    /**
+     * Weekly plan creation deadline and report rules for a hierarchy: each field from the
+     * nearest level that sets it (like H+N), else the system default.
+     */
+    public function planVisitSettingsForIds(?int $badanusahaId, ?int $divisionId, ?int $regionId, ?int $clusterId): PlanVisitSettings
+    {
+        $values = [];
+
+        foreach (SystemSetting::PLAN_VISIT_FIELDS as $field) {
+            $values[$field] = $this->resolveFieldForIds($field, $badanusahaId, $divisionId, $regionId, $clusterId)['value'] ?? null;
+        }
+
+        return PlanVisitSettings::fromValues($values);
+    }
+
+    /** Global level only: for screens that are not about one sales. */
+    public function planVisitSettingsGlobal(): PlanVisitSettings
+    {
+        return $this->planVisitSettingsForIds(null, null, null, null);
+    }
+
+    /** The rules of one sales, from the sales' own organisation (see userPaths()). */
+    public function planVisitSettingsForUser(User|int|null $user): PlanVisitSettings
+    {
+        if ($user === null) {
+            return $this->planVisitSettingsGlobal();
+        }
+
+        $id = $user instanceof User ? (int) $user->getKey() : $user;
+
+        return $this->planVisitSettingsForIds(...$this->userPaths([$id])[$id]);
+    }
+
+    /**
+     * @param  array<int>  $userIds
+     * @return array<int, PlanVisitSettings> user id => rules
+     */
+    public function planVisitSettingsForUsers(array $userIds): array
+    {
+        $settings = [];
+
+        foreach ($this->userPaths($userIds) as $id => $path) {
+            $settings[$id] = $this->planVisitSettingsForIds(...$path);
+        }
+
+        return $settings;
+    }
+
+    /** Whether any level below Global sets a weekly plan or report rule. */
+    public function hasPlanVisitOverrides(): bool
+    {
+        $this->load();
+
+        foreach ($this->settingsByScope as $settings) {
+            foreach ($settings as $setting) {
+                foreach (SystemSetting::PLAN_VISIT_FIELDS as $field) {
+                    if ($setting->{$field} !== null) {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Organisation path of each sales: [badan usaha, divisi, region, cluster].
+     *
+     * A sales is assigned to clusters, regions, divisions or badan usaha
+     * (many-to-many). The most specific assignment decides, and the path above
+     * it comes from that unit itself: the cluster's region, division and badan
+     * usaha. With several units on that level the one with the lowest id is
+     * used, so the result is stable. No assignment => Global.
+     *
+     * @param  array<int>  $userIds
+     * @return array<int, array{0: ?int, 1: ?int, 2: ?int, 3: ?int}>
+     */
+    public function userPaths(array $userIds): array
+    {
+        $userIds = array_values(array_unique(array_map('intval', $userIds)));
+        $missing = array_values(array_diff($userIds, array_keys($this->userPaths)));
+
+        if ($missing !== []) {
+            $levels = [
+                // [pivot table, pivot column, unit table, columns that make the path]
+                ['user_clusters', 'cluster_id', 'clusters', ['badanusaha_id', 'divisi_id', 'region_id', 'id']],
+                ['user_regions', 'region_id', 'regions', ['badanusaha_id', 'divisi_id', 'id', null]],
+                ['user_divisi', 'divisi_id', 'divisions', ['badanusaha_id', 'id', null, null]],
+                ['user_badan_usaha', 'badanusaha_id', 'badan_usahas', ['id', null, null, null]],
+            ];
+
+            $unresolved = $missing;
+
+            foreach ($levels as [$pivot, $pivotColumn, $unitTable, $pathColumns]) {
+                if ($unresolved === []) {
+                    break;
+                }
+
+                $rows = collect();
+                foreach (array_chunk($unresolved, 1000) as $chunk) {
+                    $rows = $rows->merge(DB::table($pivot)
+                        ->join($unitTable, "{$unitTable}.id", '=', "{$pivot}.{$pivotColumn}")
+                        ->whereIn("{$pivot}.user_id", $chunk)
+                        ->orderBy("{$unitTable}.id")
+                        ->get(array_values(array_filter([
+                            "{$pivot}.user_id",
+                            ...array_map(fn (?string $column) => $column ? "{$unitTable}.{$column} as path_{$column}" : null, $pathColumns),
+                        ]))));
+                }
+
+                foreach ($rows as $row) {
+                    $userId = (int) $row->user_id;
+
+                    if (isset($this->userPaths[$userId])) {
+                        continue; // a unit with a lower id already decided
+                    }
+
+                    $this->userPaths[$userId] = array_map(
+                        fn (?string $column): ?int => $column && $row->{"path_{$column}"} ? (int) $row->{"path_{$column}"} : null,
+                        $pathColumns,
+                    );
+                }
+
+                $unresolved = array_values(array_diff($unresolved, array_keys($this->userPaths)));
+            }
+
+            foreach ($unresolved as $userId) {
+                $this->userPaths[$userId] = [null, null, null, null];
+            }
+        }
+
+        return array_intersect_key($this->userPaths, array_flip($userIds));
     }
 
     public function hasAnyAllowRegisterVisit(): bool

@@ -147,24 +147,9 @@ final class PlanVisitReportWeek
         return 'Week '.$this->week().' · '.$this->rangeLabel();
     }
 
-    /** The lock moment (plan_visit.upload_cutoff of this week, default Wednesday 17:00). */
-    public function lockAt(): Carbon
-    {
-        return PlanVisitWeeklyCutoff::lockAt($this->start);
-    }
-
-    /** "Rabu 9 Des 2026 17.00" */
-    public function lockLabel(): string
-    {
-        $lock = $this->lockAt();
-
-        return PlanVisitWeeklyCutoff::DAY_LABELS[$lock->dayOfWeekIso - 1].' '.$lock->day.' '
-            .self::SHORT_MONTHS[$lock->month].' '.$lock->year.' '.$lock->format('H.i');
-    }
-
     public function isLocked(?Carbon $now = null): bool
     {
-        return PlanVisitWeeklyCutoff::isLocked($this->start, $now);
+        return ($now ?? Carbon::now())->gte($this->endExclusive());
     }
 
     /**
@@ -179,7 +164,7 @@ final class PlanVisitReportWeek
             'end' => $this->end()->toDateString(),
             'label' => $this->label(),
             'locked' => $this->isLocked(),
-            'locked_at' => $this->lockAt()->toIso8601String(),
+            'locked_at' => $this->endExclusive()->toIso8601String(),
         ];
     }
 }

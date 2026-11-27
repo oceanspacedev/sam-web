@@ -680,8 +680,6 @@ Output `400`:
 
 In bulk, the refused target appears in `data.failed[]` with `message`, `reason: "visited_this_week"` and `visit`. When both rules apply, `plan_week_conflict` is reported.
 
-Admin web only (the app has no edit endpoint): a weekly plan whose cutoff has passed cannot be moved to another week, target or sales, or converted to daily (`reason: "plan_week_locked"`); delete it and create a new one.
-
 A visit becomes `PLANNED` and realizes the plan when it matches an open daily plan on the exact date or an open weekly plan covering the date for the same sales rep and target. If legacy data has several active plans for that target in the week, the same visit realizes them together. After a `PLANNED` visit, further visits to that target in the same ISO week are `EXTRACALL`.
 
 ### `DELETE /api/planvisit/{id}`
@@ -714,12 +712,10 @@ Without parameters the current week is reported. `user_id` and `cluster_id` are 
 How it counts (all dates in `timezone`, the week is Monday 00:00 to the next Monday 00:00):
 
 - A dealer is the pair `(visitable_type, visitable_id)`; LEAD/NOO targets count as dealers unless `plan_visit.report.include_registers` is false.
-- `total_plan` = distinct dealers with a plan whose `period_start` is in the week. Daily plans always follow the active rows. Weekly plans follow the active rows through the cutoff and the snapshot afterward.
-- The weekly plan cutoff is `plan_visit.upload_cutoff` (Wednesday 17:00 Asia/Jakarta by default). `week.locked_at` identifies the cutoff and `week.locked` becomes true immediately after it. Sementara and Final describe the weekly plan snapshot. Daily plans follow their existing date rules, including the H+N setting for app creation.
-- The weekly snapshot includes plans activated at or before the cutoff and either still active or deleted at or after it. Weekly creation, restore, or a move that first activates a plan after the cutoff leaves it outside the snapshot. Restoring a weekly plan deleted at or after the cutoff preserves its activation time. A weekly activation within the cutoff second but after the exact cutoff is stored as the next second because timestamps use whole seconds. Avoid weekly plan imports around the cutoff.
-- For weekly plans, `created_at` is the activation timestamp. For daily plans, it is the creation timestamp. Changes to the configured cutoff recalculate weekly snapshots for past weeks too. Daily plans and visit totals both continue to follow their active rows after the cutoff.
-- `plan_tervisit` = distinct dealers whose counted plan links via `realized_visit_id` to an active `PLANNED` visit dated in the week.
-- `plan_tidak_tervisit` = `total_plan - plan_tervisit`. `extracall` = distinct dealers with an active `EXTRACALL` visit that week and no realized counted plan. For example, a Monday visit that misses a Friday daily plan appears in both `plan_tidak_tervisit` and `extracall` until a PLANNED visit realizes the plan.
+- `total_plan` = distinct dealers with an active daily or weekly plan whose `period_start` falls in the week.
+- `plan_tervisit` = distinct dealers with an active `PLANNED` visit dated in the week, including visits without a counted plan.
+- `plan_tidak_tervisit` = `max(0, total_plan - plan_tervisit)`. `extracall` = distinct dealers with an active `EXTRACALL` visit dated in the week. A dealer can count in both visit categories.
+- `week.locked_at` is the next Monday at 00:00 Asia/Jakarta. `week.locked` becomes true at that boundary. Sementara and Final describe the week’s date status. The report always uses active rows. Wednesday 17:00 is the weekly plan creation deadline only.
 - `persen_plan_visit = plan_tervisit / total_plan`, `persen_extracall = extracall / total_plan`, `porsi_plan = plan_tervisit / (plan_tervisit + extracall)`; whole numbers, each rounded once from the exact ratio, half up (5/13 is `38`, 17/19 is `89`), `null` when the denominator is zero. Clients show them as they are and never round again; the admin page and the Excel export show the same values.
 - `status` = `{key, label, color}` from `plan_visit.report.status_thresholds` applied to `persen_plan_visit` (default: `tercapai` >= 90 `success`, `siap_siap` 70 to 89 `warning`, `perlu_perhatian` below 70 `danger`). It is decided on the whole number that is returned, so a `persen_plan_visit` of 90 is always `tercapai`; `null` when there is no plan. `color` is the threshold's colour token.
 - `kunjungan_per_hari` always has seven days (Senin to Minggu); `total` = distinct dealers visited that day, planned or not, so the days can sum to more than the weekly unique total. `total_kunjungan` is their sum.
@@ -731,7 +727,7 @@ Output `200`:
 {
   "meta": { "code": 200, "status": "success", "message": "Laporan live visit berhasil diambil" },
   "data": {
-    "week": { "week": 50, "year": 2026, "start": "2026-12-07", "end": "2026-12-13", "label": "Week 50 · 7 – 13 Des 2026", "locked": false, "locked_at": "2026-12-09T17:00:00+07:00" },
+    "week": { "week": 50, "year": 2026, "start": "2026-12-07", "end": "2026-12-13", "label": "Week 50 · 7 – 13 Des 2026", "locked": false, "locked_at": "2026-12-14T00:00:00+07:00" },
     "timezone": "Asia/Jakarta",
     "current_week": { "week": 50, "year": 2026 },
     "as_of": "2026-12-09T10:00:00+07:00",
@@ -764,7 +760,7 @@ Output `200`:
 }
 ```
 
-`plan_belum_tervisit` is returned in full (no pagination) and always has `plan_tidak_tervisit` items, sorted by name; `target_type` is `outlet` or `register`. `kode_outlet`, `nama_outlet` and `distric` are nullable: a dealer that was permanently removed is still listed (last), with these three `null`.
+`plan_belum_tervisit` lists all dealers with an active plan and no PLANNED visit that week, sorted by name. Its length can differ from the summary subtraction when a PLANNED visit has no active plan. The list is unpaginated; `target_type` is `outlet` or `register`. `kode_outlet`, `nama_outlet` and `distric` are nullable: a dealer that was permanently removed is still listed (last), with these three `null`.
 
 Output `403`: the role lacks `ViewAny:PlanVisit`. Output `422`: invalid `week`, `year` or `date`.
 
@@ -789,7 +785,7 @@ Output `200`:
 {
   "meta": { "code": 200, "status": "success", "message": "Laporan live visit tim berhasil diambil" },
   "data": {
-    "week": { "week": 50, "year": 2026, "start": "2026-12-07", "end": "2026-12-13", "label": "Week 50 · 7 – 13 Des 2026", "locked": false, "locked_at": "2026-12-09T17:00:00+07:00" },
+    "week": { "week": 50, "year": 2026, "start": "2026-12-07", "end": "2026-12-13", "label": "Week 50 · 7 – 13 Des 2026", "locked": false, "locked_at": "2026-12-14T00:00:00+07:00" },
     "timezone": "Asia/Jakarta",
     "current_week": { "week": 50, "year": 2026 },
     "as_of": "2026-12-09T10:00:00+07:00",

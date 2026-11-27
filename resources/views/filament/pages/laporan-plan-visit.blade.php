@@ -123,14 +123,7 @@
 
         {{-- How it counts --}}
         <p class="text-xs text-gray-500 dark:text-gray-400">
-            @if ($week['locked'])
-                <span class="font-semibold text-gray-700 dark:text-gray-200">Final.</span>
-                Plan weekly dihitung berdasarkan yang aktif saat kunci {{ $lockLabel }}. Plan daily mengikuti data aktif terbaru.
-            @else
-                <span class="font-semibold text-warning-600 dark:text-warning-400">Sementara.</span>
-                Plan weekly dikunci {{ $lockLabel }}. Plan daily mengikuti data aktif terbaru.
-            @endif
-            Dihitung per toko per sales, Senin–Minggu; toko yang dikunjungi beberapa kali dihitung 1. Plan Tervisit = plan yang dikunjungi sesuai jadwalnya; Extracall = kunjungan tanpa plan.
+            Dihitung dari data visit per toko per sales (Senin–Minggu): Planned = visit dari plan, Extracall = visit tanpa plan.
         </p>
 
         @if ($rows === [])

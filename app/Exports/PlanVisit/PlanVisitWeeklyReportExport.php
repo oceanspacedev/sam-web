@@ -3,7 +3,6 @@
 namespace App\Exports\PlanVisit;
 
 use App\Exports\Concerns\PreservesTextColumns;
-use Carbon\Carbon;
 use Maatwebsite\Excel\Concerns\FromArray;
 use Maatwebsite\Excel\Concerns\WithColumnFormatting;
 use Maatwebsite\Excel\Concerns\WithColumnWidths;
@@ -153,7 +152,7 @@ class PlanVisitWeeklyReportExport implements FromArray, WithColumnFormatting, Wi
             'alignment' => ['horizontal' => Alignment::HORIZONTAL_CENTER],
         ]);
 
-        // The note explains the weekly cutoff without changing the 17-column template.
+        // Keep the report status in a comment to preserve the template.
         $sheet->getComment('E1')->setWidth('260pt')->setHeight('70pt')->getText()->createTextRun($this->planStatusNote());
 
         $sheet->getStyle("B1:D{$lastRow}")->applyFromArray([
@@ -168,15 +167,9 @@ class PlanVisitWeeklyReportExport implements FromArray, WithColumnFormatting, Wi
         return $sheet;
     }
 
-    /** "Final: …" once the week is locked, "Sementara: …" before. */
     public function planStatusNote(): string
     {
-        $week = $this->report['week'] ?? [];
-        $lockedAt = isset($week['locked_at']) ? Carbon::parse($week['locked_at'])->format('d-m-Y H.i') : '';
-
-        return ! empty($week['locked'])
-            ? "Final: plan weekly yang aktif saat kunci {$lockedAt}. Plan daily mengikuti data aktif terbaru."
-            : "Sementara: plan weekly dikunci {$lockedAt}. Plan daily mengikuti data aktif terbaru.";
+        return empty($this->report['week']['locked']) ? 'Sementara' : 'Final';
     }
 
     protected function textColumns(): array

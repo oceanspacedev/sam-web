@@ -20,9 +20,6 @@ class PlanVisit extends Model
     /**
      * Unique period key: (user_id, visitable_type, visitable_id, schedule_scope, period_start).
      *
-     * For weekly plans, created_at records activation for the report snapshot.
-     * The observer updates it on restore or a move unless the weekly plan was
-     * already counted at the cutoff. Daily plans use the creation timestamp.
      * Soft-deleted rows still occupy that key — restore/reuse instead of inserting a duplicate.
      *
      * One active plan per (user_id, visitable_type, visitable_id) per ISO week:

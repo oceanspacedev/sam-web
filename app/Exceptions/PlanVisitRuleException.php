@@ -5,7 +5,6 @@ namespace App\Exceptions;
 use App\Models\PlanVisit;
 use App\Models\Register;
 use App\Models\Visit;
-use App\Support\PlanVisitWeeklyCutoff;
 use Carbon\Carbon;
 use Illuminate\Validation\ValidationException;
 
@@ -58,16 +57,6 @@ final class PlanVisitRuleException extends ValidationException
 
         return self::forReason('visited_this_week', $message, [
             'visit' => ['id' => (int) $visit->id, 'tanggal_visit' => $date->toDateString()],
-        ]);
-    }
-
-    public static function forLockedWeek(Carbon $periodStart): self
-    {
-        $message = 'Plan minggu '.self::weekLabel($periodStart).' sudah terkunci sejak '.PlanVisitWeeklyCutoff::label()
-            .' dan tidak bisa dipindah ke minggu, outlet, atau sales lain. Hapus plan ini lalu buat plan baru.';
-
-        return self::forReason('plan_week_locked', $message, [
-            'locked_at' => PlanVisitWeeklyCutoff::lockAt($periodStart)->toIso8601String(),
         ]);
     }
 

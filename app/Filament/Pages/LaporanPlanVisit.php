@@ -120,7 +120,6 @@ class LaporanPlanVisit extends Page
     {
         return [
             'report' => $this->report(),
-            'lockLabel' => $this->selectedWeek()->lockLabel(),
             'weekOptions' => $this->weekOptions(),
             'yearOptions' => $this->yearOptions(),
             'clusterOptions' => $this->clusterOptions(),

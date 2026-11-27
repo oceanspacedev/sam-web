@@ -126,7 +126,14 @@ test('the page and the exported workbook show the same percentages as the api', 
     expect($rowText('lpv-detail', 'adi'))->toContain('38%')->toContain('69%')->not->toContain('39%')
         ->and($rowText('lpv-detail', 'dewi'))->toContain('89%')->not->toContain('90%');
 
-    // Dewi's 89% carries the amber "Siap-siap" badge; no row shows 90% in amber.
+    expect($html)->toMatch('/bg-gray-50[^>]*title="Siap-siap">89%</');
+
+    Carbon::setTestNow('2026-12-14 00:00:00');
+    $page = Livewire::test(LaporanPlanVisit::class)->set('week', 50);
+    $html = $page->html();
+    $page->assertSee('Tidak Tervisit')->assertDontSee('Belum Tervisit');
+
+    // Once final, Dewi's 89% carries the amber "Siap-siap" badge.
     expect($html)->toMatch('/bg-warning-50[^>]*title="Siap-siap">89%</')
         ->and($html)->not->toMatch('/title="Siap-siap">90%</');
 
@@ -156,7 +163,8 @@ test('the page and the exported workbook show the same percentages as the api', 
 test('porsi plan badges use the porsi thresholds and a sales without a plan gets its own hint', function (): void {
     $this->actingAs($this->admin);
 
-    $html = Livewire::test(LaporanPlanVisit::class)
+    Carbon::setTestNow('2026-12-14 00:00:00');
+    $html = Livewire::test(LaporanPlanVisit::class)->set('week', 50)
         // Budi: 10 / (10 + 2) = 83% and Siti: 9 / (9 + 3) = 75% are green as porsi plan (>= 70).
         ->assertSee('EKO SALES extracall 3 tanpa plan')
         ->assertDontSee('plan cuma tervisit 0')

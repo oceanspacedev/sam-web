@@ -38,9 +38,9 @@ class PlanVisitWeeklyReportExport implements FromArray, WithColumnFormatting, Wi
      */
     public function __construct(private array $report) {}
 
-    public static function fileName(int $year, int $week): string
+    public static function fileName(int $year, int $week, bool $final = true): string
     {
-        return sprintf('laporan-live-visit-%04d-W%02d.xlsx', $year, $week);
+        return sprintf('laporan-live-visit-%04d-W%02d%s.xlsx', $year, $week, $final ? '' : '-sementara');
     }
 
     public function title(): string
@@ -55,7 +55,7 @@ class PlanVisitWeeklyReportExport implements FromArray, WithColumnFormatting, Wi
             'NAMA',
             'ATASAN',
             'CLUSTER',
-            'PLAN WEEK '.($this->report['week']['week'] ?? ''),
+            'PLAN WEEK '.($this->report['week']['week'] ?? '').($this->planStatusNote() === 'Sementara' ? ' (SEMENTARA)' : ''),
             'PLAN TERVISIT',
             'PLAN TIDAK TERVISIT',
             'EXTRACALL',
@@ -144,6 +144,11 @@ class PlanVisitWeeklyReportExport implements FromArray, WithColumnFormatting, Wi
             'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => 'FFFF00']],
             'alignment' => ['horizontal' => Alignment::HORIZONTAL_CENTER],
         ]);
+
+        if ($this->planStatusNote() === 'Sementara') {
+            $sheet->getStyle('E1')->getAlignment()->setWrapText(true);
+            $sheet->getRowDimension(1)->setRowHeight(30);
+        }
 
         // Visits-per-day headers: light green, bold, centred.
         $sheet->getStyle('L1:Q1')->applyFromArray([

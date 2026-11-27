@@ -92,7 +92,7 @@ class LaporanPlanVisit extends Page
     {
         $report = $this->report();
 
-        return $report['week']['label'].' · '.$report['summary']['sales_count'].' sales · '
+        return 'Minggu '.$report['week']['week'].' · '.$this->selectedWeek()->rangeLabel().' · '.$report['summary']['sales_count'].' sales · '
             .($report['week']['locked'] ? 'Final' : 'Sementara');
     }
 
@@ -104,7 +104,7 @@ class LaporanPlanVisit extends Page
 
         return Excel::download(
             new PlanVisitWeeklyReportExport($report),
-            PlanVisitWeeklyReportExport::fileName($report['week']['year'], $report['week']['week']),
+            PlanVisitWeeklyReportExport::fileName($report['week']['year'], $report['week']['week'], $report['week']['locked']),
         );
     }
 
@@ -174,14 +174,14 @@ class LaporanPlanVisit extends Page
     }
 
     /**
-     * @return array<int, string> ISO week number => "Week 50 · 7 – 13 Des 2026"
+     * @return array<int, string> ISO week number => "Minggu 50 · 7 – 13 Des 2026"
      */
     protected function weekOptions(): array
     {
         $options = [];
 
         for ($week = 1; $week <= PlanVisitReportWeek::weeksInYear((int) $this->year); $week++) {
-            $options[$week] = PlanVisitReportWeek::fromIso((int) $this->year, $week)->label();
+            $options[$week] = 'Minggu '.$week.' · '.PlanVisitReportWeek::fromIso((int) $this->year, $week)->rangeLabel();
         }
 
         return $options;

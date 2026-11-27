@@ -645,7 +645,7 @@ Output `400` when the week is already taken (also for the exact same day and sco
   "meta": {
     "code": 400,
     "status": "error",
-    "message": "Outlet ini sudah punya plan di minggu ini (harian Selasa 24 Nov)."
+    "message": "TOKO SENTOSA sudah punya plan Selasa 24 Nov. 1 outlet hanya 1 plan per minggu — hapus plan itu dulu kalau mau ganti hari."
   },
   "data": {
     "reason": "plan_week_conflict",
@@ -653,14 +653,15 @@ Output `400` when the week is already taken (also for the exact same day and sco
       "id": 123,
       "schedule_scope": "daily",
       "period_start": "2026-11-24",
-      "period_end": "2026-11-24"
+      "period_end": "2026-11-24",
+      "date_label": "Selasa 24 Nov"
     }
   },
   "errors": null
 }
 ```
 
-`meta.message` is ready to show. It starts with `Outlet ini` or `LEAD/NOO ini`, and names the existing plan as `harian <Hari> <tgl> <Bln>` or `mingguan <tgl> – <tgl> <Bln>`. Match on `data.reason`, not on the text. In `POST /api/planvisit/bulk`, a refused target appears in `data.failed[]` with the same `message`, plus `reason` and `existing_plan`; the other targets are still created. Other failures keep `data = null` (single) or only `type`, `id`, `nama`, `message` (bulk).
+`meta.message` includes the target name and is ready to show. `existing_plan.date_label` gives the daily date or weekly range for a badge. Use `data.reason` to identify the error. Bulk returns target-specific reasons in `data.failed[]` with the same message and details. Display the message directly, since the target name is already included.
 
 To show "already planned this week" before posting, read the week with `GET /api/planvisit?period=week&date=<any day of the week>` (or `week` + `tahun`) and look for the target's `visitable_type` + `visitable_id`; both daily and weekly plans of the week are returned.
 
@@ -672,13 +673,15 @@ Output `400`:
 
 ```json
 {
-  "meta": {"code": 400, "status": "error", "message": "Outlet ini sudah dikunjungi minggu ini (Senin 23 Nov), plan tidak bisa dibuat."},
-  "data": {"reason": "visited_this_week", "visit": {"id": 456, "tanggal_visit": "2026-11-23"}},
+  "meta": {"code": 400, "status": "error", "message": "TOKO SINAR PHONE sudah dikunjungi Senin 23 Nov. Plan untuk outlet ini bisa dibuat mulai minggu depan."},
+  "data": {"reason": "visited_this_week", "visit": {"id": 456, "tanggal_visit": "2026-11-23", "date_label": "Senin 23 Nov"}},
   "errors": null
 }
 ```
 
-In bulk, the refused target appears in `data.failed[]` with `message`, `reason: "visited_this_week"` and `visit`. When both rules apply, `plan_week_conflict` is reported.
+In bulk, the refused target appears in `data.failed[]` with `message`, `reason: "visited_this_week"` and `visit`. An existing realized plan returns `visited_this_week` with the realizing visit. A legacy realization without a linked visit can return a null visit ID and the recorded realization date.
+
+For a closed weekly request, bulk returns one `data.weekly_cutoff` object with `reason: "weekly_cutoff"`, `message`, `period_start`, `earliest_period_start`, and `blocked_count`. `data.failed[]` still lists independent target errors such as an existing plan or a prior visit. `failed_count` includes both the individual errors and the targets blocked only by the cutoff. A single request blocked by the cutoff returns HTTP 400 with the message and the same reason and period fields.
 
 A visit becomes `PLANNED` and realizes the plan when it matches an open daily plan on the exact date or an open weekly plan covering the date for the same sales rep and target. If legacy data has several active plans for that target in the week, the same visit realizes them together. After a `PLANNED` visit, further visits to that target in the same ISO week are `EXTRACALL`.
 
@@ -811,7 +814,7 @@ Output `200`:
 }
 ```
 
-`atasan` comes from `users.tm_id` and is `null` when it is empty. The admin page Laporan > Live Visit shows the same numbers and exports them to Excel (`laporan-live-visit-{year}-W{week}.xlsx`).
+`atasan` comes from `users.tm_id` and is `null` when it is empty. The admin page Laporan > Live Visit shows the same numbers and exports them to Excel. A Sementara report downloads as `laporan-live-visit-{year}-W{week}-sementara.xlsx` with `PLAN WEEK n (SEMENTARA)` in column E. Final uses `laporan-live-visit-{year}-W{week}.xlsx` with `PLAN WEEK n` in column E.
 
 Output `403`: the role lacks `View:LaporanPlanVisit`. Output `422`: invalid `week`, `year`, `date`, `cluster_id` or `user_id`.
 

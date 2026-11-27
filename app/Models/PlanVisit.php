@@ -226,6 +226,49 @@ class PlanVisit extends Model
         return $this;
     }
 
+    public function assertPlacementAllowed(bool $checkVisits = true): void
+    {
+        if ($this->trashed() || ! $this->user_id || ! $this->visitable_type || ! $this->visitable_id || ! $this->period_start) {
+            return;
+        }
+
+        $monday = $this->period_start->copy()->startOfWeek(Carbon::MONDAY);
+        $sunday = $monday->copy()->addDays(6);
+        $target = [
+            'user_id' => $this->user_id,
+            'visitable_type' => $this->visitable_type,
+            'visitable_id' => $this->visitable_id,
+        ];
+
+        $existing = static::query()->where($target)
+            ->whereDate('period_start', '>=', $monday->toDateString())
+            ->whereDate('period_start', '<=', $sunday->toDateString())
+            ->when($this->exists, fn (Builder $query) => $query->whereKeyNot($this->id))
+            ->orderByRaw('case when realized_at is null then 1 else 0 end')
+            ->orderBy('period_start')
+            ->orderBy('id')
+            ->first();
+
+        if ($existing) {
+            throw PlanVisitRuleException::forExisting($existing);
+        }
+
+        if (! $checkVisits) {
+            return;
+        }
+
+        $visit = Visit::query()->where($target)
+            ->whereDate('tanggal_visit', '>=', $monday->toDateString())
+            ->whereDate('tanggal_visit', '<=', $sunday->toDateString())
+            ->orderBy('tanggal_visit')
+            ->orderBy('id')
+            ->first();
+
+        if ($visit) {
+            throw PlanVisitRuleException::forVisit($visit);
+        }
+    }
+
     /**
      * Create a plan for the period key, or restore the soft-deleted row that still occupies it.
      */

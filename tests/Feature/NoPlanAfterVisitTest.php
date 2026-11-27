@@ -45,11 +45,11 @@ test('the app refuses a daily or weekly plan for an outlet already visited this 
             'meta' => [
                 'code' => 400,
                 'status' => 'error',
-                'message' => 'Outlet ini sudah dikunjungi minggu ini (Senin 23 Nov), plan tidak bisa dibuat.',
+                'message' => 'TOKO SATU sudah dikunjungi Senin 23 Nov. Plan untuk outlet ini bisa dibuat mulai minggu depan.',
             ],
             'data' => [
                 'reason' => 'visited_this_week',
-                'visit' => ['id' => $visit->id, 'tanggal_visit' => '2026-11-23'],
+                'visit' => ['id' => $visit->id, 'tanggal_visit' => '2026-11-23', 'date_label' => 'Senin 23 Nov'],
             ],
             'errors' => null,
         ]);
@@ -96,9 +96,9 @@ test('bulk refuses only the outlets already visited this week, with the reason',
         'type' => 'outlet',
         'id' => $this->outlet->id,
         'nama' => 'TOKO SATU',
-        'message' => 'Outlet ini sudah dikunjungi minggu ini (Selasa 24 Nov), plan tidak bisa dibuat.',
+        'message' => 'TOKO SATU sudah dikunjungi Selasa 24 Nov. Plan untuk outlet ini bisa dibuat mulai minggu depan.',
         'reason' => 'visited_this_week',
-        'visit' => ['id' => $visit->id, 'tanggal_visit' => '2026-11-24'],
+        'visit' => ['id' => $visit->id, 'tanggal_visit' => '2026-11-24', 'date_label' => 'Selasa 24 Nov'],
     ]]);
 });
 
@@ -126,7 +126,7 @@ test('restoring, moving, re-targeting or re-assigning a plan into a visited week
     $deleted->delete();
 
     expect(fn () => PlanVisit::withTrashed()->findOrFail($deleted->id)->restore())
-        ->toThrow(PlanVisitRuleException::class, 'Outlet ini sudah dikunjungi minggu ini (Selasa 24 Nov), plan tidak bisa dibuat.');
+        ->toThrow(PlanVisitRuleException::class, 'TOKO SATU sudah dikunjungi Selasa 24 Nov. Plan untuk outlet ini bisa dibuat mulai minggu depan.');
     expect(fn () => PlanVisit::createOrRestoreForPeriod([
         'user_id' => $this->sales->id,
         'visitable_type' => Outlet::class,
@@ -150,7 +150,7 @@ test('a LEAD/NOO target gets its own label', function (): void {
     $this->visitFor($this->sales, $register, '2026-11-30');
 
     expect(fn () => $this->planFor($this->sales, $register, '2026-12-03'))
-        ->toThrow(PlanVisitRuleException::class, 'LEAD/NOO ini sudah dikunjungi minggu ini (Senin 30 Nov), plan tidak bisa dibuat.');
+        ->toThrow(PlanVisitRuleException::class, "{$register->nama_outlet} sudah dikunjungi Senin 30 Nov. Plan untuk outlet ini bisa dibuat mulai minggu depan.");
 });
 
 test('the admin form refuses creating or moving a plan into a visited week', function (): void {
@@ -167,7 +167,7 @@ test('the admin form refuses creating or moving a plan into a visited week', fun
             'tanggal_visit' => '2026-11-27',
         ])
         ->call('create')
-        ->assertHasFormErrors(['tanggal_visit' => 'Outlet ini sudah dikunjungi minggu ini (Senin 23 Nov), plan tidak bisa dibuat.']);
+        ->assertHasFormErrors(['tanggal_visit' => 'TOKO SATU sudah dikunjungi Senin 23 Nov. Plan untuk outlet ini bisa dibuat mulai minggu depan.']);
 
     $nextWeek = $this->planFor($this->sales, $this->outlet, '2026-12-01');
 
@@ -202,6 +202,6 @@ test('an import row for an outlet visited that week is an error and creates noth
 
     expect($summary['created'])->toBe(0)
         ->and(collect($summary['errors_export'])->pluck('message')->all())
-        ->toBe(['Outlet ini sudah dikunjungi minggu ini (Selasa 24 Nov), plan tidak bisa dibuat.'])
+        ->toBe(['TOKO SATU sudah dikunjungi Selasa 24 Nov. Plan untuk outlet ini bisa dibuat mulai minggu depan.'])
         ->and(PlanVisit::query()->count())->toBe(0);
 });

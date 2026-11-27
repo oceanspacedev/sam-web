@@ -140,7 +140,7 @@ test('a weekly plan for the same target and week is refused once', function () {
     $this->actingAs($user, 'sanctum')->postJson('/api/planvisit', $payload)->assertOk();
     $this->actingAs($user, 'sanctum')->postJson('/api/planvisit', array_merge($payload, ['tanggal_visit' => '2026-07-31']))
         ->assertStatus(400)
-        ->assertJsonPath('meta.message', 'Outlet ini sudah punya plan di minggu ini (mingguan 27 Jul – 2 Agu).')
+        ->assertJsonPath('meta.message', "{$outlet->nama_outlet} sudah punya plan mingguan 27 Jul – 2 Agu.")
         ->assertJsonPath('data.reason', 'plan_week_conflict')
         ->assertJsonPath('data.existing_plan.schedule_scope', 'weekly')
         ->assertJsonPath('data.existing_plan.period_start', '2026-07-27')

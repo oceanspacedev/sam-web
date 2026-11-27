@@ -43,27 +43,44 @@ final class PlanVisitRuleException extends ValidationException
 
     public static function forExisting(PlanVisit $plan): self
     {
-        $message = self::targetLabel((string) $plan->visitable_type)
-            .' sudah punya plan di minggu ini ('.self::describe($plan).').';
+        $name = self::targetName($plan);
+        if ($plan->realized_at || $plan->realized_visit_id) {
+            $visit = $plan->realizedVisit;
+            $date = Carbon::parse($visit?->tanggal_visit ?? $plan->realized_at ?? $plan->period_start);
+
+            return self::visited($name, $date, $visit?->id);
+        }
+
+        $date = Carbon::parse($plan->period_start);
+        $message = $plan->isWeekly()
+            ? "{$name} sudah punya plan mingguan ".self::weekLabel($date).'.'
+            : "{$name} sudah punya plan ".self::dayLabel($date).'. 1 outlet hanya 1 plan per minggu — hapus plan itu dulu kalau mau ganti hari.';
 
         return self::forReason('plan_week_conflict', $message, ['existing_plan' => self::planData($plan)]);
     }
 
     public static function forVisit(Visit $visit): self
     {
-        $date = Carbon::parse($visit->tanggal_visit);
-        $message = self::targetLabel((string) $visit->visitable_type)
-            .' sudah dikunjungi minggu ini ('.self::dayLabel($date).'), plan tidak bisa dibuat.';
-
-        return self::forReason('visited_this_week', $message, [
-            'visit' => ['id' => (int) $visit->id, 'tanggal_visit' => $date->toDateString()],
-        ]);
+        return self::visited(self::targetName($visit), Carbon::parse($visit->tanggal_visit), $visit->id);
     }
 
-    /** "Outlet ini" or "LEAD/NOO ini". */
-    private static function targetLabel(string $visitableType): string
+    private static function visited(string $name, Carbon $date, ?int $visitId): self
     {
-        return $visitableType === Register::class ? 'LEAD/NOO ini' : 'Outlet ini';
+        return self::forReason('visited_this_week',
+            "{$name} sudah dikunjungi ".self::dayLabel($date).'. Plan untuk outlet ini bisa dibuat mulai minggu depan.',
+            ['visit' => [
+                'id' => $visitId,
+                'tanggal_visit' => $date->toDateString(),
+                'date_label' => self::dayLabel($date),
+            ]],
+        );
+    }
+
+    private static function targetName(PlanVisit|Visit $record): string
+    {
+        $name = preg_replace('/\s+/', ' ', trim((string) $record->visitable?->nama_outlet));
+
+        return $name ?: ($record->visitable_type === Register::class ? 'LEAD/NOO ini' : 'Outlet ini');
     }
 
     /** "Selasa 24 Nov" */
@@ -82,17 +99,7 @@ final class PlanVisitRuleException extends ValidationException
         return $startLabel.' – '.$end->day.' '.self::MONTHS[$end->month];
     }
 
-    /** "harian Selasa 24 Nov" or "mingguan 23 – 29 Nov". */
-    private static function describe(PlanVisit $plan): string
-    {
-        $start = Carbon::parse($plan->period_start);
-
-        return $plan->isWeekly() ? 'mingguan '.self::weekLabel($start) : 'harian '.self::dayLabel($start);
-    }
-
-    /**
-     * @return array{id: int, schedule_scope: string, period_start: string, period_end: string|null}
-     */
+    /** @return array{id: int, schedule_scope: string, period_start: string, period_end: string|null, date_label: string} */
     private static function planData(PlanVisit $plan): array
     {
         return [
@@ -100,6 +107,7 @@ final class PlanVisitRuleException extends ValidationException
             'schedule_scope' => (string) $plan->schedule_scope,
             'period_start' => Carbon::parse($plan->period_start)->toDateString(),
             'period_end' => $plan->period_end ? Carbon::parse($plan->period_end)->toDateString() : null,
+            'date_label' => $plan->isWeekly() ? self::weekLabel($plan->period_start) : self::dayLabel($plan->period_start),
         ];
     }
 }

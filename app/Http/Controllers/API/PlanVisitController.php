@@ -4,7 +4,7 @@ namespace App\Http\Controllers\API;
 
 use App\Exceptions\Api\BadRequestException;
 use App\Exceptions\Api\ResourceNotFoundException;
-use App\Exceptions\PlanVisitWeekConflictException;
+use App\Exceptions\PlanVisitRuleException;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\API\StoreBulkPlanVisitRequest;
 use App\Http\Requests\API\StorePlanVisitRequest;
@@ -550,13 +550,13 @@ class PlanVisitController extends Controller
 
         try {
             $addPlan = PlanVisit::createOrRestoreForPeriod($attributes);
-        } catch (PlanVisitWeekConflictException $exception) {
-            Log::channel('planvisit')->warning('Plan visit add failed: target already planned this week', [
+        } catch (PlanVisitRuleException $exception) {
+            Log::channel('planvisit')->warning('Plan visit add refused by a weekly rule', [
                 'user_id' => $user->id,
                 'visitable_type' => $visitableType,
                 'visitable_id' => $target->id,
                 'period_start' => $schedulePayload['period_start'],
-                'existing_plan_id' => $exception->existingPlan->id,
+                'reason' => $exception->reason(),
             ]);
 
             throw new BadRequestException($exception->getMessage(), $exception->toApiData());

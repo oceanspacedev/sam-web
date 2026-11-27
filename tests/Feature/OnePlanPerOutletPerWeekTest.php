@@ -15,11 +15,11 @@ use App\Models\Role;
 use App\Models\User;
 use App\Models\Visit;
 use App\Support\PlanVisitMatcher;
+use App\Support\PlanVisitWriteLock;
 use Carbon\Carbon;
 use Filament\Facades\Filament;
-use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
 use Livewire\Livewire;
 use Maatwebsite\Excel\Row;
 use Spatie\Permission\PermissionRegistrar;
@@ -205,9 +205,7 @@ test('ISO week 53 spans the new year', function () {
 
     oneWeekPlan($sales, $outlet, '2027-01-04'); // Monday, ISO 2027-W01
 
-    $weekly = PlanVisit::query()->where('visitable_id', $outlet->id)->orderBy('period_start')->get();
-    expect($weekly->map(fn (PlanVisit $plan) => $plan->fresh()->plan_week_start->toDateString())->all())
-        ->toBe(['2026-12-28', '2027-01-04']);
+    expect(PlanVisit::query()->where('visitable_id', $outlet->id)->count())->toBe(2);
 });
 
 test('the week message names a weekly plan across months', function () {
@@ -316,61 +314,54 @@ test('moving, re-targeting or re-assigning a plan into a taken week is refused',
     expect($tuesday->fresh()->period_start->toDateString())->toBe('2026-11-23');
 });
 
-// --- Concurrency --------------------------------------------------------
+// --- Concurrency ---------------------------------------------------------
 
-test('the database refuses a second active plan in a week, soft-deleted rows do not count', function () {
+test('plan writes of one sales wait for each other; a write that cannot get the lock is refused, not doubled', function () {
     ['sales' => $sales, 'outlet' => $outlet] = oneWeekFixture();
-    $row = fn (string $date, array $extra = []) => array_merge([
-        'user_id' => $sales->id,
-        'visitable_type' => Outlet::class,
-        'visitable_id' => $outlet->id,
-        'schedule_scope' => 'daily',
-        'tanggal_visit' => $date,
-        'period_start' => $date,
-        'period_end' => $date,
-        'created_at' => now(),
-        'updated_at' => now(),
-    ], $extra);
+    config()->set('plan_visit.plan_lock_wait_seconds', 0);
 
-    DB::table('plan_visits')->insert($row('2026-11-24', ['deleted_at' => now()]));
-    DB::table('plan_visits')->insert($row('2026-11-25'));
-
-    expect(fn () => DB::table('plan_visits')->insert($row('2026-11-29')))
-        ->toThrow(UniqueConstraintViolationException::class);
-    DB::table('plan_visits')->insert($row('2026-11-30'));
-});
-
-test('a request that loses the race gets the week message, not a server error', function () {
-    ['sales' => $sales, 'outlet' => $outlet] = oneWeekFixture();
-
-    // Another request inserts its plan right after this one passed the check.
-    $raced = false;
-    PlanVisit::creating(function () use (&$raced, $sales, $outlet): void {
-        if ($raced) {
-            return;
-        }
-
-        $raced = true;
-        DB::table('plan_visits')->insert([
-            'user_id' => $sales->id,
-            'visitable_type' => Outlet::class,
-            'visitable_id' => $outlet->id,
-            'schedule_scope' => 'daily',
-            'tanggal_visit' => '2026-11-25',
-            'period_start' => '2026-11-25',
-            'period_end' => '2026-11-25',
-            'created_at' => now(),
-            'updated_at' => now(),
-        ]);
-    });
+    // Another request of this sales is between its week check and its insert.
+    $other = Cache::lock(PlanVisitWriteLock::key($sales->id), 60);
+    expect($other->get())->toBeTrue();
 
     $this->actingAs($sales, 'sanctum')
         ->postJson('/api/planvisit', ['outlet_id' => $outlet->id, 'tanggal_visit' => '2026-11-24'])
         ->assertStatus(400)
-        ->assertJsonPath('meta.message', 'Outlet ini sudah punya plan di minggu ini (harian Rabu 25 Nov).');
+        ->assertJsonPath('meta.message', 'Plan visit lain untuk sales ini masih diproses. Coba lagi sebentar.')
+        ->assertJsonPath('data.reason', 'plan_busy');
 
-    expect($raced)->toBeTrue()
-        ->and(PlanVisit::query()->where('visitable_id', $outlet->id)->count())->toBe(1);
+    expect(PlanVisit::query()->count())->toBe(0);
+
+    // Other sales are not held up, and once released this one goes through.
+    oneWeekPlan(User::factory()->create(), $outlet, '2026-11-24');
+    $other->release();
+
+    $this->actingAs($sales, 'sanctum')
+        ->postJson('/api/planvisit', ['outlet_id' => $outlet->id, 'tanggal_visit' => '2026-11-24'])
+        ->assertOk();
+});
+
+test('the lock is held until the surrounding transaction commits and is re-entrant inside it', function () {
+    ['sales' => $sales, 'outlet' => $outlet, 'other' => $other] = oneWeekFixture();
+    $key = PlanVisitWriteLock::key($sales->id);
+
+    DB::transaction(function () use ($sales, $outlet, $other, $key): void {
+        oneWeekPlan($sales, $outlet, '2026-11-24');
+        // Not committed yet: another process must not check against this week now.
+        expect(Cache::lock($key, 1)->get())->toBeFalse();
+        // The same process (e.g. the next import row) carries on.
+        oneWeekPlan($sales, $other, '2026-11-24');
+    });
+
+    $after = Cache::lock($key, 1);
+    expect($after->get())->toBeTrue();
+    $after->release();
+
+    // A refused write releases at once.
+    expect(fn () => oneWeekPlan($sales, $outlet, '2026-11-26'))->toThrow(PlanVisitWeekConflictException::class);
+    $free = Cache::lock($key, 1);
+    expect($free->get())->toBeTrue();
+    $free->release();
 });
 
 // --- Admin web and import ----------------------------------------------
@@ -490,12 +481,10 @@ test('a visit never realizes a daily plan of another ISO week through the one-da
         ->and($sunday->fresh()->realized_visit_id)->toBe($saturdayVisit->id);
 });
 
-// --- Existing data ------------------------------------------------------
+// --- Existing data -------------------------------------------------------
 
-test('the migration keeps existing conflicts, flags the extra rows and still builds the index', function () {
+test('duplicates from before the rule are kept, counted by the command, and moving one applies the rule', function () {
     ['sales' => $sales, 'outlet' => $outlet] = oneWeekFixture();
-    $migration = require database_path('migrations/2026_11_27_000000_one_active_plan_per_target_per_week.php');
-    $migration->down();
 
     $row = fn (string $scope, string $start, string $end, array $extra = []) => DB::table('plan_visits')->insertGetId(array_merge([
         'user_id' => $sales->id,
@@ -509,34 +498,22 @@ test('the migration keeps existing conflicts, flags the extra rows and still bui
         'updated_at' => now(),
     ], $extra));
 
-    $visit = Visit::withoutEvents(fn () => Visit::factory()->create([
-        'user_id' => $sales->id, 'visitable_type' => Outlet::class, 'visitable_id' => $outlet->id,
-        'tanggal_visit' => '2026-11-26', 'tipe_visit' => 'PLANNED',
-    ]));
     $weekly = $row('weekly', '2026-11-23', '2026-11-29');
     $tuesday = $row('daily', '2026-11-24', '2026-11-24');
-    $thursday = $row('daily', '2026-11-26', '2026-11-26', ['realized_visit_id' => $visit->id, 'realized_at' => now()]);
-    $trashed = $row('daily', '2026-11-25', '2026-11-25', ['deleted_at' => now()]);
-    $nextWeek = $row('daily', '2026-12-01', '2026-12-01');
-
-    $migration->up();
-
-    $flags = DB::table('plan_visits')->orderBy('id')->pluck('legacy_week_duplicate', 'id')->map(fn ($flag) => (bool) $flag)->all();
-
-    expect(DB::table('plan_visits')->count())->toBe(5)
-        ->and($flags)->toBe([$weekly => true, $tuesday => true, $thursday => false, $trashed => false, $nextWeek => false])
-        ->and(Schema::hasIndex('plan_visits', 'plan_visits_one_active_plan_per_week_unique'))->toBeTrue();
+    $row('daily', '2026-11-29', '2026-11-29');
+    $row('daily', '2026-11-25', '2026-11-25', ['deleted_at' => now()]);
+    $row('daily', '2026-12-01', '2026-12-01');
 
     $this->artisan('plan-visits:week-conflicts')
         ->expectsOutputToContain('Minggu bentrok (sales + target + minggu): 1')
         ->expectsOutputToContain('Plan aktif di luar satu-per-minggu: 2')
-        ->expectsOutputToContain('Ditandai legacy_week_duplicate: 2')
+        ->expectsOutputToContain('Di antaranya campuran harian + mingguan: 1')
         ->assertSuccessful();
 
-    // Other edits of a grandfathered row are fine; moving it applies the rule.
-    PlanVisit::findOrFail($tuesday)->update(['realized_at' => null]);
+    // Other edits of an old duplicate are fine; moving it applies the rule.
+    PlanVisit::findOrFail($tuesday)->update(['realized_at' => now()]);
     expect(fn () => PlanVisit::findOrFail($tuesday)->update(['tanggal_visit' => '2026-11-27']))
         ->toThrow(PlanVisitWeekConflictException::class);
     expect(fn () => PlanVisit::findOrFail($weekly)->update(['user_id' => User::factory()->create()->id]))->not->toThrow(Exception::class);
-    expect(PlanVisit::findOrFail($weekly)->legacy_week_duplicate)->toBeFalse();
+    expect(PlanVisit::query()->count())->toBe(4);
 });

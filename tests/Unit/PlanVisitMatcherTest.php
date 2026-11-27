@@ -98,7 +98,6 @@ it('prefers the daily plan whose date is the visit date over the plus or minus o
             'user_id' => $user->id,
             'visitable_type' => Outlet::class,
             'visitable_id' => $outlet->id,
-            'legacy_week_duplicate' => true,
         ]
     )));
 

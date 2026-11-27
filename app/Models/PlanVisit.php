@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Exceptions\PlanVisitWeekConflictException;
+use App\Support\PlanVisitWriteLock;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -24,20 +25,20 @@ class PlanVisit extends Model
      * Soft-deleted rows still occupy that key — restore/reuse instead of inserting a duplicate.
      *
      * One active plan per (user_id, visitable_type, visitable_id) per ISO week:
-     * the observer checks it, and the unique index on the virtual column
-     * active_plan_week_start backs it up for concurrent requests.
+     * the observer checks it, and save() runs such writes under a per-sales
+     * lock (PlanVisitWriteLock) so concurrent requests cannot both pass.
      */
     protected $guarded = [
         'id',
-        // Virtual (generated) columns: the database computes them.
-        'plan_week_start',
-        'active_plan_week_start',
+    ];
+
+    /** Columns whose change can put the plan into a (new) week. */
+    private const WEEK_PLACEMENT_COLUMNS = [
+        'user_id', 'visitable_type', 'visitable_id', 'schedule_scope', 'period_start', 'tanggal_visit', 'deleted_at',
     ];
 
     protected $hidden = [
         'deleted_at',
-        'active_plan_week_start',
-        'legacy_week_duplicate',
     ];
 
     /** Sales created the plan for themself from the mobile app. */
@@ -65,8 +66,6 @@ class PlanVisit extends Model
             'period_start' => 'date',
             'period_end' => 'date',
             'realized_at' => 'datetime',
-            'plan_week_start' => 'date',
-            'legacy_week_duplicate' => 'boolean',
         ];
     }
 
@@ -315,7 +314,7 @@ class PlanVisit extends Model
 
     /**
      * The active plan that already holds the ISO week (Mon–Sun) of $periodStart
-     * for this user and target, daily or weekly. Grandfathered duplicates count.
+     * for this user and target, daily or weekly. Duplicates from before the rule count.
      */
     public static function activePlanInWeek(
         int $userId,
@@ -362,19 +361,17 @@ class PlanVisit extends Model
     }
 
     /**
-     * A concurrent request can pass the observer check at the same moment; the
-     * unique index on active_plan_week_start then refuses the second write,
-     * which is reported like the observer would have.
+     * A write that can put the plan into a week (create, restore, move) runs
+     * under the sales' lock, so the observer's week check and the write are
+     * atomic against other requests for the same sales.
      */
     public function save(array $options = []): bool
     {
-        try {
+        if (! $this->user_id || ($this->exists && ! $this->isDirty(self::WEEK_PLACEMENT_COLUMNS))) {
             return parent::save($options);
-        } catch (UniqueConstraintViolationException $exception) {
-            $this->assertWeekIsFree();
-
-            throw $exception;
         }
+
+        return PlanVisitWriteLock::forUser((int) $this->user_id, $this->getConnection(), fn (): bool => parent::save($options));
     }
 
     public static function findForPeriodAttributes(array $attributes): ?static

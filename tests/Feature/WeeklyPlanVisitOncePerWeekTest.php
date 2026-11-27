@@ -195,19 +195,18 @@ test('pre-rule daily plans in one week still give one PLANNED visit for that wee
 
     $monday = Carbon::parse('2026-07-20')->startOfDay();
     $thursday = $monday->copy()->addDays(3);
-    $plan = fn (Carbon $date, bool $legacy) => array_merge(PlanVisit::schedulePayload($date, 'daily'), [
+    $plan = fn (Carbon $date) => array_merge(PlanVisit::schedulePayload($date, 'daily'), [
         'user_id' => $user->id,
         'visitable_type' => Outlet::class,
         'visitable_id' => $outlet->id,
-        'legacy_week_duplicate' => $legacy,
     ]);
 
-    $mondayPlan = PlanVisit::create($plan($monday, false));
+    $mondayPlan = PlanVisit::create($plan($monday));
 
     // A second daily plan in the week is refused now; only older data can hold one.
-    expect(fn () => PlanVisit::create($plan($thursday, false)))
+    expect(fn () => PlanVisit::create($plan($thursday)))
         ->toThrow(\App\Exceptions\PlanVisitWeekConflictException::class);
-    $thursdayPlan = PlanVisit::withoutEvents(fn () => PlanVisit::create($plan($thursday, true)));
+    $thursdayPlan = PlanVisit::withoutEvents(fn () => PlanVisit::create($plan($thursday)));
 
     Carbon::setTestNow($monday->copy()->setTime(9, 0));
     $first = $this->actingAs($user, 'sanctum')

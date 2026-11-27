@@ -58,9 +58,6 @@ class PlanVisitObserver
         // lands in a week (moved, re-targeted, re-assigned or restored).
         if ($restoring || $plan->isDirty(self::PERIOD_KEY)) {
             $plan->assertWeekIsFree();
-
-            // A grandfathered duplicate that passes the rule now is a normal plan again.
-            $plan->legacy_week_duplicate = false;
         }
 
         if ($plan->isDirty(self::PERIOD_KEY)) {

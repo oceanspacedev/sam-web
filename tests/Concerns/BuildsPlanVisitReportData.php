@@ -106,7 +106,7 @@ trait BuildsPlanVisitReportData
 
     /**
      * A plan from before one-plan-per-week: another active plan of the target
-     * may already hold the week. Stored as the migration left such rows.
+     * may already hold the week. Written past the observer, as old data is.
      */
     protected function legacyPlanFor(User $sales, Outlet|Register $target, string $date, string $scope = 'daily'): PlanVisit
     {
@@ -114,7 +114,6 @@ trait BuildsPlanVisitReportData
             'user_id' => $sales->id,
             'visitable_type' => $target::class,
             'visitable_id' => $target->id,
-            'legacy_week_duplicate' => true,
             ...PlanVisit::schedulePayload($date, $scope),
         ]));
     }

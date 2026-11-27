@@ -9,6 +9,9 @@ return [
     // Seconds a second check-in of the same user waits for the first to finish.
     'checkin_lock_wait_seconds' => (int) env('VISIT_CHECKIN_LOCK_WAIT_SECONDS', 10),
 
+    // Seconds a plan write waits for another plan write of the same sales (one plan per target per week).
+    'plan_lock_wait_seconds' => (int) env('PLAN_VISIT_LOCK_WAIT_SECONDS', 10),
+
     // Weekly Plan Visit report (Laporan > Plan Visit and GET /api/planvisit/report).
     'report' => [
         // LEAD/NOO targets count as dealers. When false, only outlets are counted.

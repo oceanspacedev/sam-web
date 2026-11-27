@@ -181,6 +181,20 @@ test('a second daily plan in the same week is refused, daily plans in other week
         ->toBe(['2026-11-24', '2026-12-01']);
 });
 
+test('daily conflict suggests deletion only when the plan is deletable in the app', function (string $today, string $source, string $suffix) {
+    ['sales' => $sales, 'outlet' => $outlet] = oneWeekFixture();
+    $plan = oneWeekPlan($sales, $outlet, '2026-11-24');
+    $plan->update(['source' => $source]);
+    Carbon::setTestNow($today);
+
+    expect(PlanVisitRuleException::forExisting($plan)->getMessage())
+        ->toBe("{$outlet->nama_outlet} sudah punya plan Selasa 24 Nov. 1 outlet hanya 1 plan per minggu{$suffix}");
+})->with([
+    'future app plan' => ['2026-11-23', PlanVisit::SOURCE_APP, ' — hapus plan itu dulu kalau mau ganti hari.'],
+    'past app plan' => ['2026-11-25', PlanVisit::SOURCE_APP, '.'],
+    'future management plan' => ['2026-11-23', PlanVisit::SOURCE_WEB, '.'],
+]);
+
 test('the week runs Monday to Sunday: Sunday and the next Monday are different weeks', function () {
     ['sales' => $sales, 'outlet' => $outlet] = oneWeekFixture();
 
@@ -238,7 +252,7 @@ test('bulk refuses only the outlets already planned that week, with the reason',
         'type' => 'outlet',
         'id' => $outlet->id,
         'nama' => $outlet->nama_outlet,
-        'message' => "{$outlet->nama_outlet} sudah punya plan mingguan 23 – 29 Nov.",
+        'message' => 'sudah punya plan mingguan 23 – 29 Nov.',
         'reason' => 'plan_week_conflict',
         'existing_plan' => [
             'id' => $existing->id,
@@ -347,7 +361,7 @@ test('the admin create form shows the week conflict on the date field', function
             'tanggal_visit' => '2026-11-26',
         ])
         ->call('create')
-        ->assertHasFormErrors(['tanggal_visit' => "{$outlet->nama_outlet} sudah punya plan Selasa 24 Nov. 1 outlet hanya 1 plan per minggu — hapus plan itu dulu kalau mau ganti hari."]);
+        ->assertHasFormErrors(['tanggal_visit' => "{$outlet->nama_outlet} sudah punya plan Selasa 24 Nov. 1 outlet hanya 1 plan per minggu."]);
 
     Livewire::test(CreatePlanVisitPage::class)
         ->fillForm([
@@ -382,34 +396,56 @@ test('Filament refuses weekly creation after the cutoff and still accepts a dail
     expect(PlanVisit::query()->sole()->schedule_scope)->toBe('daily');
 });
 
-test('bulk returns one weekly cutoff and preserves outlet reasons, including a realized plan', function () {
+test('bulk reports cutoff and outlet failures according to app version', function (array $headers, bool $legacy) {
     ['sales' => $sales, 'outlet' => $visited, 'other' => $planned] = oneWeekFixture();
-    $unblocked = $planned->replicate(['kode_outlet']);
-    $unblocked->kode_outlet = $planned->kode_outlet.'-OPEN';
-    $unblocked->save();
+    $visited->update(['nama_outlet' => '  Outlet   Visited  ']);
+    $cutoffTargets = collect(['A', 'B'])->map(function (string $suffix) use ($planned): Outlet {
+        $outlet = $planned->replicate(['kode_outlet']);
+        $outlet->kode_outlet = $planned->kode_outlet.'-'.$suffix;
+        $outlet->nama_outlet = 'Cutoff '.$suffix;
+        $outlet->save();
+
+        return $outlet;
+    });
     oneWeekPlan($sales, $visited, '2026-11-24');
     oneWeekVisit($sales, $visited, '2026-11-24');
     oneWeekPlan($sales, $planned, '2026-11-23', 'weekly');
     Carbon::setTestNow('2026-11-25 17:00:01');
 
-    $this->actingAs($sales, 'sanctum')->postJson('/api/planvisit/bulk', [
+    $response = $this->actingAs($sales, 'sanctum')->postJson('/api/planvisit/bulk', [
         'tanggal_visit' => '2026-11-23',
         'schedule_scope' => 'weekly',
-        'targets' => array_map(fn (Outlet $outlet): array => ['type' => 'outlet', 'id' => $outlet->id], [$visited, $planned, $unblocked]),
-    ])->assertOk()
+        'targets' => array_map(fn (Outlet $outlet): array => ['type' => 'outlet', 'id' => $outlet->id], [$visited, $planned, ...$cutoffTargets]),
+    ], $headers)->assertOk()
         ->assertJsonPath('data.created_count', 0)
-        ->assertJsonPath('data.failed_count', 3)
+        ->assertJsonPath('data.failed_count', 4)
         ->assertJsonPath('data.weekly_cutoff.reason', 'weekly_cutoff')
         ->assertJsonPath('data.weekly_cutoff.earliest_period_start', '2026-11-30')
-        ->assertJsonPath('data.weekly_cutoff.blocked_count', 1)
-        ->assertJsonCount(2, 'data.failed')
+        ->assertJsonPath('data.weekly_cutoff.blocked_count', 2)
+        ->assertJsonCount($legacy ? 4 : 2, 'data.failed')
         ->assertJsonPath('data.failed.0.reason', 'visited_this_week')
+        ->assertJsonPath('data.failed.0.message', ($legacy ? '' : 'Outlet Visited ').'sudah dikunjungi Selasa 24 Nov. Plan untuk outlet ini bisa dibuat mulai minggu depan.')
         ->assertJsonPath('data.failed.0.visit.date_label', 'Selasa 24 Nov')
         ->assertJsonPath('data.failed.1.reason', 'plan_week_conflict')
+        ->assertJsonPath('data.failed.1.message', ($legacy ? '' : $planned->nama_outlet.' ').'sudah punya plan mingguan 23 – 29 Nov.')
         ->assertJsonPath('data.failed.1.existing_plan.date_label', '23 – 29 Nov');
 
+    if ($legacy) {
+        expect(array_slice($response->json('data.failed'), 2))->toBe($cutoffTargets->map(fn (Outlet $outlet): array => [
+            'type' => 'outlet',
+            'id' => $outlet->id,
+            'nama' => $outlet->nama_outlet,
+            'message' => $response->json('data.weekly_cutoff.message'),
+            'reason' => 'weekly_cutoff',
+        ])->all());
+    }
+
     expect(PlanVisit::query()->count())->toBe(2);
-});
+})->with([
+    'old app' => [['X-App-Version' => '2.7.4'], true],
+    'new app' => [['X-App-Version' => '2.8.0'], false],
+    'missing header' => [[], true],
+]);
 
 test('the admin edit form refuses moving a plan into a taken week and keeps the record', function () {
     ['sales' => $sales, 'outlet' => $outlet] = oneWeekFixture();
@@ -421,7 +457,7 @@ test('the admin edit form refuses moving a plan into a taken week and keeps the 
     Livewire::test(EditPlanVisitPage::class, ['record' => $nextWeek->getRouteKey()])
         ->fillForm(['schedule_scope' => 'daily', 'tanggal_visit' => '2026-11-27'])
         ->call('save')
-        ->assertHasFormErrors(['tanggal_visit' => "{$outlet->nama_outlet} sudah punya plan Selasa 24 Nov. 1 outlet hanya 1 plan per minggu — hapus plan itu dulu kalau mau ganti hari."]);
+        ->assertHasFormErrors(['tanggal_visit' => "{$outlet->nama_outlet} sudah punya plan Selasa 24 Nov. 1 outlet hanya 1 plan per minggu."]);
 
     expect($nextWeek->fresh()->period_start->toDateString())->toBe('2026-12-01');
 
@@ -444,7 +480,7 @@ test('the admin edit form refuses re-assigning a plan to a sales who has the out
     Livewire::test(EditPlanVisitPage::class, ['record' => $plan->getRouteKey()])
         ->fillForm(['user_id' => $sales->id, 'schedule_scope' => 'daily', 'tanggal_visit' => '2026-11-26'])
         ->call('save')
-        ->assertHasFormErrors(['tanggal_visit' => "{$outlet->nama_outlet} sudah punya plan Selasa 24 Nov. 1 outlet hanya 1 plan per minggu — hapus plan itu dulu kalau mau ganti hari."]);
+        ->assertHasFormErrors(['tanggal_visit' => "{$outlet->nama_outlet} sudah punya plan Selasa 24 Nov. 1 outlet hanya 1 plan per minggu."]);
 
     expect($plan->fresh()->user_id)->toBe($otherSales->id);
 

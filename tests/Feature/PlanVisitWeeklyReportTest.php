@@ -50,9 +50,10 @@ test('a weekly plan and daily plans for the same dealer are one plan', function 
     $sales = $this->reportSales();
     $outlet = $this->reportOutlet();
 
+    // Only data from before one-plan-per-week can still hold several plans in a week.
     $this->planFor($sales, $outlet, '2026-12-07', 'weekly');
-    $this->planFor($sales, $outlet, '2026-12-08');
-    $this->planFor($sales, $outlet, '2026-12-11');
+    $this->legacyPlanFor($sales, $outlet, '2026-12-08');
+    $this->legacyPlanFor($sales, $outlet, '2026-12-11');
 
     $summary = $this->report->forUser($sales, $this->week)['summary'];
 

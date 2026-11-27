@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Exceptions\PlanVisitWeekConflictException;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -21,13 +22,22 @@ class PlanVisit extends Model
     /**
      * Unique period key: (user_id, visitable_type, visitable_id, schedule_scope, period_start).
      * Soft-deleted rows still occupy that key — restore/reuse instead of inserting a duplicate.
+     *
+     * One active plan per (user_id, visitable_type, visitable_id) per ISO week:
+     * the observer checks it, and the unique index on the virtual column
+     * active_plan_week_start backs it up for concurrent requests.
      */
     protected $guarded = [
         'id',
+        // Virtual (generated) columns: the database computes them.
+        'plan_week_start',
+        'active_plan_week_start',
     ];
 
     protected $hidden = [
         'deleted_at',
+        'active_plan_week_start',
+        'legacy_week_duplicate',
     ];
 
     /** Sales created the plan for themself from the mobile app. */
@@ -55,6 +65,8 @@ class PlanVisit extends Model
             'period_start' => 'date',
             'period_end' => 'date',
             'realized_at' => 'datetime',
+            'plan_week_start' => 'date',
+            'legacy_week_duplicate' => 'boolean',
         ];
     }
 
@@ -229,16 +241,15 @@ class PlanVisit extends Model
     /**
      * Create a plan for the period key, or restore the soft-deleted row that still occupies it.
      *
-     * @throws ValidationException when an active plan already occupies the key
+     * @throws ValidationException when an active plan already holds the key or its ISO week
+     *                             (PlanVisitWeekConflictException)
      */
     public static function createOrRestoreForPeriod(array $attributes): static
     {
         $existing = static::findForPeriodAttributes($attributes);
 
         if ($existing && ! $existing->trashed()) {
-            throw ValidationException::withMessages([
-                'period_start' => 'Plan visit untuk target, scope, dan periode ini sudah ada.',
-            ]);
+            throw PlanVisitWeekConflictException::forExisting($existing);
         }
 
         if ($existing) {
@@ -255,9 +266,7 @@ class PlanVisit extends Model
             }
 
             if ($existing) {
-                throw ValidationException::withMessages([
-                    'period_start' => 'Plan visit untuk target, scope, dan periode ini sudah ada.',
-                ]);
+                throw PlanVisitWeekConflictException::forExisting($existing);
             }
 
             throw $exception;
@@ -301,6 +310,70 @@ class PlanVisit extends Model
             }
 
             return [$existing->fresh() ?? $existing, false];
+        }
+    }
+
+    /**
+     * The active plan that already holds the ISO week (Mon–Sun) of $periodStart
+     * for this user and target, daily or weekly. Grandfathered duplicates count.
+     */
+    public static function activePlanInWeek(
+        int $userId,
+        string $visitableType,
+        int $visitableId,
+        Carbon|string $periodStart,
+        ?int $exceptId = null,
+    ): ?static {
+        $monday = Carbon::parse($periodStart)->startOfDay()->startOfWeek(Carbon::MONDAY);
+
+        return static::query()
+            ->where('user_id', $userId)
+            ->where('visitable_type', $visitableType)
+            ->where('visitable_id', $visitableId)
+            ->whereDate('period_start', '>=', $monday->toDateString())
+            ->whereDate('period_start', '<=', $monday->copy()->addDays(6)->toDateString())
+            ->when($exceptId, fn (Builder $query) => $query->whereKeyNot($exceptId))
+            ->orderByRaw('case when realized_at is null then 1 else 0 end')
+            ->orderBy('period_start')
+            ->orderBy('id')
+            ->first();
+    }
+
+    /**
+     * @throws PlanVisitWeekConflictException when another active plan holds the week
+     */
+    public function assertWeekIsFree(): void
+    {
+        if ($this->trashed() || ! $this->user_id || ! $this->visitable_type || ! $this->visitable_id || ! $this->period_start) {
+            return;
+        }
+
+        $existing = static::activePlanInWeek(
+            (int) $this->user_id,
+            (string) $this->visitable_type,
+            (int) $this->visitable_id,
+            $this->period_start,
+            $this->exists ? (int) $this->id : null,
+        );
+
+        if ($existing) {
+            throw PlanVisitWeekConflictException::forExisting($existing);
+        }
+    }
+
+    /**
+     * A concurrent request can pass the observer check at the same moment; the
+     * unique index on active_plan_week_start then refuses the second write,
+     * which is reported like the observer would have.
+     */
+    public function save(array $options = []): bool
+    {
+        try {
+            return parent::save($options);
+        } catch (UniqueConstraintViolationException $exception) {
+            $this->assertWeekIsFree();
+
+            throw $exception;
         }
     }
 

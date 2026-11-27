@@ -14,8 +14,9 @@ class PlanVisitMatcher
      * Unrealized plans that cover the visit date.
      *
      * Weekly matches only the period that contains the visit date (Mon–Sun).
-     * Daily still allows a ±1 day window, but in-period rows are preferred so
-     * Monday never consumes the previous week's weekly plan.
+     * Daily still allows a ±1 day window, but only inside the visit's ISO
+     * week: a Monday visit never realizes Sunday's plan of the week before,
+     * nor a Sunday visit next Monday's plan. In-period rows are preferred.
      *
      * @return Collection<int, PlanVisit>
      */
@@ -29,21 +30,25 @@ class PlanVisitMatcher
         $visitDateString = $visitDate->toDateString();
         $yesterday = $visitDate->copy()->subDay()->toDateString();
         $tomorrow = $visitDate->copy()->addDay()->toDateString();
+        $weekStart = $visitDate->copy()->startOfWeek(Carbon::MONDAY)->toDateString();
+        $weekEnd = $visitDate->copy()->startOfWeek(Carbon::MONDAY)->addDays(6)->toDateString();
 
         return PlanVisit::query()
             ->where('user_id', $userId)
             ->where('visitable_type', $visitableType)
             ->where('visitable_id', $visitableId)
             ->unrealized()
-            ->where(function (Builder $query) use ($visitDateString, $yesterday, $tomorrow): void {
+            ->where(function (Builder $query) use ($visitDateString, $yesterday, $tomorrow, $weekStart, $weekEnd): void {
                 $query->where(function (Builder $weekly) use ($visitDateString): void {
                     $weekly
                         ->where('schedule_scope', 'weekly')
                         ->whereDate('period_start', '<=', $visitDateString)
                         ->whereDate('period_end', '>=', $visitDateString);
-                })->orWhere(function (Builder $daily) use ($visitDateString, $yesterday, $tomorrow): void {
+                })->orWhere(function (Builder $daily) use ($visitDateString, $yesterday, $tomorrow, $weekStart, $weekEnd): void {
                     $daily
                         ->where('schedule_scope', 'daily')
+                        ->whereDate('period_start', '>=', $weekStart)
+                        ->whereDate('period_start', '<=', $weekEnd)
                         ->where(function (Builder $q) use ($visitDateString, $yesterday, $tomorrow): void {
                             $q->whereDate('period_start', $visitDateString)
                                 ->orWhereDate('period_start', $yesterday)
@@ -139,26 +144,32 @@ class PlanVisitMatcher
     }
 
     /**
-     * Whether the plan's period is already used by a realized sibling plan or
-     * by another PLANNED visit in the period. Only `$ignoreVisitId` (the visit
-     * being matched) is left out; other PLANNED visits on the same day count,
-     * so a second visit that day can never take the period too.
+     * Whether the target's ISO week (Mon–Sun) of the plan is already used:
+     * one PLANNED visit per sales, target and week. It is used when any plan
+     * of the target in that week (daily or weekly, including a grandfathered
+     * duplicate) is realized, or another visit in the week is already PLANNED.
+     * Only `$ignoreVisitId` (the visit being matched) is left out, so a second
+     * visit in the week is EXTRACALL.
      */
     public static function periodAlreadyConsumed(PlanVisit $plan, Carbon $visitDate, ?int $ignoreVisitId = null): bool
     {
-        $periodStart = Carbon::parse($plan->period_start)->toDateString();
-        $periodEnd = Carbon::parse($plan->period_end ?? $plan->period_start)->toDateString();
+        $weekStart = Carbon::parse($plan->period_start)->startOfDay()->startOfWeek(Carbon::MONDAY);
+        $weekStartString = $weekStart->toDateString();
+        $weekEndString = $weekStart->copy()->addDays(6)->toDateString();
 
-        $siblingRealized = PlanVisit::query()
+        $realizedInWeek = PlanVisit::query()
             ->where('user_id', $plan->user_id)
             ->where('visitable_type', $plan->visitable_type)
             ->where('visitable_id', $plan->visitable_id)
-            ->where('schedule_scope', $plan->schedule_scope)
-            ->whereDate('period_start', $periodStart)
+            ->whereDate('period_start', '>=', $weekStartString)
+            ->whereDate('period_start', '<=', $weekEndString)
             ->whereNotNull('realized_at')
+            ->when($ignoreVisitId, fn (Builder $query) => $query->where(function (Builder $other) use ($ignoreVisitId): void {
+                $other->whereNull('realized_visit_id')->orWhere('realized_visit_id', '!=', $ignoreVisitId);
+            }))
             ->exists();
 
-        if ($siblingRealized) {
+        if ($realizedInWeek) {
             return true;
         }
 
@@ -167,20 +178,9 @@ class PlanVisitMatcher
             ->where('visitable_type', $plan->visitable_type)
             ->where('visitable_id', $plan->visitable_id)
             ->where('tipe_visit', 'PLANNED')
-            ->whereDate('tanggal_visit', '>=', $periodStart)
-            ->whereDate('tanggal_visit', '<=', $periodEnd)
+            ->whereDate('tanggal_visit', '>=', $weekStartString)
+            ->whereDate('tanggal_visit', '<=', $weekEndString)
             ->when($ignoreVisitId, fn (Builder $query) => $query->whereKeyNot($ignoreVisitId))
-            ->whereNotExists(function ($sub) use ($plan, $periodStart): void {
-                $sub->selectRaw('1')
-                    ->from('plan_visits')
-                    ->whereColumn('plan_visits.realized_visit_id', 'visits.id')
-                    ->whereNull('plan_visits.deleted_at')
-                    ->where(function ($linked) use ($plan, $periodStart): void {
-                        $linked
-                            ->where('plan_visits.schedule_scope', '!=', $plan->schedule_scope)
-                            ->orWhereDate('plan_visits.period_start', '!=', $periodStart);
-                    });
-            })
             ->exists();
     }
 }

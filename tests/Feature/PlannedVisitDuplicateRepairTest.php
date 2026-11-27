@@ -32,9 +32,24 @@ function repairVisit(User $user, Outlet $outlet, string $date): Visit
     ]));
 }
 
+/**
+ * Plans from before one-plan-per-week: a second active plan of the target in
+ * the same week is flagged legacy_week_duplicate, as the migration does.
+ */
 function repairPlan(User $user, Outlet $outlet, string $scope, string $start, string $end, ?Visit $realizedBy): int
 {
+    $monday = \Carbon\Carbon::parse($start)->startOfWeek(\Carbon\Carbon::MONDAY);
+    $weekTaken = DB::table('plan_visits')
+        ->where('user_id', $user->id)
+        ->where('visitable_type', Outlet::class)
+        ->where('visitable_id', $outlet->id)
+        ->whereNull('deleted_at')
+        ->whereDate('period_start', '>=', $monday->toDateString())
+        ->whereDate('period_start', '<=', $monday->copy()->addDays(6)->toDateString())
+        ->exists();
+
     return DB::table('plan_visits')->insertGetId([
+        'legacy_week_duplicate' => $weekTaken,
         'user_id' => $user->id,
         'visitable_type' => Outlet::class,
         'visitable_id' => $outlet->id,

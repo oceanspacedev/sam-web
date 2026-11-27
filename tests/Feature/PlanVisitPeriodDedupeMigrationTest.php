@@ -14,7 +14,9 @@ it('dedupe prefers realized keeper and demotes the duplicate realized planned vi
     $outlet = Outlet::factory()->create();
     $periodStart = '2026-07-20';
 
+    // July 2026 data: neither the period key nor the one-plan-per-week index existed yet.
     Schema::table('plan_visits', function ($table) {
+        $table->dropUnique('plan_visits_one_active_plan_per_week_unique');
         $table->dropUnique('plan_visits_user_visitable_scope_period_unique');
     });
 
@@ -92,7 +94,9 @@ it('dedupe keeps the realized plan when an unrealized duplicate shares the perio
     $outlet = Outlet::factory()->create();
     $periodStart = '2026-07-20';
 
+    // July 2026 data: neither the period key nor the one-plan-per-week index existed yet.
     Schema::table('plan_visits', function ($table) {
+        $table->dropUnique('plan_visits_one_active_plan_per_week_unique');
         $table->dropUnique('plan_visits_user_visitable_scope_period_unique');
     });
 

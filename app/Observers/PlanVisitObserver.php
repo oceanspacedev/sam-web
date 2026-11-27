@@ -24,6 +24,10 @@ class PlanVisitObserver
             $plan->created_by = Auth::id();
         }
 
+        if ($plan->deleted_at === null) {
+            $plan->assertWeekIsFree();
+        }
+
         $this->assertUniquePeriodKey($plan);
     }
 
@@ -46,6 +50,17 @@ class PlanVisitObserver
     {
         if ($plan->isDirty('tanggal_visit') || $plan->isDirty('schedule_scope')) {
             $plan->fill(PlanVisit::schedulePayload($plan->tanggal_visit ?? now(), $plan->schedule_scope ?? 'daily'));
+        }
+
+        $restoring = $plan->isDirty('deleted_at') && $plan->deleted_at === null;
+
+        // One active plan per target per ISO week: checked whenever a plan
+        // lands in a week (moved, re-targeted, re-assigned or restored).
+        if ($restoring || $plan->isDirty(self::PERIOD_KEY)) {
+            $plan->assertWeekIsFree();
+
+            // A grandfathered duplicate that passes the rule now is a normal plan again.
+            $plan->legacy_week_duplicate = false;
         }
 
         if ($plan->isDirty(self::PERIOD_KEY)) {

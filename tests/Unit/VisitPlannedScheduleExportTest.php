@@ -41,10 +41,10 @@ it('labels planned visits as Daily or Weekly from the linked plan', function () 
         'visitable_type' => Outlet::class,
         'visitable_id' => $outlet->id,
         'tipe_visit' => 'PLANNED',
-        'tanggal_visit' => '2026-08-17',
+        'tanggal_visit' => '2026-08-24',
     ]);
     PlanVisit::factory()->create(array_merge(
-        PlanVisit::schedulePayload('2026-08-17', 'weekly'),
+        PlanVisit::schedulePayload('2026-08-24', 'weekly'),
         [
             'user_id' => $user->id,
             'visitable_type' => Outlet::class,

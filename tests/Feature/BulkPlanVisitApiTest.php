@@ -186,7 +186,7 @@ test('bulk plan visit reports partial success with per-target failure messages',
     $foreign = bulkPlanOutlet(bulkPlanHierarchy('foreign'), 'BLK-FOREIGN');
     $approvedRegister = bulkPlanRegister($hierarchy, $user, 'BLK-APPR', 'APPROVED');
 
-    PlanVisit::create(array_merge(
+    $existing = PlanVisit::create(array_merge(
         PlanVisit::schedulePayload(Carbon::parse($date)->startOfDay(), 'daily'),
         [
             'user_id' => $user->id,
@@ -216,7 +216,19 @@ test('bulk plan visit reports partial success with per-target failure messages',
         ->assertJsonPath('data.created.0.visitable_id', $ok->id);
 
     expect($response->json('data.failed'))->toBe([
-        ['type' => 'outlet', 'id' => $alreadyPlanned->id, 'nama' => 'Outlet BLK-DUP', 'message' => 'Plan visit untuk target ini sudah ada'],
+        [
+            'type' => 'outlet',
+            'id' => $alreadyPlanned->id,
+            'nama' => 'Outlet BLK-DUP',
+            'message' => \App\Exceptions\PlanVisitWeekConflictException::messageFor($existing),
+            'reason' => 'plan_week_conflict',
+            'existing_plan' => [
+                'id' => $existing->id,
+                'schedule_scope' => 'daily',
+                'period_start' => $date,
+                'period_end' => $date,
+            ],
+        ],
         ['type' => 'outlet', 'id' => $foreign->id, 'nama' => null, 'message' => 'Outlet tidak ditemukan'],
         ['type' => 'outlet', 'id' => $tooEarly->id, 'nama' => 'Outlet BLK-EARLY', 'message' => 'Plan visit harus dibuat minimal H+7 dari hari ini'],
         ['type' => 'register', 'id' => $approvedRegister->id, 'nama' => 'Register BLK-APPR', 'message' => 'Register sudah menjadi outlet, gunakan target outlet'],
@@ -340,7 +352,8 @@ test('single plan visit endpoint keeps working alongside bulk', function () {
         'outlet_id' => $outlet->id,
         'tanggal_visit' => $date,
     ])->assertStatus(400)
-        ->assertJsonPath('meta.message', 'Plan visit untuk target ini sudah ada');
+        ->assertJsonPath('meta.message', \App\Exceptions\PlanVisitWeekConflictException::messageFor(PlanVisit::query()->where('visitable_id', $outlet->id)->firstOrFail()))
+        ->assertJsonPath('data.reason', 'plan_week_conflict');
 
     $this->actingAs($user, 'sanctum')->postJson('/api/planvisit', [
         'outlet_id' => $outlet->id,

@@ -139,7 +139,11 @@ test('a weekly plan for the same target and week is refused once', function () {
     $this->actingAs($user, 'sanctum')->postJson('/api/planvisit', $payload)->assertOk();
     $this->actingAs($user, 'sanctum')->postJson('/api/planvisit', array_merge($payload, ['tanggal_visit' => '2026-07-31']))
         ->assertStatus(400)
-        ->assertJsonPath('meta.message', 'Plan visit mingguan untuk target ini di minggu tersebut sudah ada');
+        ->assertJsonPath('meta.message', 'Outlet ini sudah punya plan di minggu ini (mingguan 27 Jul – 2 Agu).')
+        ->assertJsonPath('data.reason', 'plan_week_conflict')
+        ->assertJsonPath('data.existing_plan.schedule_scope', 'weekly')
+        ->assertJsonPath('data.existing_plan.period_start', '2026-07-27')
+        ->assertJsonPath('data.existing_plan.period_end', '2026-08-02');
 });
 
 test('a plan set by management cannot be deleted from the app', function () {

@@ -79,7 +79,7 @@ test('the page shows the weekly numbers, the off-plan hint and how it counts', f
         ->assertSee('TEDY BRAMASTA')
         ->assertSee('adi.putro')
         ->assertSee('ADI PUTRO extracall 1 tapi plan cuma tervisit 0')
-        ->assertSee('Dihitung unik per toko per sales per minggu')
+        ->assertSee('Dihitung per toko per sales, Senin–Minggu; toko yang dikunjungi beberapa kali dihitung 1. Plan Tervisit = plan yang dikunjungi sesuai jadwalnya; Extracall = kunjungan tanpa plan.')
         ->assertSee('Export Excel')
         ->assertDontSee('Minggu</th>', false);
 });

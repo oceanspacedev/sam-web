@@ -21,9 +21,10 @@ use Illuminate\Support\Facades\DB;
  * Daily plans are always counted live. After the weekly cutoff, weekly plans
  * count if they were activated by the cutoff and were still active then.
  *
- * Total plan = |P|, plan tervisit = |P ∩ V|, plan tidak tervisit = |P − V|,
- * extracall = |V − P|. The report measures dealer coverage using the plan
- * set and all recorded visit dates in the week.
+ * Plan Tervisit requires a counted plan linked to a PLANNED visit in the
+ * week. Extracall counts dealers with an EXTRACALL visit and no realized
+ * counted plan. An off-schedule visit can leave the dealer in both Extracall
+ * and Plan Tidak Tervisit.
  */
 class PlanVisitWeeklyReport
 {
@@ -255,24 +256,23 @@ class PlanVisitWeeklyReport
      */
     private function countsPerUser(PlanVisitReportWeek $week, array|EloquentBuilder $userIds): Collection
     {
-        $plans = $this->plansInWeek($week, $userIds)
-            ->selectRaw('user_id, visitable_type, visitable_id, 1 as planned, 0 as visited');
+        $plans = $this->planActivity($week, $userIds)
+            ->selectRaw('plan_visits.user_id, plan_visits.visitable_type, plan_visits.visitable_id, 1 as planned, CASE WHEN planned_visit.id IS NULL THEN 0 ELSE 1 END as realized, 0 as extracall');
 
         $visits = $this->visitsInWeek($week, $userIds)
-            ->selectRaw('user_id, visitable_type, visitable_id, 0 as planned, 1 as visited');
+            ->selectRaw('user_id, visitable_type, visitable_id, 0 as planned, 0 as realized, CASE WHEN tipe_visit = ? THEN 1 ELSE 0 END as extracall', ['EXTRACALL']);
 
-        // One row per sales and dealer, flagged planned and/or visited in the week.
         $dealers = DB::query()
             ->fromSub($plans->unionAll($visits), 'activity')
-            ->selectRaw('user_id, visitable_type, visitable_id, MAX(planned) as planned, MAX(visited) as visited')
+            ->selectRaw('user_id, visitable_type, visitable_id, MAX(planned) as planned, MAX(realized) as realized, MAX(extracall) as extracall')
             ->groupBy('user_id', 'visitable_type', 'visitable_id');
 
         return DB::query()
             ->fromSub($dealers, 'dealers')
             ->selectRaw('user_id')
             ->selectRaw('SUM(planned) as total_plan')
-            ->selectRaw('SUM(CASE WHEN planned = 1 AND visited = 1 THEN 1 ELSE 0 END) as plan_tervisit')
-            ->selectRaw('SUM(CASE WHEN planned = 0 AND visited = 1 THEN 1 ELSE 0 END) as extracall')
+            ->selectRaw('SUM(realized) as plan_tervisit')
+            ->selectRaw('SUM(CASE WHEN realized = 0 THEN extracall ELSE 0 END) as extracall')
             ->groupBy('user_id')
             ->get()
             ->keyBy(fn (object $row): int => (int) $row->user_id);
@@ -305,7 +305,7 @@ class PlanVisitWeeklyReport
     }
 
     /**
-     * Dealers the sales planned for the week and has not visited in it.
+     * Dealers with a counted plan and no matching PLANNED visit in the week.
      *
      * The list is built from the plan identities, the same ones the summary
      * counts, so it always has `plan_tidak_tervisit` items. A dealer that was
@@ -316,19 +316,10 @@ class PlanVisitWeeklyReport
      */
     private function unvisitedPlans(User $sales, PlanVisitReportWeek $week): array
     {
-        $userIds = [(int) $sales->id];
-
-        // "Visited" is decided by visitsInWeek(), the same rule the counts use.
-        $visitOfThisDealer = $this->visitsInWeek($week, $userIds)
-            ->selectRaw('1')
-            ->whereColumn('visits.user_id', 'plan_visits.user_id')
-            ->whereColumn('visits.visitable_type', 'plan_visits.visitable_type')
-            ->whereColumn('visits.visitable_id', 'plan_visits.visitable_id');
-
-        $identities = $this->plansInWeek($week, $userIds)
+        $identities = $this->planActivity($week, [(int) $sales->id])
             ->select('plan_visits.visitable_type', 'plan_visits.visitable_id')
-            ->distinct()
-            ->whereNotExists($visitOfThisDealer)
+            ->groupBy('plan_visits.visitable_type', 'plan_visits.visitable_id')
+            ->havingRaw('COUNT(planned_visit.id) = 0')
             ->get();
 
         $targetTypes = [Outlet::class => 'outlet', Register::class => 'register'];
@@ -363,6 +354,21 @@ class PlanVisitWeeklyReport
                 <=> [$b['nama_outlet'] === null, mb_strtolower((string) $b['nama_outlet']), $b['id']])
             ->values()
             ->all();
+    }
+
+    /** @param array<int>|EloquentBuilder $userIds */
+    private function planActivity(PlanVisitReportWeek $week, array|EloquentBuilder $userIds): Builder
+    {
+        $plannedVisits = $this->visitsInWeek($week, $userIds)
+            ->where('visits.tipe_visit', 'PLANNED')
+            ->select('visits.id', 'visits.user_id', 'visits.visitable_type', 'visits.visitable_id');
+
+        return $this->plansInWeek($week, $userIds)
+            ->leftJoinSub($plannedVisits, 'planned_visit', fn ($join) => $join
+                ->on('planned_visit.id', '=', 'plan_visits.realized_visit_id')
+                ->on('planned_visit.user_id', '=', 'plan_visits.user_id')
+                ->on('planned_visit.visitable_type', '=', 'plan_visits.visitable_type')
+                ->on('planned_visit.visitable_id', '=', 'plan_visits.visitable_id'));
     }
 
     /**

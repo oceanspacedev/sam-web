@@ -130,8 +130,7 @@
                 <span class="font-semibold text-warning-600 dark:text-warning-400">Sementara.</span>
                 Plan weekly dikunci {{ $lockLabel }}. Plan daily mengikuti data aktif terbaru.
             @endif
-            Dihitung unik per toko per sales per minggu (Senin–Minggu): toko yang dikunjungi lebih dari sekali tetap dihitung 1,
-            dan kunjungan di hari apa pun dalam minggu itu memenuhi plan. Extracall = toko yang dikunjungi tanpa plan di minggu tersebut.
+            Dihitung per toko per sales, Senin–Minggu; toko yang dikunjungi beberapa kali dihitung 1. Plan Tervisit = plan yang dikunjungi sesuai jadwalnya; Extracall = kunjungan tanpa plan.
         </p>
 
         @if ($rows === [])

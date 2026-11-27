@@ -66,12 +66,13 @@ test('a plan made at the lock moment counts, one made a second later does not', 
     lockPlanAt('2026-11-25 17:00:00', $this->sales, $atLock, '2026-11-27');
     lockPlanAt('2026-11-25 17:00:01', $this->sales, $late, '2026-11-28');
 
-    // The late plan stays out of the locked week; its visit is an extracall.
-    $this->visitFor($this->sales, $late, '2026-11-28');
+    // The visit is PLANNED, but its late plan stays outside the snapshot.
+    $visit = $this->visitFor($this->sales, $late, '2026-11-28');
     $data = lockSummary($this, '2026-11-30 09:00:00');
 
     expect($data['week']['locked'])->toBeTrue()
-        ->and($data['summary'])->toMatchArray(['total_plan' => 1, 'plan_tervisit' => 0, 'plan_tidak_tervisit' => 1, 'extracall' => 1])
+        ->and($visit->tipe_visit)->toBe('PLANNED')
+        ->and($data['summary'])->toMatchArray(['total_plan' => 1, 'plan_tervisit' => 0, 'plan_tidak_tervisit' => 1, 'extracall' => 0])
         ->and(array_column($data['plan_belum_tervisit'], 'id'))->toBe([$atLock->id]);
 });
 
@@ -262,15 +263,15 @@ test('the API, the team report and the Excel export use the locked plan set', fu
         ->assertJsonPath('data.week.locked_at', '2026-11-25T17:00:00+07:00')
         ->assertJsonPath('data.summary.total_plan', 2)
         ->assertJsonPath('data.summary.plan_tervisit', 2)
-        ->assertJsonPath('data.summary.extracall', 1)
+        ->assertJsonPath('data.summary.extracall', 0)
         ->assertJsonPath('data.plan_belum_tervisit', []);
 
     $team = $this->report->forTeam($this->reportAdmin(), $this->week);
     $export = new PlanVisitWeeklyReportExport($team);
     $row = collect($export->array())->firstWhere(0, $this->sales->username);
 
-    expect($team['summary'])->toMatchArray(['total_plan' => 2, 'plan_tervisit' => 2, 'extracall' => 1])
-        ->and(array_slice($row, 4, 4))->toBe([2, 2, 0, 1])
+    expect($team['summary'])->toMatchArray(['total_plan' => 2, 'plan_tervisit' => 2, 'extracall' => 0])
+        ->and(array_slice($row, 4, 4))->toBe([2, 2, 0, 0])
         ->and($export->planStatusNote())->toStartWith('Final: plan weekly yang aktif saat kunci 25-11-2026 17.00.');
 
     Carbon::setTestNow('2026-11-24 09:00:00');

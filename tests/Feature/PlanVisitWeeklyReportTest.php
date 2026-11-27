@@ -61,19 +61,30 @@ test('a weekly plan and daily plans for the same dealer are one plan', function 
         ->and($summary['plan_tidak_tervisit'])->toBe(1);
 });
 
-test('the weekly report counts an off-day visit even though the daily plan stays open', function (): void {
+test('a missed daily plan and its off-day visit count as unvisited and extracall until an on-schedule visit', function (): void {
     $sales = $this->reportSales();
     $outlet = $this->reportOutlet();
 
-    $plan = $this->planFor($sales, $outlet, '2026-12-08');
-    $visit = $this->visitFor($sales, $outlet, '2026-12-11');
+    $plan = $this->planFor($sales, $outlet, '2026-12-11');
+    $visit = $this->visitFor($sales, $outlet, '2026-12-07');
+    $this->visitFor($sales, $outlet, '2026-12-09');
 
-    $summary = $this->report->forUser($sales, $this->week)['summary'];
+    $data = $this->report->forUser($sales, $this->week);
 
     expect($plan->fresh()->realized_visit_id)->toBeNull()
         ->and($visit->tipe_visit)->toBe('EXTRACALL')
-        ->and($summary['plan_tervisit'])->toBe(1)
-        ->and($summary['extracall'])->toBe(0);
+        ->and($data['summary'])->toMatchArray(['total_plan' => 1, 'plan_tervisit' => 0, 'plan_tidak_tervisit' => 1, 'extracall' => 1])
+        ->and(array_column($data['plan_belum_tervisit'], 'id'))->toBe([$outlet->id])
+        ->and($data['total_kunjungan'])->toBe(2);
+
+    $plannedVisit = $this->visitFor($sales, $outlet, '2026-12-11');
+    $data = $this->report->forUser($sales, $this->week);
+
+    expect($plan->fresh()->realized_visit_id)->toBe($plannedVisit->id)
+        ->and($plannedVisit->tipe_visit)->toBe('PLANNED')
+        ->and($data['summary'])->toMatchArray(['total_plan' => 1, 'plan_tervisit' => 1, 'plan_tidak_tervisit' => 0, 'extracall' => 0])
+        ->and($data['plan_belum_tervisit'])->toBe([])
+        ->and($data['total_kunjungan'])->toBe(3);
 });
 
 test('unplanned dealers are extracall and unvisited plans are listed', function (): void {
@@ -471,12 +482,12 @@ test('the team report has one row per sales and sums them', function (): void {
     expect($data['summary'])->toMatchArray([
         'sales_count' => 2,
         'total_plan' => 3,
-        'plan_tervisit' => 2,
-        'plan_tidak_tervisit' => 1,
-        'extracall' => 1,
-        'persen_plan_visit' => 67,
-        'persen_extracall' => 33,
-        'porsi_plan' => 67,
+        'plan_tervisit' => 1,
+        'plan_tidak_tervisit' => 2,
+        'extracall' => 2,
+        'persen_plan_visit' => 33,
+        'persen_extracall' => 67,
+        'porsi_plan' => 33,
         'status' => ['key' => 'perlu_perhatian', 'label' => 'Perlu perhatian', 'color' => 'danger'],
     ])
         // Highest % plan visit first; sales without plan or visit are left out.
@@ -496,12 +507,12 @@ test('the team report has one row per sales and sums them', function (): void {
             // A user without a superior is its own `tm_id` (existing behaviour), so it shows itself.
             'atasan' => ['id' => $adi->id, 'nama_lengkap' => 'ADI'],
             'total_plan' => 2,
-            'plan_tervisit' => 1,
-            'plan_tidak_tervisit' => 1,
-            'extracall' => 1,
-            'persen_plan_visit' => 50,
-            'persen_extracall' => 50,
-            'porsi_plan' => 50,
+            'plan_tervisit' => 0,
+            'plan_tidak_tervisit' => 2,
+            'extracall' => 2,
+            'persen_plan_visit' => 0,
+            'persen_extracall' => 100,
+            'porsi_plan' => 0,
         ])
         ->and($data['rows'][1]['kunjungan_per_hari'])->toMatchArray(['kamis' => 2, 'sabtu' => 1])
         ->and($idle->exists)->toBeTrue();

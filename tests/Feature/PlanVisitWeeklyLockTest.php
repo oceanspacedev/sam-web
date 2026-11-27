@@ -1,6 +1,6 @@
 <?php
 
-use App\Exceptions\PlanVisitWeekLockedException;
+use App\Exceptions\PlanVisitRuleException;
 use App\Exports\PlanVisit\PlanVisitWeeklyReportExport;
 use App\Models\Outlet;
 use App\Models\PlanVisit;
@@ -49,49 +49,13 @@ function lockSummary(object $test, string $now): array
     return $test->report->forUser($test->sales, $test->week);
 }
 
-test('the week is provisional until its lock, settles, and is final after that', function (): void {
+test('the week is provisional through the cutoff and final immediately after it', function (): void {
     Carbon::setTestNow('2026-11-25 17:00:00');
-    expect($this->week->lockHasPassed())->toBeFalse()
-        ->and($this->week->isLocked())->toBeFalse()
-        ->and($this->week->toArray())->toMatchArray(['locked' => false, 'locked_at' => '2026-11-25T17:00:00+07:00'])
+    expect($this->week->toArray())->toMatchArray(['locked' => false, 'locked_at' => '2026-11-25T17:00:00+07:00'])
         ->and($this->week->lockLabel())->toBe('Rabu 25 Nov 2026 17.00');
 
-    // P is taken at the lock from here on, but the week is not shown final yet.
     Carbon::setTestNow('2026-11-25 17:00:00.000001');
-    expect($this->week->lockHasPassed())->toBeTrue()
-        ->and($this->week->isLocked())->toBeFalse();
-
-    Carbon::setTestNow('2026-11-25 17:01:00');
-    expect($this->week->isLocked())->toBeFalse();
-
-    Carbon::setTestNow('2026-11-25 17:01:00.000001');
-    expect($this->week->isLocked())->toBeTrue()
-        ->and($this->week->toArray()['locked'])->toBeTrue();
-});
-
-test('a plan stamped before the lock but committed after it is re-stamped and never changes a final week', function (): void {
-    $outlet = $this->reportOutlet($this->org);
-
-    // An import chunk writes the row at 16:59:59 and commits at 17:00:05.
-    \Illuminate\Support\Facades\DB::transaction(function () use ($outlet): void {
-        lockPlanAt('2026-11-25 16:59:59', $this->sales, $outlet, '2026-11-27');
-        Carbon::setTestNow('2026-11-25 17:00:05');
-    });
-
-    expect(PlanVisit::query()->value('created_at')->toDateTimeString())->toBe('2026-11-25 17:00:05')
-        ->and(lockSummary($this, '2026-11-25 17:01:01')['summary']['total_plan'])->toBe(0);
-});
-
-test('a plan committed before the lock keeps its activation time', function (): void {
-    $outlet = $this->reportOutlet($this->org);
-
-    \Illuminate\Support\Facades\DB::transaction(function () use ($outlet): void {
-        lockPlanAt('2026-11-25 16:59:58', $this->sales, $outlet, '2026-11-27');
-        Carbon::setTestNow('2026-11-25 16:59:59');
-    });
-
-    expect(PlanVisit::query()->value('created_at')->toDateTimeString())->toBe('2026-11-25 16:59:58')
-        ->and(lockSummary($this, '2026-11-25 17:01:01')['summary']['total_plan'])->toBe(1);
+    expect($this->week->toArray()['locked'])->toBeTrue();
 });
 
 test('a plan made at the lock moment counts, one made a second later does not', function (): void {
@@ -211,9 +175,9 @@ test('a plan of a locked week cannot be moved out of it; within the week, or bef
 
     Carbon::setTestNow('2026-11-26 09:00:00');
     expect(fn () => $plan->fresh()->update(['tanggal_visit' => '2026-12-01']))
-        ->toThrow(PlanVisitWeekLockedException::class, 'Plan minggu 23 – 29 Nov sudah terkunci sejak Rabu 17.00 dan tidak bisa dipindah ke minggu, outlet, atau sales lain. Hapus plan ini lalu buat plan baru.');
-    expect(fn () => $plan->fresh()->update(['visitable_id' => $this->reportOutlet($this->org)->id]))->toThrow(PlanVisitWeekLockedException::class);
-    expect(fn () => $plan->fresh()->update(['user_id' => $this->reportSales($this->org)->id]))->toThrow(PlanVisitWeekLockedException::class);
+        ->toThrow(PlanVisitRuleException::class, 'Plan minggu 23 – 29 Nov sudah terkunci sejak Rabu 17.00 dan tidak bisa dipindah ke minggu, outlet, atau sales lain. Hapus plan ini lalu buat plan baru.');
+    expect(fn () => $plan->fresh()->update(['visitable_id' => $this->reportOutlet($this->org)->id]))->toThrow(PlanVisitRuleException::class);
+    expect(fn () => $plan->fresh()->update(['user_id' => $this->reportSales($this->org)->id]))->toThrow(PlanVisitRuleException::class);
 
     // Same week, same target: allowed, still counted.
     $plan->fresh()->update(['schedule_scope' => 'weekly']);

@@ -162,26 +162,9 @@ final class PlanVisitReportWeek
             .self::SHORT_MONTHS[$lock->month].' '.$lock->year.' '.$lock->format('H.i');
     }
 
-    /** After the lock (and its settle seconds) the plan set is final; before it the report is provisional. */
     public function isLocked(?Carbon $now = null): bool
     {
-        return ($now ?? Carbon::now())->gt($this->lockAt()->addSeconds(self::settleSeconds()));
-    }
-
-    /**
-     * Whether the lock moment has passed: P is the set active at the lock from
-     * then on. The week is shown final (isLocked) a few seconds later, once
-     * writes that were in flight at the lock have committed and been settled
-     * (PlanVisit::settleActivation).
-     */
-    public function lockHasPassed(?Carbon $now = null): bool
-    {
         return PlanVisitWeeklyCutoff::isLocked($this->start, $now);
-    }
-
-    public static function settleSeconds(): int
-    {
-        return max(0, (int) config('plan_visit.report.lock_settle_seconds', 60));
     }
 
     /**

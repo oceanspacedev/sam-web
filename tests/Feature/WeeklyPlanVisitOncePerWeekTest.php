@@ -205,7 +205,7 @@ test('pre-rule daily plans in one week still give one PLANNED visit for that wee
 
     // A second daily plan in the week is refused now; only older data can hold one.
     expect(fn () => PlanVisit::create($plan($thursday)))
-        ->toThrow(\App\Exceptions\PlanVisitWeekConflictException::class);
+        ->toThrow(\App\Exceptions\PlanVisitRuleException::class);
     $thursdayPlan = PlanVisit::withoutEvents(fn () => PlanVisit::create($plan($thursday)));
 
     Carbon::setTestNow($monday->copy()->setTime(9, 0));
@@ -325,7 +325,7 @@ test('createOrRestoreForPeriod restores soft-deleted plan and clears realization
 
     // While the visit is active the outlet counts as visited that week: no plan, no restore.
     expect(fn () => PlanVisit::createOrRestoreForPeriod($payload))
-        ->toThrow(\App\Exceptions\PlanVisitAlreadyVisitedException::class);
+        ->toThrow(\App\Exceptions\PlanVisitRuleException::class);
 
     // A soft-deleted visit does not block it.
     Visit::withoutEvents(fn () => $visit->delete());

@@ -2,12 +2,13 @@
 
 namespace App\Observers;
 
-use App\Exceptions\PlanVisitWeekLockedException;
+use App\Exceptions\PlanVisitRuleException;
 use App\Models\PlanVisit;
 use App\Models\Visit;
 use App\Support\PlanVisitMatcher;
 use App\Support\PlanVisitWeeklyCutoff;
 use Carbon\Carbon;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Validation\ValidationException;
 
@@ -27,10 +28,7 @@ class PlanVisitObserver
             $plan->created_by = Auth::id();
         }
 
-        if ($plan->deleted_at === null) {
-            $plan->assertWeekIsFree();
-            $plan->assertNotVisitedInWeek();
-        }
+        $this->assertPlacementAllowed($plan, checkVisits: true);
 
         // The activation time the locked report counts by (see activationTime()).
         if (! $plan->isDirty('created_at')) {
@@ -70,19 +68,14 @@ class PlanVisitObserver
             $previousStart = Carbon::parse($plan->getOriginal('period_start'));
 
             if (PlanVisitWeeklyCutoff::isLocked($previousStart)) {
-                throw PlanVisitWeekLockedException::forPlan($plan, $previousStart, PlanVisitWeeklyCutoff::lockAt($previousStart));
+                throw PlanVisitRuleException::forLockedWeek($previousStart);
             }
         }
 
         // One active plan per target per ISO week: checked whenever a plan
         // lands in a week (moved, re-targeted, re-assigned or restored).
         if ($restoring || $plan->isDirty(self::PERIOD_KEY)) {
-            $plan->assertWeekIsFree();
-        }
-
-        // No plan for a target already visited that week.
-        if ($restoring || $changesWeek) {
-            $plan->assertNotVisitedInWeek();
+            $this->assertPlacementAllowed($plan, checkVisits: $restoring || $changesWeek);
         }
 
         // created_at is the activation time the locked report counts by.
@@ -144,10 +137,57 @@ class PlanVisitObserver
 
     private const PERIOD_KEY = ['user_id', 'visitable_type', 'visitable_id', 'schedule_scope', 'period_start'];
 
-    /** Now, as an activation time for the plan's week (see PlanVisit::activationTimeFor()). */
-    protected function activationTime(PlanVisit $plan): Carbon
+    private function assertPlacementAllowed(PlanVisit $plan, bool $checkVisits): void
     {
-        return PlanVisit::activationTimeFor($plan->period_start, $plan->freshTimestamp());
+        if ($plan->trashed() || ! $plan->user_id || ! $plan->visitable_type || ! $plan->visitable_id || ! $plan->period_start) {
+            return;
+        }
+
+        $monday = $plan->period_start->copy()->startOfWeek(Carbon::MONDAY);
+        $sunday = $monday->copy()->addDays(6);
+        $target = [
+            'user_id' => $plan->user_id,
+            'visitable_type' => $plan->visitable_type,
+            'visitable_id' => $plan->visitable_id,
+        ];
+
+        $existing = PlanVisit::query()->where($target)
+            ->whereDate('period_start', '>=', $monday->toDateString())
+            ->whereDate('period_start', '<=', $sunday->toDateString())
+            ->when($plan->exists, fn (Builder $query) => $query->whereKeyNot($plan->id))
+            ->orderByRaw('case when realized_at is null then 1 else 0 end')
+            ->orderBy('period_start')
+            ->orderBy('id')
+            ->first();
+
+        if ($existing) {
+            throw PlanVisitRuleException::forExisting($existing);
+        }
+
+        if (! $checkVisits) {
+            return;
+        }
+
+        $visit = Visit::query()->where($target)
+            ->whereDate('tanggal_visit', '>=', $monday->toDateString())
+            ->whereDate('tanggal_visit', '<=', $sunday->toDateString())
+            ->orderBy('tanggal_visit')
+            ->orderBy('id')
+            ->first();
+
+        if ($visit) {
+            throw PlanVisitRuleException::forVisit($visit);
+        }
+    }
+
+    private function activationTime(PlanVisit $plan): Carbon
+    {
+        $now = $plan->freshTimestamp();
+        $lock = PlanVisitWeeklyCutoff::lockAt($plan->period_start ?? $now);
+
+        // Timestamps store whole seconds. Preserve a post-cutoff activation
+        // within the cutoff second as late even after the fractional part is lost.
+        return $now->gt($lock) && $now->isSameSecond($lock) ? $lock->addSecond() : $now;
     }
 
     /** Whether the plan moves to another (sales, target, ISO week). */

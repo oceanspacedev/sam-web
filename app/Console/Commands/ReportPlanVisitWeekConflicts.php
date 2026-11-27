@@ -8,9 +8,8 @@ use Illuminate\Support\Facades\DB;
 
 /**
  * Read-only: active plans that break "one plan per sales, target and ISO week".
- * New writes cannot break it; these are rows from before the rule. They are
- * kept as they are: the weekly report counts unique dealers, so they do not
- * change its numbers, and moving or restoring one applies the rule again.
+ * The weekly report counts unique dealers even when legacy duplicates exist.
+ * Moving or restoring a plan applies the rule again.
  */
 class ReportPlanVisitWeekConflicts extends Command
 {

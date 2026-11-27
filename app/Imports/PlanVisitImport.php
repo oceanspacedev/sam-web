@@ -732,11 +732,6 @@ class PlanVisitImport implements OnEachRow, ShouldQueue, WithChunkReading, WithE
         }
     }
 
-    /**
-     * Each chunk is one database transaction that holds the row lock of every
-     * sales it writes until it commits; small chunks keep check-ins and app
-     * plan writes of those sales from waiting long.
-     */
     public function chunkSize(): int
     {
         return 100;

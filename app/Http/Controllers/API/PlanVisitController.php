@@ -22,6 +22,7 @@ use Illuminate\Database\Eloquent\Relations\MorphTo;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
 
@@ -531,12 +532,6 @@ class PlanVisitController extends Controller
             }
         }
 
-        if ($scheduleScope === 'weekly') {
-            $this->assertWeeklyPeriodIsOpen($periodStart);
-        } else {
-            $this->assertDailyDateIsAllowed($target, $periodStart);
-        }
-
         $schedulePayload = PlanVisit::schedulePayload($periodStart, $scheduleScope);
 
         // The sales plans for themself: the app is the only API client that creates plans.
@@ -549,7 +544,18 @@ class PlanVisitController extends Controller
         ]);
 
         try {
-            $addPlan = PlanVisit::createOrRestoreForPeriod($attributes);
+            $addPlan = DB::transaction(function () use ($user, $attributes, $scheduleScope, $periodStart, $target): PlanVisit {
+                // Check-in locks the same row before reading or writing visits.
+                User::query()->whereKey($user->id)->lockForUpdate()->firstOrFail();
+
+                if ($scheduleScope === 'weekly') {
+                    $this->assertWeeklyPeriodIsOpen($periodStart);
+                } else {
+                    $this->assertDailyDateIsAllowed($target, $periodStart);
+                }
+
+                return PlanVisit::createOrRestoreForPeriod($attributes);
+            });
         } catch (PlanVisitRuleException $exception) {
             Log::channel('planvisit')->warning('Plan visit add refused by a weekly rule', [
                 'user_id' => $user->id,

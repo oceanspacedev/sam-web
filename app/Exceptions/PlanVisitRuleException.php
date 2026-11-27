@@ -4,6 +4,8 @@ namespace App\Exceptions;
 
 use App\Models\PlanVisit;
 use App\Models\Register;
+use App\Models\Visit;
+use App\Support\PlanVisitWeeklyCutoff;
 use Carbon\Carbon;
 use Illuminate\Validation\ValidationException;
 
@@ -11,41 +13,78 @@ use Illuminate\Validation\ValidationException;
  * A plan visit refused by a weekly rule. The message (under `period_start`) is
  * ready to show; API clients branch on reason() and read toApiData().
  */
-abstract class PlanVisitRuleException extends ValidationException
+final class PlanVisitRuleException extends ValidationException
 {
-    protected const DAYS = [1 => 'Senin', 2 => 'Selasa', 3 => 'Rabu', 4 => 'Kamis', 5 => 'Jumat', 6 => 'Sabtu', 7 => 'Minggu'];
+    private const DAYS = [1 => 'Senin', 2 => 'Selasa', 3 => 'Rabu', 4 => 'Kamis', 5 => 'Jumat', 6 => 'Sabtu', 7 => 'Minggu'];
 
-    protected const MONTHS = [
+    private const MONTHS = [
         1 => 'Jan', 2 => 'Feb', 3 => 'Mar', 4 => 'Apr', 5 => 'Mei', 6 => 'Jun',
         7 => 'Jul', 8 => 'Agu', 9 => 'Sep', 10 => 'Okt', 11 => 'Nov', 12 => 'Des',
     ];
 
-    abstract public function reason(): string;
+    private array $apiData;
 
-    /**
-     * @return array<string, mixed> `reason` plus details about what blocked the plan
-     */
-    abstract public function toApiData(): array;
-
-    protected static function make(string $message): static
+    public function reason(): string
     {
-        return static::withMessages(['period_start' => $message]);
+        return $this->apiData['reason'];
+    }
+
+    public function toApiData(): array
+    {
+        return $this->apiData;
+    }
+
+    private static function forReason(string $reason, string $message, array $details): self
+    {
+        $exception = self::withMessages(['period_start' => $message]);
+        $exception->apiData = ['reason' => $reason, ...$details];
+
+        return $exception;
+    }
+
+    public static function forExisting(PlanVisit $plan): self
+    {
+        $message = self::targetLabel((string) $plan->visitable_type)
+            .' sudah punya plan di minggu ini ('.self::describe($plan).').';
+
+        return self::forReason('plan_week_conflict', $message, ['existing_plan' => self::planData($plan)]);
+    }
+
+    public static function forVisit(Visit $visit): self
+    {
+        $date = Carbon::parse($visit->tanggal_visit);
+        $message = self::targetLabel((string) $visit->visitable_type)
+            .' sudah dikunjungi minggu ini ('.self::dayLabel($date).'), plan tidak bisa dibuat.';
+
+        return self::forReason('visited_this_week', $message, [
+            'visit' => ['id' => (int) $visit->id, 'tanggal_visit' => $date->toDateString()],
+        ]);
+    }
+
+    public static function forLockedWeek(Carbon $periodStart): self
+    {
+        $message = 'Plan minggu '.self::weekLabel($periodStart).' sudah terkunci sejak '.PlanVisitWeeklyCutoff::label()
+            .' dan tidak bisa dipindah ke minggu, outlet, atau sales lain. Hapus plan ini lalu buat plan baru.';
+
+        return self::forReason('plan_week_locked', $message, [
+            'locked_at' => PlanVisitWeeklyCutoff::lockAt($periodStart)->toIso8601String(),
+        ]);
     }
 
     /** "Outlet ini" or "LEAD/NOO ini". */
-    protected static function targetLabel(string $visitableType): string
+    private static function targetLabel(string $visitableType): string
     {
         return $visitableType === Register::class ? 'LEAD/NOO ini' : 'Outlet ini';
     }
 
     /** "Selasa 24 Nov" */
-    protected static function dayLabel(Carbon $date): string
+    private static function dayLabel(Carbon $date): string
     {
         return self::DAYS[$date->dayOfWeekIso].' '.$date->day.' '.self::MONTHS[$date->month];
     }
 
     /** "23 – 29 Nov" or "30 Nov – 6 Des" for the ISO week of $date. */
-    protected static function weekLabel(Carbon $date): string
+    private static function weekLabel(Carbon $date): string
     {
         $start = $date->copy()->startOfDay()->startOfWeek(Carbon::MONDAY);
         $end = $start->copy()->addDays(6);
@@ -55,17 +94,17 @@ abstract class PlanVisitRuleException extends ValidationException
     }
 
     /** "harian Selasa 24 Nov" or "mingguan 23 – 29 Nov". */
-    public static function describe(PlanVisit $plan): string
+    private static function describe(PlanVisit $plan): string
     {
         $start = Carbon::parse($plan->period_start);
 
-        return $plan->isWeekly() ? 'mingguan '.static::weekLabel($start) : 'harian '.static::dayLabel($start);
+        return $plan->isWeekly() ? 'mingguan '.self::weekLabel($start) : 'harian '.self::dayLabel($start);
     }
 
     /**
      * @return array{id: int, schedule_scope: string, period_start: string, period_end: string|null}
      */
-    protected static function planData(PlanVisit $plan): array
+    private static function planData(PlanVisit $plan): array
     {
         return [
             'id' => (int) $plan->id,

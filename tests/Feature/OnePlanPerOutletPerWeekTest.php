@@ -1,6 +1,6 @@
 <?php
 
-use App\Exceptions\PlanVisitWeekConflictException;
+use App\Exceptions\PlanVisitRuleException;
 use App\Filament\Resources\PlanVisits\Pages\CreatePlanVisit as CreatePlanVisitPage;
 use App\Filament\Resources\PlanVisits\Pages\EditPlanVisit as EditPlanVisitPage;
 use App\Imports\PlanVisitImport;
@@ -186,9 +186,9 @@ test('the week runs Monday to Sunday: Sunday and the next Monday are different w
     oneWeekPlan($sales, $outlet, '2026-11-30'); // Monday, next week
 
     expect(fn () => oneWeekPlan($sales, $outlet, '2026-11-23'))
-        ->toThrow(PlanVisitWeekConflictException::class, 'Outlet ini sudah punya plan di minggu ini (harian Minggu 29 Nov).');
+        ->toThrow(PlanVisitRuleException::class, 'Outlet ini sudah punya plan di minggu ini (harian Minggu 29 Nov).');
     expect(fn () => oneWeekPlan($sales, $outlet, '2026-12-06'))
-        ->toThrow(PlanVisitWeekConflictException::class, '(harian Senin 30 Nov)');
+        ->toThrow(PlanVisitRuleException::class, '(harian Senin 30 Nov)');
 });
 
 test('ISO week 53 spans the new year', function () {
@@ -197,9 +197,9 @@ test('ISO week 53 spans the new year', function () {
     oneWeekPlan($sales, $outlet, '2026-12-31'); // Thursday, ISO 2026-W53
 
     expect(fn () => oneWeekPlan($sales, $outlet, '2027-01-03'))
-        ->toThrow(PlanVisitWeekConflictException::class, '(harian Kamis 31 Des)');
+        ->toThrow(PlanVisitRuleException::class, '(harian Kamis 31 Des)');
     expect(fn () => oneWeekPlan($sales, $outlet, '2026-12-28', 'weekly'))
-        ->toThrow(PlanVisitWeekConflictException::class);
+        ->toThrow(PlanVisitRuleException::class);
 
     oneWeekPlan($sales, $outlet, '2027-01-04'); // Monday, ISO 2027-W01
 
@@ -212,7 +212,7 @@ test('the week message names a weekly plan across months', function () {
     oneWeekPlan($sales, $outlet, '2026-11-30', 'weekly');
 
     expect(fn () => oneWeekPlan($sales, $outlet, '2026-12-02'))
-        ->toThrow(PlanVisitWeekConflictException::class, 'Outlet ini sudah punya plan di minggu ini (mingguan 30 Nov – 6 Des).');
+        ->toThrow(PlanVisitRuleException::class, 'Outlet ini sudah punya plan di minggu ini (mingguan 30 Nov – 6 Des).');
 });
 
 test('bulk refuses only the outlets already planned that week, with the reason', function () {
@@ -259,9 +259,9 @@ test('a soft-deleted plan does not hold the week, but restoring it respects the 
 
     // Re-creating Tuesday would restore the trashed row: refused.
     expect(fn () => oneWeekPlan($sales, $outlet, '2026-11-24'))
-        ->toThrow(PlanVisitWeekConflictException::class, '(harian Kamis 26 Nov)');
+        ->toThrow(PlanVisitRuleException::class, '(harian Kamis 26 Nov)');
     expect(fn () => PlanVisit::withTrashed()->findOrFail($tuesday->id)->restore())
-        ->toThrow(PlanVisitWeekConflictException::class);
+        ->toThrow(PlanVisitRuleException::class);
     expect(PlanVisit::withTrashed()->findOrFail($tuesday->id)->trashed())->toBeTrue();
 
     // The app restores through the same path.
@@ -286,7 +286,7 @@ test('import upsert refuses to restore a soft-deleted plan into a taken week', f
         'user_id' => $sales->id,
         'visitable_type' => Outlet::class,
         'visitable_id' => $outlet->id,
-    ])))->toThrow(PlanVisitWeekConflictException::class);
+    ])))->toThrow(PlanVisitRuleException::class);
 
     expect(PlanVisit::withTrashed()->findOrFail($tuesday->id)->trashed())->toBeTrue();
 });
@@ -301,10 +301,10 @@ test('moving, re-targeting or re-assigning a plan into a taken week is refused',
     oneWeekPlan($otherSales, $outlet, '2026-11-25');
     $otherSalesPlan = PlanVisit::query()->where('user_id', $otherSales->id)->firstOrFail();
 
-    expect(fn () => $nextWeek->update(['tanggal_visit' => '2026-11-27']))->toThrow(PlanVisitWeekConflictException::class);
+    expect(fn () => $nextWeek->update(['tanggal_visit' => '2026-11-27']))->toThrow(PlanVisitRuleException::class);
     expect(fn () => $nextWeek->fresh()->update(['tanggal_visit' => '2026-11-30', 'schedule_scope' => 'weekly']))->not->toThrow(Exception::class);
-    expect(fn () => $otherTarget->update(['visitable_id' => $outlet->id]))->toThrow(PlanVisitWeekConflictException::class);
-    expect(fn () => $otherSalesPlan->update(['user_id' => $sales->id]))->toThrow(PlanVisitWeekConflictException::class);
+    expect(fn () => $otherTarget->update(['visitable_id' => $outlet->id]))->toThrow(PlanVisitRuleException::class);
+    expect(fn () => $otherSalesPlan->update(['user_id' => $sales->id]))->toThrow(PlanVisitRuleException::class);
 
     // Changing the scope of the week's only plan keeps it in the same week.
     $tuesday = PlanVisit::query()->where('visitable_id', $outlet->id)->whereDate('period_start', '2026-11-24')->firstOrFail();
@@ -320,38 +320,11 @@ test('inside an import-like transaction a refused row rolls back alone and the n
 
     DB::transaction(function () use ($sales, $outlet, $other): void {
         oneWeekPlan($sales, $outlet, '2026-11-24');
-        expect(fn () => oneWeekPlan($sales, $outlet, '2026-11-26'))->toThrow(PlanVisitWeekConflictException::class);
+        expect(fn () => oneWeekPlan($sales, $outlet, '2026-11-26'))->toThrow(PlanVisitRuleException::class);
         oneWeekPlan($sales, $other, '2026-11-26');
     });
 
     expect(PlanVisit::query()->orderBy('id')->pluck('visitable_id')->all())->toBe([$outlet->id, $other->id]);
-});
-
-test('inside an import chunk a lock timeout or deadlock fails the chunk as a unit, not as a row error', function () {
-    ['sales' => $sales, 'outlet' => $outlet, 'division' => $division] = oneWeekFixture();
-
-    // The test transaction plays the import chunk's transaction.
-    $timeout = new \Illuminate\Database\QueryException('mysql', 'select 1', [], new PDOException('SQLSTATE[HY000]: General error: 1205 Lock wait timeout exceeded; try restarting transaction'));
-    $timeout->errorInfo = ['HY000', 1205, 'Lock wait timeout exceeded; try restarting transaction'];
-    PlanVisit::creating(function () use ($timeout): void {
-        throw $timeout;
-    });
-
-    $import = new PlanVisitImport(null, 'weekly');
-    $row = Mockery::mock(Row::class);
-    $row->shouldReceive('getIndex')->andReturn(2);
-    $row->shouldReceive('toArray')->andReturn([
-        'username' => $sales->username,
-        'kode_outlet' => $outlet->kode_outlet,
-        'divisi' => $division->name,
-        'schedule_week' => '48',
-        'schedule_year' => '2026',
-    ]);
-
-    expect(fn () => $import->onRow($row))->toThrow(\Illuminate\Database\DeadlockException::class);
-
-    $summary = (fn () => $this->getSummary())->call($import);
-    expect($summary['error_total'])->toBe(0);
 });
 
 // --- Admin web and import ----------------------------------------------
@@ -584,55 +557,6 @@ test('two PLANNED visits validated before either was saved: only the first keeps
         ->and($plan->fresh()->realized_visit_id)->toBe($tuesday->id);
 });
 
-test('a plan copy loaded before another request moved or re-targeted it cannot be saved', function () {
-    ['sales' => $sales, 'outlet' => $outlet, 'other' => $other] = oneWeekFixture();
-    oneWeekPlan($sales, $other, '2026-12-01');
-    $plan = oneWeekPlan($sales, $outlet, '2026-11-24');
-
-    $copyA = PlanVisit::findOrFail($plan->id);
-    $copyB = PlanVisit::findOrFail($plan->id);
-
-    // B re-targets to an outlet already planned next week; A then moves its old copy to next week.
-    $copyB->update(['visitable_id' => $other->id]);
-
-    expect(fn () => $copyA->update(['tanggal_visit' => '2026-12-03']))
-        ->toThrow(\App\Exceptions\PlanVisitStaleException::class, 'Data ini baru saja diubah di tempat lain. Muat ulang halaman lalu coba lagi.');
-
-    expect(PlanVisit::query()->where('visitable_id', $other->id)->count())->toBe(2) // B's re-target in this week + next week's
-        ->and(PlanVisit::query()->where('visitable_id', $other->id)->whereDate('period_start', '>=', '2026-11-30')->count())->toBe(1);
-
-    // A freshly loaded copy saves normally.
-    PlanVisit::findOrFail($plan->id)->update(['tanggal_visit' => '2026-11-26']);
-    expect(PlanVisit::findOrFail($plan->id)->period_start->toDateString())->toBe('2026-11-26');
-});
-
-test('a visit copy loaded before another request moved it cannot be saved', function () {
-    ['sales' => $sales, 'outlet' => $outlet, 'other' => $other] = oneWeekFixture();
-    $visit = oneWeekVisit($sales, $outlet, '2026-11-24');
-
-    $copyA = Visit::findOrFail($visit->id);
-    Visit::findOrFail($visit->id)->update(['visitable_id' => $other->id]);
-
-    expect(fn () => $copyA->update(['tanggal_visit' => '2026-11-25']))
-        ->toThrow(\App\Exceptions\PlanVisitStaleException::class);
-    expect(Visit::findOrFail($visit->id)->tanggal_visit->toDateString())->toBe('2026-11-24');
-});
-
-test('the admin edit form shows a stale-record error when the plan changed meanwhile', function () {
-    ['sales' => $sales, 'outlet' => $outlet, 'other' => $other] = oneWeekFixture();
-    $this->actingAs(oneWeekAdmin());
-    $plan = oneWeekPlan($sales, $outlet, '2026-12-01');
-
-    $page = Livewire::test(EditPlanVisitPage::class, ['record' => $plan->getRouteKey()]);
-    PlanVisit::findOrFail($plan->id)->update(['visitable_id' => $other->id]);
-
-    $page->fillForm(['schedule_scope' => 'daily', 'tanggal_visit' => '2026-12-03'])
-        ->call('save')
-        ->assertHasFormErrors(['tanggal_visit' => 'Data ini baru saja diubah di tempat lain. Muat ulang halaman lalu coba lagi.']);
-
-    expect(PlanVisit::findOrFail($plan->id)->period_start->toDateString())->toBe('2026-12-01');
-});
-
 // --- Existing data -------------------------------------------------------
 
 test('duplicates from before the rule are kept, counted by the command, and moving one applies the rule', function () {
@@ -665,7 +589,7 @@ test('duplicates from before the rule are kept, counted by the command, and movi
     // Other edits of an old duplicate are fine; moving it applies the rule.
     PlanVisit::findOrFail($tuesday)->update(['realized_at' => now()]);
     expect(fn () => PlanVisit::findOrFail($tuesday)->update(['tanggal_visit' => '2026-11-27']))
-        ->toThrow(PlanVisitWeekConflictException::class);
+        ->toThrow(PlanVisitRuleException::class);
     expect(fn () => PlanVisit::findOrFail($weekly)->update(['user_id' => User::factory()->create()->id]))->not->toThrow(Exception::class);
     expect(PlanVisit::query()->count())->toBe(4);
 });

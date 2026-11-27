@@ -5,7 +5,6 @@ use App\Models\Role;
 use App\Models\User;
 use App\Models\Visit;
 use Illuminate\Http\UploadedFile;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 
@@ -116,33 +115,24 @@ it('demotes duplicate PLANNED visits that no plan points to', function () {
         ->and($secondOrphan->fresh()->tipe_visit)->toBe('EXTRACALL');
 });
 
-it('does not run a second check-in of the same user while one is in progress', function () {
+it('rejects a second check-in after the first succeeds', function () {
     Storage::fake('public');
     Storage::fake('s3');
     $this->withoutMiddleware(\App\Http\Middleware\RateLimitUploads::class);
-    config(['plan_visit.checkin_lock_wait_seconds' => 0]);
 
     $user = User::factory()->create([
         'role_id' => Role::factory()->create(['can_access_web' => true, 'organizational_scope_level' => 'all'])->id,
     ]);
     $outlet = Outlet::factory()->create();
+    $checkin = fn () => $this->actingAs($user, 'sanctum')->postJson('/api/visit/checkin', [
+        'outlet_id' => $outlet->id,
+        'latlong_in' => '-6.2000,106.8166',
+        'tipe_visit' => 'EXTRACALL',
+        'picture_visit' => UploadedFile::fake()->image('checkin.jpg', 800, 600),
+    ]);
 
-    $inFlight = Cache::lock('visit-checkin:'.$user->id, 60);
-    expect($inFlight->get())->toBeTrue();
-
-    $this->actingAs($user, 'sanctum')
-        ->post('/api/visit/checkin', [
-            'outlet_id' => $outlet->id,
-            'latlong_in' => '-6.2000,106.8166',
-            'tipe_visit' => 'EXTRACALL',
-            'picture_visit' => UploadedFile::fake()->image('checkin.jpg', 800, 600),
-        ], ['Accept' => 'application/json'])
-        ->assertStatus(400)
-        ->assertJsonPath('meta.message', 'Check-in sebelumnya masih diproses. Coba lagi sebentar.');
-
-    expect(Visit::where('user_id', $user->id)->count())->toBe(0);
-
-    $inFlight->release();
+    $checkin()->assertOk();
+    $checkin()->assertStatus(400)->assertJsonPath('data.active_visit_id', Visit::query()->sole()->id);
 });
 
 it('does not count a same-day PLANNED visit as free period for a second visit', function () {

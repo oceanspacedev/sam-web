@@ -33,7 +33,7 @@ class PlanVisitMatcher
         $weekStart = $visitDate->copy()->startOfWeek(Carbon::MONDAY)->toDateString();
         $weekEnd = $visitDate->copy()->startOfWeek(Carbon::MONDAY)->addDays(6)->toDateString();
 
-        return PlanVisitWriteLock::current(PlanVisit::query())
+        return PlanVisit::query()
             ->where('user_id', $userId)
             ->where('visitable_type', $visitableType)
             ->where('visitable_id', $visitableId)
@@ -126,7 +126,7 @@ class PlanVisitMatcher
             ? Carbon::parse($visit->check_out_time)
             : ($visit->check_in_time ? Carbon::parse($visit->check_in_time) : now());
 
-        $periodKeyPlans = PlanVisitWriteLock::current(PlanVisit::query())
+        $periodKeyPlans = PlanVisit::query()
             ->where('user_id', $primary->user_id)
             ->where('visitable_type', $primary->visitable_type)
             ->where('visitable_id', $primary->visitable_id)
@@ -157,7 +157,7 @@ class PlanVisitMatcher
         $weekStartString = $weekStart->toDateString();
         $weekEndString = $weekStart->copy()->addDays(6)->toDateString();
 
-        $realizedInWeek = PlanVisitWriteLock::current(PlanVisit::query())
+        $realizedInWeek = PlanVisit::query()
             ->where('user_id', $plan->user_id)
             ->where('visitable_type', $plan->visitable_type)
             ->where('visitable_id', $plan->visitable_id)
@@ -173,7 +173,7 @@ class PlanVisitMatcher
             return true;
         }
 
-        return PlanVisitWriteLock::current(Visit::query())
+        return Visit::query()
             ->where('user_id', $plan->user_id)
             ->where('visitable_type', $plan->visitable_type)
             ->where('visitable_id', $plan->visitable_id)

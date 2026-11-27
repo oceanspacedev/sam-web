@@ -389,7 +389,7 @@ class PlanVisitWeeklyReport
             ->where('plan_visits.period_start', '<', $end)
             ->whereIn('plan_visits.user_id', $userIds);
 
-        if ($week->lockHasPassed()) {
+        if ($week->isLocked()) {
             $lock = $week->lockAt()->format('Y-m-d H:i:s');
 
             $query

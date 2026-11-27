@@ -5,7 +5,6 @@ namespace App\Observers;
 use App\Models\PlanVisit;
 use App\Models\Visit;
 use App\Support\PlanVisitMatcher;
-use App\Support\PlanVisitWriteLock;
 use Carbon\Carbon;
 
 class VisitObserver
@@ -20,9 +19,9 @@ class VisitObserver
     }
 
     /**
-     * Runs under the sales' lock (Visit::save). The visit takes an open plan of
+     * The visit takes an open plan of
      * its week, or a PLANNED label is not backed and becomes EXTRACALL: two
-     * requests that both validated PLANNED before the lock cannot both keep it.
+     * requests that both validated PLANNED before either was saved cannot both keep it.
      */
     public function created(Visit $visit): void
     {
@@ -86,7 +85,7 @@ class VisitObserver
         // A visit realizes one plan period. Saving it again (check-out, an
         // edit) must not let it take a second plan, e.g. tomorrow's daily
         // plan through the ±1 day window.
-        if (PlanVisitWriteLock::current(PlanVisit::query())->where('realized_visit_id', $visit->id)->exists()) {
+        if (PlanVisit::query()->where('realized_visit_id', $visit->id)->exists()) {
             return;
         }
 

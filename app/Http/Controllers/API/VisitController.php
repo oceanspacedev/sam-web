@@ -5,7 +5,6 @@ namespace App\Http\Controllers\API;
 use App\Exceptions\Api\BadRequestException;
 use App\Exceptions\Api\ResourceNotFoundException;
 use App\Exceptions\Api\UnauthorizedException;
-use App\Exceptions\PlanVisitBusyException;
 use App\Http\Controllers\API\Traits\HasMediaUpload;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\API\CheckinVisitRequest;
@@ -14,18 +13,16 @@ use App\Http\Resources\Visit\VisitCompactResource;
 use App\Http\Resources\Visit\VisitResource;
 use App\Models\Outlet;
 use App\Models\Register;
+use App\Models\User;
 use App\Models\Visit;
 use App\Services\FileUploadService;
 use App\Services\SystemSettingResolver;
 use App\Support\PlanVisitMatcher;
-use App\Support\PlanVisitWriteLock;
 use Carbon\Carbon;
-use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\MorphTo;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
@@ -374,22 +371,7 @@ class VisitController extends Controller
         ]);
     }
 
-    /**
-     * Check-ins of one user run one at a time: a double submit used to pass
-     * the "active visit" and "already visited today" checks twice and create
-     * two visits in the same second.
-     */
     public function checkin(CheckinVisitRequest $request)
-    {
-        try {
-            return Cache::lock('visit-checkin:'.Auth::id(), 60)
-                ->block((int) config('plan_visit.checkin_lock_wait_seconds', 10), fn () => $this->performCheckin($request));
-        } catch (LockTimeoutException) {
-            throw new BadRequestException('Check-in sebelumnya masih diproses. Coba lagi sebentar.');
-        }
-    }
-
-    protected function performCheckin(CheckinVisitRequest $request)
     {
         $temporaryFiles = [];
         $mediaQueue = [];
@@ -443,11 +425,7 @@ class VisitController extends Controller
             $imageName = date('Y-m-d').'-'.$user->username.'-IN-'.Carbon::now()->getPreciseTimestamp(3).'.'.$ext;
 
             // FileUploadService throws RuntimeException on error, Handler will catch it
-            $temporaryPath = $this->fileUpload->storeTemporary(
-                $request->file('picture_visit'),
-                'tmp',
-                ['filename' => $imageName]
-            );
+            $temporaryPath = $this->fileUpload->storeTemporary($request->file('picture_visit'), 'tmp');
             $temporaryFiles[] = $temporaryPath;
             $mediaQueue[] = [
                 'field' => 'picture_visit_in',
@@ -456,76 +434,70 @@ class VisitController extends Controller
                 'filename' => $imageName,
             ];
 
-            // Every check that depends on this sales' visits and plans, and the insert,
-            // run under the sales' row lock (the same one plan writes take), so they
-            // read committed data and two check-ins cannot both pass them. The cache
-            // lock in checkin() only spares duplicate uploads; correctness does not
-            // depend on it.
-            try {
-                $visit = PlanVisitWriteLock::forUser((int) $user->id, DB::connection(), function () use ($request, $user, $target, $visitableType, $temporaryPath): Visit {
-                    $activeVisit = Visit::where('user_id', $user->id)
-                        ->whereNull('check_out_time')
-                        ->tap(fn (Builder $query) => $this->whereDayRange($query, 'tanggal_visit', today()))
-                        ->first();
+            $visit = DB::transaction(function () use ($request, $user, $target, $visitableType, $temporaryPath): Visit {
+                // Plan creation locks the same row before checking the ISO week.
+                User::query()->whereKey($user->id)->lockForUpdate()->firstOrFail();
 
-                    if ($activeVisit) {
-                        $name = $activeVisit->visitable->nama_outlet ?? $activeVisit->visitable->kode_outlet ?? 'target';
-                        throw (new BadRequestException(
-                            "Belum check out dari {$name}"
-                        ))->withData(['active_visit_id' => $activeVisit->id]);
-                    }
+                $activeVisit = Visit::where('user_id', $user->id)
+                    ->whereNull('check_out_time')
+                    ->tap(fn (Builder $query) => $this->whereDayRange($query, 'tanggal_visit', today()))
+                    ->first();
 
-                    if ($target instanceof Register && strtoupper((string) $target->type) === 'LEAD') {
-                        $this->enforceLeadVisitLimit($user, $target);
-                    }
+                if ($activeVisit) {
+                    $name = $activeVisit->visitable->nama_outlet ?? $activeVisit->visitable->kode_outlet ?? 'target';
+                    throw (new BadRequestException(
+                        "Belum check out dari {$name}"
+                    ))->withData(['active_visit_id' => $activeVisit->id]);
+                }
 
-                    $tipeVisit = $request->tipe_visit;
+                if ($target instanceof Register && strtoupper((string) $target->type) === 'LEAD') {
+                    $this->enforceLeadVisitLimit($user, $target);
+                }
 
-                    $hasPlannedTarget = PlanVisitMatcher::shouldMarkPlanned(
-                        (int) $user->id,
-                        $visitableType,
-                        (int) $target->id,
-                        today(),
-                    );
+                $tipeVisit = $request->tipe_visit;
 
-                    if ($hasPlannedTarget) {
-                        $tipeVisit = 'PLANNED';
-                    } elseif ($tipeVisit === 'PLANNED') {
-                        $tipeVisit = 'EXTRACALL';
-                    }
+                $hasPlannedTarget = PlanVisitMatcher::shouldMarkPlanned(
+                    (int) $user->id,
+                    $visitableType,
+                    (int) $target->id,
+                    today(),
+                );
 
-                    // Check max visit per day (for both outlet and register)
-                    $this->enforceMaxVisitPerDay($user, $target);
+                if ($hasPlannedTarget) {
+                    $tipeVisit = 'PLANNED';
+                } elseif ($tipeVisit === 'PLANNED') {
+                    $tipeVisit = 'EXTRACALL';
+                }
 
-                    // Check duplicate visit
-                    $existingVisit = Visit::where('user_id', $user->id)
-                        ->where('visitable_type', $visitableType)
-                        ->where('visitable_id', $target->id)
-                        ->tap(fn (Builder $query) => $this->whereDayRange($query, 'tanggal_visit', today()))
-                        ->first();
+                // Check max visit per day (for both outlet and register)
+                $this->enforceMaxVisitPerDay($user, $target);
 
-                    if ($existingVisit) {
-                        $name = $target->nama_outlet ?? $target->kode_outlet ?? 'target';
-                        throw (new BadRequestException(
-                            "Anda sudah pernah visit ke {$name} hari ini"
-                        ))->withData(['existing_visit_id' => $existingVisit->id]);
-                    }
+                // Check duplicate visit
+                $existingVisit = Visit::where('user_id', $user->id)
+                    ->where('visitable_type', $visitableType)
+                    ->where('visitable_id', $target->id)
+                    ->tap(fn (Builder $query) => $this->whereDayRange($query, 'tanggal_visit', today()))
+                    ->first();
 
-                    // Create visit with polymorphic fields
-                    return Visit::create([
-                        'tanggal_visit' => today(),
-                        'user_id' => $user->id,
-                        'visitable_type' => $visitableType,
-                        'visitable_id' => $target->id,
-                        'tipe_visit' => $tipeVisit,
-                        'latlong_in' => $request->latlong_in,
-                        'check_in_time' => now(),
-                        'picture_visit_in' => $temporaryPath,
-                    ]);
-                });
-            } catch (PlanVisitBusyException) {
-                throw new BadRequestException('Check-in sebelumnya masih diproses. Coba lagi sebentar.');
-            }
+                if ($existingVisit) {
+                    $name = $target->nama_outlet ?? $target->kode_outlet ?? 'target';
+                    throw (new BadRequestException(
+                        "Anda sudah pernah visit ke {$name} hari ini"
+                    ))->withData(['existing_visit_id' => $existingVisit->id]);
+                }
+
+                // Create visit with polymorphic fields
+                return Visit::create([
+                    'tanggal_visit' => today(),
+                    'user_id' => $user->id,
+                    'visitable_type' => $visitableType,
+                    'visitable_id' => $target->id,
+                    'tipe_visit' => $tipeVisit,
+                    'latlong_in' => $request->latlong_in,
+                    'check_in_time' => now(),
+                    'picture_visit_in' => $temporaryPath,
+                ]);
+            });
 
             // Process media
             if ($mediaQueue !== []) {

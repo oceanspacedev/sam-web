@@ -13,6 +13,8 @@ use App\Models\Register;
 use App\Models\Role;
 use App\Models\User;
 use App\Models\Visit;
+use App\Support\PlanVisitWeeklyCutoff;
+use Carbon\Carbon;
 use Spatie\Permission\PermissionRegistrar;
 
 /**
@@ -94,14 +96,29 @@ trait BuildsPlanVisitReportData
         return Outlet::factory()->create($attributes + ($org ?? $this->reportHierarchy()));
     }
 
+    /**
+     * A plan made in time: when its week's lock has already passed, it is
+     * created just before the lock, so a locked week still counts it.
+     */
     protected function planFor(User $sales, Outlet|Register $target, string $date, string $scope = 'daily'): PlanVisit
     {
-        return PlanVisit::create([
-            'user_id' => $sales->id,
-            'visitable_type' => $target::class,
-            'visitable_id' => $target->id,
-            ...PlanVisit::schedulePayload($date, $scope),
-        ]);
+        $now = Carbon::now();
+        $lock = PlanVisitWeeklyCutoff::lockAt(Carbon::parse($date));
+
+        if ($now->gt($lock)) {
+            Carbon::setTestNow($lock->copy()->subHour());
+        }
+
+        try {
+            return PlanVisit::create([
+                'user_id' => $sales->id,
+                'visitable_type' => $target::class,
+                'visitable_id' => $target->id,
+                ...PlanVisit::schedulePayload($date, $scope),
+            ]);
+        } finally {
+            Carbon::setTestNow($now);
+        }
     }
 
     /**

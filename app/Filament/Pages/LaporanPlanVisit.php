@@ -92,7 +92,8 @@ class LaporanPlanVisit extends Page
     {
         $report = $this->report();
 
-        return $report['week']['label'].' · '.$report['summary']['sales_count'].' sales';
+        return $report['week']['label'].' · '.$report['summary']['sales_count'].' sales · '
+            .($report['week']['locked'] ? 'Final' : 'Sementara');
     }
 
     public function exportExcel(): BinaryFileResponse
@@ -119,6 +120,7 @@ class LaporanPlanVisit extends Page
     {
         return [
             'report' => $this->report(),
+            'lockLabel' => $this->selectedWeek()->lockLabel(),
             'weekOptions' => $this->weekOptions(),
             'yearOptions' => $this->yearOptions(),
             'clusterOptions' => $this->clusterOptions(),

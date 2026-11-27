@@ -223,3 +223,91 @@ test('the check-in checks run under the sales lock: a check-in waits for an unco
     $checkin()->assertStatus(400)->assertJsonPath('meta.message', 'Belum check out dari TOKO PERTAMA');
     expect(Visit::query()->count())->toBe(1);
 });
+
+test('an import transaction with an older snapshot still sees a visit committed by another connection', function (): void {
+    DB::beginTransaction();
+    User::query()->whereKey($this->sales->id)->first();
+
+    // B: a check-in commits a visit for Tuesday.
+    DB::connection('second')->table('visits')->insert([
+        'user_id' => $this->sales->id,
+        'visitable_type' => Outlet::class,
+        'visitable_id' => $this->outlet->id,
+        'tanggal_visit' => '2026-11-24',
+        'tipe_visit' => 'EXTRACALL',
+        'check_in_time' => '2026-11-24 10:00:00',
+        'latlong_in' => '0,0',
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+
+    expect(Visit::query()->count())->toBe(0); // A's snapshot
+
+    expect(fn () => PlanVisit::createOrRestoreForPeriod([
+        'user_id' => $this->sales->id,
+        'visitable_type' => Outlet::class,
+        'visitable_id' => $this->outlet->id,
+        ...PlanVisit::schedulePayload('2026-11-26'),
+    ]))->toThrow(\App\Exceptions\PlanVisitAlreadyVisitedException::class, '(Selasa 24 Nov)');
+
+    DB::commit();
+
+    expect(PlanVisit::query()->count())->toBe(0);
+});
+
+test('a plan write waits until an uncommitted visit of the sales commits', function (): void {
+    // A: a visit (check-in or admin web) in an open transaction.
+    DB::beginTransaction();
+    (new Visit)->forceFill([
+        'user_id' => $this->sales->id,
+        'visitable_type' => Outlet::class,
+        'visitable_id' => $this->outlet->id,
+        'tanggal_visit' => '2026-11-24',
+        'tipe_visit' => 'EXTRACALL',
+        'check_in_time' => '2026-11-24 10:00:00',
+        'latlong_in' => '0,0',
+    ])->save();
+
+    // B: an import or the app plans that outlet for the same week; it must wait for the visit.
+    expect(fn () => (new PlanVisit)->setConnection('second')->forceFill([
+        'user_id' => $this->sales->id,
+        'visitable_type' => Outlet::class,
+        'visitable_id' => $this->outlet->id,
+        ...PlanVisit::schedulePayload('2026-11-26'),
+    ])->save())->toThrow(PlanVisitBusyException::class);
+
+    DB::commit();
+
+    expect(PlanVisit::query()->count())->toBe(0);
+});
+
+test('an import that commits after the lock cannot change the final P of that week', function (): void {
+    $week = \App\Support\PlanVisitReportWeek::fromIso(2026, 48); // lock: Wed 25 Nov 17:00
+
+    // A: the import chunk writes the plan at 16:59:59 and is still open at the lock.
+    \Carbon\Carbon::setTestNow('2026-11-25 16:59:59');
+    DB::beginTransaction();
+    PlanVisit::createOrRestoreForPeriod([
+        'user_id' => $this->sales->id,
+        'visitable_type' => Outlet::class,
+        'visitable_id' => $this->outlet->id,
+        ...PlanVisit::schedulePayload('2026-11-27'),
+    ]);
+
+    // B: a report read after the lock does not see the uncommitted plan.
+    \Carbon\Carbon::setTestNow('2026-11-25 17:00:01');
+    $seenByB = DB::connection('second')->table('plan_visits')->count();
+
+    // A commits at 17:00:05: the activation is re-stamped to the commit.
+    \Carbon\Carbon::setTestNow('2026-11-25 17:00:05');
+    DB::commit();
+
+    \Carbon\Carbon::setTestNow('2026-11-25 17:01:01');
+    $final = app(\App\Support\PlanVisitWeeklyReport::class)->forUser($this->sales, $week);
+    \Carbon\Carbon::setTestNow();
+
+    expect($seenByB)->toBe(0)
+        ->and(PlanVisit::query()->value('created_at')->toDateTimeString())->toBe('2026-11-25 17:00:05')
+        ->and($final['week']['locked'])->toBeTrue()
+        ->and($final['summary']['total_plan'])->toBe(0);
+});

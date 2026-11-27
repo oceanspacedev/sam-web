@@ -134,15 +134,15 @@ test('the week runs from monday to sunday and excludes the neighbouring weeks', 
     $sunday = $this->reportOutlet();
     $mondayAfter = $this->reportOutlet();
 
-    $this->visitFor($sales, $sundayBefore, '2026-12-06');
-    $this->visitFor($sales, $monday, '2026-12-07');
-    $this->visitFor($sales, $sunday, '2026-12-13');
-    $this->visitFor($sales, $mondayAfter, '2026-12-14');
-
     // Daily plans on the first and last day of the neighbouring weeks stay out as well.
     $this->planFor($sales, $sundayBefore, '2026-12-06');
     $this->planFor($sales, $mondayAfter, '2026-12-14');
     $this->planFor($sales, $sunday, '2026-12-13');
+
+    $this->visitFor($sales, $sundayBefore, '2026-12-06');
+    $this->visitFor($sales, $monday, '2026-12-07');
+    $this->visitFor($sales, $sunday, '2026-12-13');
+    $this->visitFor($sales, $mondayAfter, '2026-12-14');
 
     $data = $this->report->forUser($sales, $this->week);
 
@@ -162,6 +162,8 @@ test('iso week 1 of 2026 starts in december 2025', function (): void {
         'start' => '2025-12-29',
         'end' => '2026-01-04',
         'label' => 'Week 1 · 29 Des 2025 – 4 Jan 2026',
+        'locked' => true,
+        'locked_at' => '2025-12-31T17:00:00+07:00',
     ]);
 
     $sales = $this->reportSales();
@@ -514,6 +516,8 @@ test('the report carries the week, timezone, current week and a timestamp', func
         'start' => '2026-11-23',
         'end' => '2026-11-29',
         'label' => 'Week 48 · 23 – 29 Nov 2026',
+        'locked' => true,
+        'locked_at' => '2026-11-25T17:00:00+07:00',
     ])
         ->and($data['timezone'])->toBe('Asia/Jakarta')
         ->and($data['current_week'])->toBe(['week' => 50, 'year' => 2026])

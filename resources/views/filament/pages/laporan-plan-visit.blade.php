@@ -123,6 +123,13 @@
 
         {{-- How it counts --}}
         <p class="text-xs text-gray-500 dark:text-gray-400">
+            @if ($week['locked'])
+                <span class="font-semibold text-gray-700 dark:text-gray-200">Final.</span>
+                Plan dikunci {{ $lockLabel }}: yang dihitung hanya plan yang aktif saat itu. Plan yang dibuat sesudahnya tidak dihitung, plan yang dihapus sesudahnya tetap dihitung.
+            @else
+                <span class="font-semibold text-warning-600 dark:text-warning-400">Sementara.</span>
+                Plan minggu ini dikunci {{ $lockLabel }}; sampai saat itu jumlah plan masih bisa berubah.
+            @endif
             Dihitung unik per toko per sales per minggu (Senin–Minggu): toko yang dikunjungi lebih dari sekali tetap dihitung 1,
             dan kunjungan di hari apa pun dalam minggu itu memenuhi plan. Extracall = toko yang dikunjungi tanpa plan di minggu tersebut.
         </p>

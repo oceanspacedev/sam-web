@@ -18,6 +18,12 @@ use Illuminate\Support\Facades\DB;
  * - P = dealers with an active daily or weekly plan whose period starts in the week;
  * - V = dealers with an active visit (counted from check-in) dated in the week.
  *
+ * Once the week's lock (plan_visit.upload_cutoff, default Wednesday 17:00) has
+ * passed, P is the set of plans active at that moment: activated (created_at,
+ * moved to the restore time on restore) at or before the lock and not deleted
+ * before it. Plans made later do not count; plans deleted later still do.
+ * Before the lock P is live and the report is provisional (week.locked false).
+ *
  * Total plan = |P|, plan tervisit = |P ∩ V|, plan tidak tervisit = |P − V|,
  * extracall = |V − P|. Any visit in the week fulfils the plan, whatever day it
  * was planned for, so the numbers are deliberately NOT taken from `tipe_visit`
@@ -364,9 +370,13 @@ class PlanVisitWeeklyReport
     }
 
     /**
-     * Active plans whose period starts in the week. A weekly plan starts on the
-     * Monday and a daily plan on its own date, so one range catches both.
+     * The plans of P: period starting in the week, and active now (before the
+     * lock) or active at the lock moment (after it). A weekly plan starts on
+     * the Monday and a daily plan on its own date, so one range catches both.
      * `schedule_week`/`schedule_year` are not used: they are wrong at year boundaries.
+     *
+     * At the lock: created_at (the activation time) at or before it, and not
+     * deleted before it. A row without created_at counts as active before.
      *
      * @param  array<int>|EloquentBuilder  $userIds
      */
@@ -375,10 +385,19 @@ class PlanVisitWeeklyReport
         [$start, $end] = $this->range($week);
 
         $query = DB::table('plan_visits')
-            ->whereNull('plan_visits.deleted_at')
             ->where('plan_visits.period_start', '>=', $start)
             ->where('plan_visits.period_start', '<', $end)
             ->whereIn('plan_visits.user_id', $userIds);
+
+        if ($week->lockHasPassed()) {
+            $lock = $week->lockAt()->format('Y-m-d H:i:s');
+
+            $query
+                ->where(fn (Builder $q) => $q->whereNull('plan_visits.created_at')->orWhere('plan_visits.created_at', '<=', $lock))
+                ->where(fn (Builder $q) => $q->whereNull('plan_visits.deleted_at')->orWhere('plan_visits.deleted_at', '>=', $lock));
+        } else {
+            $query->whereNull('plan_visits.deleted_at');
+        }
 
         return $this->onlyCountedTargets($query, 'plan_visits');
     }

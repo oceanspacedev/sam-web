@@ -14,6 +14,10 @@ return [
 
     // Weekly Plan Visit report (Laporan > Plan Visit and GET /api/planvisit/report).
     'report' => [
+        // Seconds after the weekly lock before a week is shown as final, so writes
+        // in flight at the lock have committed and been settled.
+        'lock_settle_seconds' => (int) env('PLAN_VISIT_REPORT_LOCK_SETTLE_SECONDS', 60),
+
         // LEAD/NOO targets count as dealers. When false, only outlets are counted.
         'include_registers' => (bool) env('PLAN_VISIT_REPORT_INCLUDE_REGISTERS', true),
 

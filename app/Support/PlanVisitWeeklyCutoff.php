@@ -53,6 +53,21 @@ class PlanVisitWeeklyCutoff
             ->setTime($hour, $minute);
     }
 
+    /**
+     * The lock moment of the week that contains $date: the same cut-off. For a
+     * week whose lock has passed, the report counts the plans active then.
+     */
+    public static function lockAt(Carbon $date): Carbon
+    {
+        return self::cutoffFor($date->copy()->startOfDay());
+    }
+
+    /** Whether the week that contains $date is locked at $now (strictly after its cut-off). */
+    public static function isLocked(Carbon $date, ?Carbon $now = null): bool
+    {
+        return ($now ?? Carbon::now())->gt(self::lockAt($date));
+    }
+
     /** Monday of the earliest week that can still be planned at $now. */
     public static function earliestWeekStart(Carbon $now): Carbon
     {

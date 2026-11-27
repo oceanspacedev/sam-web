@@ -288,8 +288,10 @@ class PlanVisitResource extends Resource
                     ->label('Dibuat Oleh')
                     ->placeholder('-')
                     ->toggleable(),
+                // Activation time: creation, or the last restore/move (the weekly lock counts by it).
                 TextColumn::make('created_at')
-                    ->label('Dibuat Pada')
+                    ->label('Aktif Sejak')
+                    ->tooltip('Waktu plan dibuat, atau terakhir dipulihkan/dipindah minggu. Laporan minggu yang sudah terkunci menghitung plan yang aktif sebelum kunci.')
                     ->dateTime('d M Y H:i')
                     ->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('updated_at')

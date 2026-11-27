@@ -147,8 +147,45 @@ final class PlanVisitReportWeek
         return 'Week '.$this->week().' · '.$this->rangeLabel();
     }
 
+    /** The lock moment (plan_visit.upload_cutoff of this week, default Wednesday 17:00). */
+    public function lockAt(): Carbon
+    {
+        return PlanVisitWeeklyCutoff::lockAt($this->start);
+    }
+
+    /** "Rabu 9 Des 2026 17.00" */
+    public function lockLabel(): string
+    {
+        $lock = $this->lockAt();
+
+        return PlanVisitWeeklyCutoff::DAY_LABELS[$lock->dayOfWeekIso - 1].' '.$lock->day.' '
+            .self::SHORT_MONTHS[$lock->month].' '.$lock->year.' '.$lock->format('H.i');
+    }
+
+    /** After the lock (and its settle seconds) the plan set is final; before it the report is provisional. */
+    public function isLocked(?Carbon $now = null): bool
+    {
+        return ($now ?? Carbon::now())->gt($this->lockAt()->addSeconds(self::settleSeconds()));
+    }
+
     /**
-     * @return array{week: int, year: int, start: string, end: string, label: string}
+     * Whether the lock moment has passed: P is the set active at the lock from
+     * then on. The week is shown final (isLocked) a few seconds later, once
+     * writes that were in flight at the lock have committed and been settled
+     * (PlanVisit::settleActivation).
+     */
+    public function lockHasPassed(?Carbon $now = null): bool
+    {
+        return PlanVisitWeeklyCutoff::isLocked($this->start, $now);
+    }
+
+    public static function settleSeconds(): int
+    {
+        return max(0, (int) config('plan_visit.report.lock_settle_seconds', 60));
+    }
+
+    /**
+     * @return array{week: int, year: int, start: string, end: string, label: string, locked: bool, locked_at: string}
      */
     public function toArray(): array
     {
@@ -158,6 +195,8 @@ final class PlanVisitReportWeek
             'start' => $this->start->toDateString(),
             'end' => $this->end()->toDateString(),
             'label' => $this->label(),
+            'locked' => $this->isLocked(),
+            'locked_at' => $this->lockAt()->toIso8601String(),
         ];
     }
 }

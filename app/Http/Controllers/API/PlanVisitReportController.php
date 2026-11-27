@@ -15,7 +15,7 @@ class PlanVisitReportController extends Controller
     public function __construct(protected PlanVisitWeeklyReport $report) {}
 
     /**
-     * Weekly Plan Visit report of the authenticated user.
+     * Weekly Live Visit report of the authenticated user.
      * GET /planvisit/report
      *
      * Always the caller's own numbers: `user_id` and `cluster_id` are neither used nor validated.
@@ -25,17 +25,17 @@ class PlanVisitReportController extends Controller
         $user = Auth::user();
 
         if (! $user->can('ViewAny:PlanVisit')) {
-            throw new ForbiddenException('Anda tidak memiliki akses untuk melihat laporan plan visit');
+            throw new ForbiddenException('Anda tidak memiliki akses untuk melihat laporan live visit');
         }
 
         return $this->respond(
             $this->report->forUser($user, $request->reportWeek()),
-            'Laporan plan visit berhasil diambil',
+            'Laporan live visit berhasil diambil',
         );
     }
 
     /**
-     * Weekly Plan Visit report of every sales in the caller's organizational scope.
+     * Weekly Live Visit report of every sales in the caller's organizational scope.
      * GET /planvisit/report/team
      */
     public function team(PlanVisitTeamReportRequest $request): JsonResponse
@@ -43,7 +43,7 @@ class PlanVisitReportController extends Controller
         $user = Auth::user();
 
         if (! $user->can('View:LaporanPlanVisit')) {
-            throw new ForbiddenException('Anda tidak memiliki akses untuk melihat laporan plan visit tim');
+            throw new ForbiddenException('Anda tidak memiliki akses untuk melihat laporan live visit tim');
         }
 
         return $this->respond(
@@ -53,7 +53,7 @@ class PlanVisitReportController extends Controller
                 $request->clusterId(),
                 $request->userId(),
             ),
-            'Laporan plan visit tim berhasil diambil',
+            'Laporan live visit tim berhasil diambil',
         );
     }
 

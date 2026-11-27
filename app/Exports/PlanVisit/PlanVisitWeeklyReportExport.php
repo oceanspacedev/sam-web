@@ -18,7 +18,7 @@ use PhpOffice\PhpSpreadsheet\Style\NumberFormat;
 use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
 
 /**
- * Excel export of the weekly Plan Visit report: one row per sales, laid out
+ * Excel export of the weekly Live Visit report: one row per sales, laid out
  * like "Template Export Laporan.xlsx" (17 columns A–Q, K is a blank spacer,
  * visits per day Senin–Sabtu).
  *
@@ -40,7 +40,7 @@ class PlanVisitWeeklyReportExport implements FromArray, WithColumnFormatting, Wi
 
     public static function fileName(int $year, int $week): string
     {
-        return sprintf('laporan-plan-visit-%04d-W%02d.xlsx', $year, $week);
+        return sprintf('laporan-live-visit-%04d-W%02d.xlsx', $year, $week);
     }
 
     public function title(): string

@@ -90,8 +90,8 @@ test('rows follow the template columns, sunday is left out and column K stays em
 });
 
 test('the file name carries the iso year and week', function (): void {
-    expect(PlanVisitWeeklyReportExport::fileName(2026, 50))->toBe('laporan-plan-visit-2026-W50.xlsx')
-        ->and(PlanVisitWeeklyReportExport::fileName(2026, 7))->toBe('laporan-plan-visit-2026-W07.xlsx');
+    expect(PlanVisitWeeklyReportExport::fileName(2026, 50))->toBe('laporan-live-visit-2026-W50.xlsx')
+        ->and(PlanVisitWeeklyReportExport::fileName(2026, 7))->toBe('laporan-live-visit-2026-W07.xlsx');
 });
 
 test('the generated workbook matches the template layout', function (): void {

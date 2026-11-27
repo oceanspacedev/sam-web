@@ -29,6 +29,7 @@ test('a sales gets the weekly report of its own plans and visits', function (): 
         ->getJson('/api/planvisit/report')
         ->assertOk()
         ->assertJsonPath('meta.status', 'success')
+        ->assertJsonPath('meta.message', 'Laporan live visit berhasil diambil')
         ->assertJsonPath('errors', null)
         ->assertJsonPath('data.week', [
             'week' => 50,
@@ -181,6 +182,7 @@ test('the team report lists every sales for a full-access viewer', function (): 
     $this->actingAs($this->reportAdmin(), 'sanctum')
         ->getJson('/api/planvisit/report/team?week=50&year=2026')
         ->assertOk()
+        ->assertJsonPath('meta.message', 'Laporan live visit tim berhasil diambil')
         ->assertJsonPath('data.week.label', 'Week 50 · 7 – 13 Des 2026')
         ->assertJsonPath('data.timezone', 'Asia/Jakarta')
         ->assertJsonPath('data.current_week', ['week' => 50, 'year' => 2026])

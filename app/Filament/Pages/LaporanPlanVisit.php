@@ -18,7 +18,7 @@ use Maatwebsite\Excel\Facades\Excel;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 /**
- * Laporan > Plan Visit: weekly plan vs actual per sales, unique per dealer.
+ * Laporan > Live Visit: weekly plan vs actual per sales, unique per dealer.
  * The numbers come from PlanVisitWeeklyReport, the same aggregation the mobile
  * API (GET /api/planvisit/report[/team]) uses.
  */
@@ -30,9 +30,9 @@ class LaporanPlanVisit extends Page
 
     protected static string|\UnitEnum|null $navigationGroup = 'Laporan';
 
-    protected static ?string $navigationLabel = 'Plan Visit';
+    protected static ?string $navigationLabel = 'Live Visit';
 
-    protected static ?string $title = 'Dashboard Plan Visit';
+    protected static ?string $title = 'Laporan Live Visit';
 
     protected static ?string $slug = 'laporan/plan-visit';
 

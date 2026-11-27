@@ -230,7 +230,7 @@
                                 <tr class="bg-gray-50 dark:bg-white/5">
                                     <th class="{{ $stickyHead }}"></th>
                                     <th colspan="2"></th>
-                                    <th colspan="6" class="{{ $thTight }} border-l border-gray-200 text-center text-primary-600 dark:border-white/10 dark:text-primary-400">Plan Visit Week {{ $week['week'] }}</th>
+                                    <th colspan="6" class="{{ $thTight }} border-l border-gray-200 text-center text-primary-600 dark:border-white/10 dark:text-primary-400">Live Visit Week {{ $week['week'] }}</th>
                                     <th colspan="{{ count($days) }}" class="{{ $thTight }} border-l border-gray-200 text-center text-primary-600 dark:border-white/10 dark:text-primary-400">Kunjungan per Hari</th>
                                 </tr>
                                 <tr class="border-b border-gray-200 bg-gray-50 dark:border-white/10 dark:bg-white/5">

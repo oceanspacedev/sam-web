@@ -1,6 +1,7 @@
 <?php
 
 use App\Filament\Pages\LaporanPlanVisit;
+use App\Filament\Resources\Roles\RoleResource;
 use App\Models\Permission;
 use Carbon\Carbon;
 use Livewire\Livewire;
@@ -28,13 +29,30 @@ test('the page is only available with the report permission', function (): void 
 
     $this->actingAs($this->reportAdmin());
     expect(LaporanPlanVisit::canAccess())->toBeTrue();
-    $this->get(LaporanPlanVisit::getUrl())->assertOk()->assertSee('Dashboard Plan Visit');
+    $this->get(LaporanPlanVisit::getUrl())->assertOk()->assertSee('Laporan Live Visit');
 });
 
 test('the page sits under the Laporan menu', function (): void {
     expect(LaporanPlanVisit::getNavigationGroup())->toBe('Laporan')
-        ->and(LaporanPlanVisit::getNavigationLabel())->toBe('Plan Visit')
+        ->and(LaporanPlanVisit::getNavigationLabel())->toBe('Live Visit')
         ->and(LaporanPlanVisit::getSlug())->toBe('laporan/plan-visit');
+});
+
+test('the renamed report uses the existing role grant and shows the new label in Roles', function (): void {
+    $this->withoutVite();
+    $viewer = $this->reportAdmin('all', null, ['View:LaporanPlanVisit']);
+    $grant = $viewer->role->permissions()->sole();
+
+    expect($grant->name)->toBe('View:LaporanPlanVisit')
+        ->and(RoleResource::getPageOptions())->toHaveKey('View:LaporanPlanVisit', 'Laporan Live Visit');
+
+    $response = $this->actingAs($viewer)
+        ->get(LaporanPlanVisit::getUrl())
+        ->assertOk()
+        ->assertSee('Laporan Live Visit');
+
+    expect($response->getContent())->toMatch('/<title>\s*Laporan Live Visit - /');
+    expect($viewer->role->permissions()->sole()->id)->toBe($grant->id);
 });
 
 test('the page shows the weekly numbers, the off-plan hint and how it counts', function (): void {
@@ -57,7 +75,7 @@ test('the page shows the weekly numbers, the off-plan hint and how it counts', f
         ->assertSee('Ranking (%) Plan Visit per Sales')
         ->assertSee('Plan vs Extracall')
         ->assertSee('Detail per Sales')
-        ->assertSee('Plan Visit Week 50')
+        ->assertSee('Live Visit Week 50')
         ->assertSee('TEDY BRAMASTA')
         ->assertSee('adi.putro')
         ->assertSee('ADI PUTRO extracall 1 tapi plan cuma tervisit 0')
@@ -108,7 +126,7 @@ test('export downloads the weekly excel file and needs the export permission', f
 
     Livewire::test(LaporanPlanVisit::class)
         ->call('exportExcel')
-        ->assertFileDownloaded('laporan-plan-visit-2026-W50.xlsx');
+        ->assertFileDownloaded('laporan-live-visit-2026-W50.xlsx');
 
     $this->actingAs($this->reportAdmin('all', null, ['ViewAny:PlanVisit', 'View:LaporanPlanVisit']));
 
@@ -157,7 +175,7 @@ test('the export of a scoped viewer holds only the sales inside its scope', func
         ->assertSee('SALES DALAM')
         ->assertDontSee('SALES LUAR')
         ->call('exportExcel')
-        ->assertFileDownloaded('laporan-plan-visit-2026-W50.xlsx');
+        ->assertFileDownloaded('laporan-live-visit-2026-W50.xlsx');
 
     // Read the workbook that was actually sent to the browser.
     $path = tempnam(sys_get_temp_dir(), 'plan-visit-export').'.xlsx';

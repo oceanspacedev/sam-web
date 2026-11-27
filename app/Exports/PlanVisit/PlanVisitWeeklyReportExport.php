@@ -3,6 +3,7 @@
 namespace App\Exports\PlanVisit;
 
 use App\Exports\Concerns\PreservesTextColumns;
+use Carbon\Carbon;
 use Maatwebsite\Excel\Concerns\FromArray;
 use Maatwebsite\Excel\Concerns\WithColumnFormatting;
 use Maatwebsite\Excel\Concerns\WithColumnWidths;
@@ -152,6 +153,9 @@ class PlanVisitWeeklyReportExport implements FromArray, WithColumnFormatting, Wi
             'alignment' => ['horizontal' => Alignment::HORIZONTAL_CENTER],
         ]);
 
+        // Whether the plan column is final (week locked) or may still change; a note keeps the 17-column template.
+        $sheet->getComment('E1')->setWidth('260pt')->setHeight('70pt')->getText()->createTextRun($this->planStatusNote());
+
         $sheet->getStyle("B1:D{$lastRow}")->applyFromArray([
             'borders' => ['allBorders' => ['borderStyle' => Border::BORDER_THIN, 'color' => ['rgb' => 'D0D0D0']]],
         ]);
@@ -162,6 +166,17 @@ class PlanVisitWeeklyReportExport implements FromArray, WithColumnFormatting, Wi
         }
 
         return $sheet;
+    }
+
+    /** "Final: …" once the week is locked, "Sementara: …" before. */
+    public function planStatusNote(): string
+    {
+        $week = $this->report['week'] ?? [];
+        $lockedAt = isset($week['locked_at']) ? Carbon::parse($week['locked_at'])->format('d-m-Y H.i') : '';
+
+        return ! empty($week['locked'])
+            ? "Final: plan yang aktif saat kunci {$lockedAt}. Plan yang dibuat sesudahnya tidak dihitung, plan yang dihapus sesudahnya tetap dihitung."
+            : "Sementara: plan dikunci {$lockedAt}; sampai saat itu jumlah plan masih bisa berubah.";
     }
 
     protected function textColumns(): array

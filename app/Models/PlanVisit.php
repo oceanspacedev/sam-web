@@ -2,7 +2,9 @@
 
 namespace App\Models;
 
+use App\Exceptions\PlanVisitAlreadyVisitedException;
 use App\Exceptions\PlanVisitWeekConflictException;
+use App\Support\PlanVisitWeeklyCutoff;
 use App\Support\PlanVisitWriteLock;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
@@ -22,6 +24,11 @@ class PlanVisit extends Model
 
     /**
      * Unique period key: (user_id, visitable_type, visitable_id, schedule_scope, period_start).
+     *
+     * created_at is when the plan last became active for its week: set on
+     * create, and moved to the restore or move time by the observer (unless
+     * the plan was still active at its week's lock). The weekly report counts
+     * a locked week's plans by it, so a plan's first creation time is not kept.
      * Soft-deleted rows still occupy that key — restore/reuse instead of inserting a duplicate.
      *
      * One active plan per (user_id, visitable_type, visitable_id) per ISO week:
@@ -366,6 +373,53 @@ class PlanVisit extends Model
     }
 
     /**
+     * The sales' first active visit to this target in the ISO week of
+     * $periodStart, any type. A soft-deleted visit does not count.
+     */
+    public static function activeVisitInWeek(
+        int $userId,
+        string $visitableType,
+        int $visitableId,
+        Carbon|string $periodStart,
+    ): ?Visit {
+        $monday = Carbon::parse($periodStart)->startOfDay()->startOfWeek(Carbon::MONDAY);
+
+        return PlanVisitWriteLock::current(Visit::query())
+            ->where('user_id', $userId)
+            ->where('visitable_type', $visitableType)
+            ->where('visitable_id', $visitableId)
+            ->whereDate('tanggal_visit', '>=', $monday->toDateString())
+            ->whereDate('tanggal_visit', '<=', $monday->copy()->addDays(6)->toDateString())
+            ->orderBy('tanggal_visit')
+            ->orderBy('id')
+            ->first();
+    }
+
+    /**
+     * No plan for a target the sales already visited in that week: it would
+     * turn the extracall into a planned visit after the fact.
+     *
+     * @throws PlanVisitAlreadyVisitedException
+     */
+    public function assertNotVisitedInWeek(): void
+    {
+        if ($this->trashed() || ! $this->user_id || ! $this->visitable_type || ! $this->visitable_id || ! $this->period_start) {
+            return;
+        }
+
+        $visit = static::activeVisitInWeek(
+            (int) $this->user_id,
+            (string) $this->visitable_type,
+            (int) $this->visitable_id,
+            $this->period_start,
+        );
+
+        if ($visit) {
+            throw PlanVisitAlreadyVisitedException::forVisit($visit);
+        }
+    }
+
+    /**
      * A write that can put the plan into a week (create, restore, move) runs
      * under the sales' row lock (PlanVisitWriteLock), so the observer's week
      * check reads committed data and the write is atomic against other
@@ -388,11 +442,68 @@ class PlanVisit extends Model
             try {
                 PlanVisitWriteLock::assertCurrentPlacement($this, self::STORED_PLACEMENT_COLUMNS);
 
-                return parent::save($options);
+                $saved = parent::save($options);
             } finally {
                 $this->savingUnderWriteLock = false;
             }
+
+            // This write activated the plan (created, restored or moved).
+            if ($saved && ($this->wasRecentlyCreated || $this->wasChanged('created_at'))) {
+                $id = (int) $this->getKey();
+                $this->getConnection()->afterCommit(fn () => static::settleActivation($id));
+            }
+
+            return $saved;
         });
+    }
+
+    /**
+     * Now, as an activation time that compares correctly with the week's lock.
+     * Stored timestamps keep whole seconds: a moment after the lock but in its
+     * same second (17:00:00.5) would be stored as the lock itself and count as
+     * active at it. Such a moment is stored as the next second instead; the
+     * lock instant itself (17:00:00.000000) still counts.
+     */
+    public static function activationTimeFor(Carbon|string|null $periodStart, ?Carbon $now = null): Carbon
+    {
+        $now ??= Carbon::now();
+
+        if (! $periodStart) {
+            return $now;
+        }
+
+        $lock = PlanVisitWeeklyCutoff::lockAt(Carbon::parse($periodStart));
+
+        if ($now->gt($lock) && $now->copy()->startOfSecond()->lte($lock)) {
+            return $lock->copy()->addSecond();
+        }
+
+        return $now;
+    }
+
+    /**
+     * A plan counts in a locked week only if it was active and visible at the
+     * lock. An activation stamped at or before the lock but committed after it
+     * (a long import transaction around Wednesday 17:00) was not visible then:
+     * right after its commit, it is re-stamped to the commit time, so it never
+     * changes a week the report already shows as final.
+     */
+    public static function settleActivation(int $id): void
+    {
+        $row = static::withTrashed()->whereKey($id)->toBase()->first(['period_start', 'created_at']);
+
+        if (! $row || ! $row->period_start || ! $row->created_at) {
+            return;
+        }
+
+        $now = Carbon::now();
+        $lock = PlanVisitWeeklyCutoff::lockAt(Carbon::parse($row->period_start));
+
+        if ($now->gt($lock) && Carbon::parse($row->created_at)->lte($lock)) {
+            static::withTrashed()->whereKey($id)->toBase()->update([
+                'created_at' => static::activationTimeFor($row->period_start, $now)->format('Y-m-d H:i:s'),
+            ]);
+        }
     }
 
     /** Set while this instance is saved under the sales lock (see save()). */

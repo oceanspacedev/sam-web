@@ -28,7 +28,8 @@ it('labels planned visits as Daily or Weekly from the linked plan', function () 
         'tipe_visit' => 'PLANNED',
         'tanggal_visit' => '2026-08-18',
     ]));
-    PlanVisit::factory()->create(array_merge(
+    // Plans linked to their visit, as stored; written past the observer (a plan cannot be made after the visit).
+    PlanVisit::withoutEvents(fn () => PlanVisit::factory()->create(array_merge(
         PlanVisit::schedulePayload('2026-08-18', 'daily'),
         [
             'user_id' => $user->id,
@@ -37,7 +38,7 @@ it('labels planned visits as Daily or Weekly from the linked plan', function () 
             'realized_visit_id' => $dailyVisit->id,
             'realized_at' => now(),
         ]
-    ));
+    )));
 
     $weeklyVisit = Visit::withoutEvents(fn () => Visit::factory()->create([
         'user_id' => $user->id,
@@ -46,7 +47,8 @@ it('labels planned visits as Daily or Weekly from the linked plan', function () 
         'tipe_visit' => 'PLANNED',
         'tanggal_visit' => '2026-08-24',
     ]));
-    PlanVisit::factory()->create(array_merge(
+    // Plans linked to their visit, as stored; written past the observer (a plan cannot be made after the visit).
+    PlanVisit::withoutEvents(fn () => PlanVisit::factory()->create(array_merge(
         PlanVisit::schedulePayload('2026-08-24', 'weekly'),
         [
             'user_id' => $user->id,
@@ -55,7 +57,7 @@ it('labels planned visits as Daily or Weekly from the linked plan', function () 
             'realized_visit_id' => $weeklyVisit->id,
             'realized_at' => now(),
         ]
-    ));
+    )));
 
     expect($dailyVisit->fresh()->load('realizedPlanVisit')->plannedScheduleLabel())->toBe('Daily')
         ->and($weeklyVisit->fresh()->load('realizedPlanVisit')->plannedScheduleLabel())->toBe('Weekly');
@@ -94,7 +96,8 @@ it('includes jadwal in the monthly visit export sheet', function () {
         'tipe_visit' => 'PLANNED',
         'tanggal_visit' => '2026-08-19',
     ]));
-    PlanVisit::factory()->create(array_merge(
+    // Plans linked to their visit, as stored; written past the observer (a plan cannot be made after the visit).
+    PlanVisit::withoutEvents(fn () => PlanVisit::factory()->create(array_merge(
         PlanVisit::schedulePayload('2026-08-19', 'weekly'),
         [
             'user_id' => $user->id,
@@ -103,7 +106,7 @@ it('includes jadwal in the monthly visit export sheet', function () {
             'realized_visit_id' => $visit->id,
             'realized_at' => now(),
         ]
-    ));
+    )));
 
     $sheet = new VisitsThisMonthSheet($user, 8, 2026);
     $row = $sheet->collection()->first();

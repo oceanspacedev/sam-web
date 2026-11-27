@@ -37,6 +37,8 @@ test('a sales gets the weekly report of its own plans and visits', function (): 
             'start' => '2026-12-07',
             'end' => '2026-12-13',
             'label' => 'Week 50 · 7 – 13 Des 2026',
+            'locked' => false,
+            'locked_at' => '2026-12-09T17:00:00+07:00',
         ])
         ->assertJsonPath('data.timezone', 'Asia/Jakarta')
         ->assertJsonPath('data.current_week', ['week' => 50, 'year' => 2026])

@@ -14,6 +14,8 @@ use Illuminate\Support\Facades\Storage;
  * must only demote visits no plan points to, and check-ins of one user must
  * not run concurrently.
  */
+afterEach(fn () => \Carbon\Carbon::setTestNow());
+
 function repairUser(): User
 {
     return User::factory()->create([
@@ -193,6 +195,8 @@ it('rejects an admin PLANNED visit without an open plan', function () {
 });
 
 it('opens the old period when a realized plan is moved and re-matches its visit', function () {
+    // Moves happen before the week's lock (Wednesday 17:00); a locked week keeps its plans.
+    \Carbon\Carbon::setTestNow('2026-10-20 08:00:00');
     $user = repairUser();
     $outlet = Outlet::factory()->create();
     $visit = repairVisit($user, $outlet, '2026-10-20');
@@ -277,6 +281,8 @@ it('lets admins edit other fields of a legacy PLANNED visit without a plan link'
 });
 
 it('keeps a visit PLANNED when one of its plans moves but another still points to it', function () {
+    // Moves happen before the week's lock (Wednesday 17:00); a locked week keeps its plans.
+    \Carbon\Carbon::setTestNow('2026-10-20 08:00:00');
     $user = repairUser();
     $outlet = Outlet::factory()->create();
     $visit = repairVisit($user, $outlet, '2026-10-21');

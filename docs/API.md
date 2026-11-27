@@ -660,9 +660,27 @@ Output `400` when the week is already taken (also for the exact same day and sco
 }
 ```
 
-`meta.message` is ready to show. It starts with `Outlet ini` or `LEAD/NOO ini`, and names the existing plan as `harian <Hari> <tgl> <Bln>` or `mingguan <tgl> – <tgl> <Bln>`. Match on `data.reason`, not on the text. In `POST /api/planvisit/bulk`, a refused target appears in `data.failed[]` with the same `message`, plus `reason` and `existing_plan`; the other targets are still created. Other failures keep `data = null` (single) or only `type`, `id`, `nama`, `message` (bulk), except `reason: "plan_busy"` (`Plan visit lain untuk sales ini masih diproses. Coba lagi sebentar.`): another write of the same sales (for example an Excel import chunk) held the per-sales row lock past the database lock wait timeout; nothing was written and retrying is safe.
+`meta.message` is ready to show. It starts with `Outlet ini` or `LEAD/NOO ini`, and names the existing plan as `harian <Hari> <tgl> <Bln>` or `mingguan <tgl> – <tgl> <Bln>`. Match on `data.reason`, not on the text. In `POST /api/planvisit/bulk`, a refused target appears in `data.failed[]` with the same `message`, plus `reason` and `existing_plan`; the other targets are still created. Other failures keep `data = null` (single) or only `type`, `id`, `nama`, `message` (bulk), except `reason: "plan_busy"` (`Plan visit lain untuk sales ini masih diproses. Coba lagi sebentar.`): another write of the same sales (for example an Excel import chunk) held the per-sales row lock past the database lock wait timeout; nothing was written and retrying is safe. The wait is bounded by `plan_visit.lock_wait_seconds` (default 5). Admin web edits can also get `reason: "stale_record"` (`Data ini baru saja diubah di tempat lain. Muat ulang halaman lalu coba lagi.`) when the plan or visit was moved, re-targeted, re-assigned, deleted or restored by another request after the form was loaded.
 
 To show "already planned this week" before posting, read the week with `GET /api/planvisit?period=week&date=<any day of the week>` (or `week` + `tahun`) and look for the target's `visitable_type` + `visitable_id`; both daily and weekly plans of the week are returned.
+
+#### No plan for a target already visited that week
+
+A plan cannot be created, restored or moved into an ISO week in which the sales already has an **active** visit (any type, counted by `tanggal_visit`) to the same target. A soft-deleted visit does not block. A plan that existed before the visit stays and is realized by it. Same paths as above (single, bulk, admin web, import).
+
+Output `400`:
+
+```json
+{
+  "meta": {"code": 400, "status": "error", "message": "Outlet ini sudah dikunjungi minggu ini (Senin 23 Nov), plan tidak bisa dibuat."},
+  "data": {"reason": "visited_this_week", "visit": {"id": 456, "tanggal_visit": "2026-11-23"}},
+  "errors": null
+}
+```
+
+In bulk, the refused target appears in `data.failed[]` with `message`, `reason: "visited_this_week"` and `visit`. When both rules apply, `plan_week_conflict` is reported.
+
+Admin web only (the app has no edit endpoint): a plan of a week whose lock has passed cannot be moved to another week, target or sales (`reason: "plan_week_locked"`); delete it and create a new one.
 
 Only one visit per target per week can be `PLANNED`: the first visit that realizes the week's plan. Any other visit to that target in the same week is `EXTRACALL`. A daily plan is realized by a visit on its day or the day before/after, but only within the same ISO week.
 
@@ -696,7 +714,10 @@ Without parameters the current week is reported. `user_id` and `cluster_id` are 
 How it counts (all dates in `timezone`, the week is Monday 00:00 to the next Monday 00:00):
 
 - A dealer is the pair `(visitable_type, visitable_id)`; LEAD/NOO targets count as dealers unless `plan_visit.report.include_registers` is false.
-- `total_plan` = distinct dealers with an active daily or weekly plan whose `period_start` is in the week.
+- `total_plan` = distinct dealers with a daily or weekly plan whose `period_start` is in the week, **active now while the week is open, or active at the week's lock once it has passed**.
+- Lock: the weekly cut-off (`plan_visit.upload_cutoff`, default Wednesday 17:00 of that week, Asia/Jakarta). `week.locked_at` is that moment. From just after it, P is the set active at `locked_at`; `week.locked` turns `true` (final) `plan_visit.report.lock_settle_seconds` later (default 60 s), once writes that were in flight at the lock have committed. A plan stamped at or before the lock but committed after it (a long import transaction) is re-stamped to its commit time right after the commit, so it never enters or changes a final P. While `locked` is false the numbers are provisional. Once locked, P is the plans activated at or before `locked_at` and not deleted before it: a plan created or restored after the lock does not count, and a plan deleted after the lock still counts (unvisited, it stays in `plan_belum_tervisit`). "Activated" is the plan's `created_at`, which a restore sets to the restore time unless the plan was deleted at or after the lock. Plans that existed before this rule count from their `created_at`. An activation after the lock but within its second (17:00:00.5) is stored as the next second, so only activations up to the lock instant count.
+- `created_at` of a plan (also in `PlanVisitResource` / `PlanVisitCompactResource`) therefore means "active since": the creation time, or the last restore or move to another week, target or sales. The creator (`created_by`, `origin`) is unchanged by a restore.
+- Cutover: the lock rule applies to every past week when it is deployed. In old weeks, plans created after that week's cut-off drop out of P and plans soft-deleted after it count again. Changing `plan_visit.upload_cutoff` recalculates P of past weeks too. "Final" describes P only: visits (plan tervisit, extracall, per-day bars) still follow the active visit rows.
 - `plan_tervisit` = planned dealers with at least one active visit dated in the week. Any visit in the week fulfils the plan, whatever day it was planned for; a dealer visited several times counts once. The numbers are not taken from `tipe_visit` or `realized_at`.
 - `plan_tidak_tervisit` = `total_plan - plan_tervisit`. `extracall` = distinct dealers visited in the week without a plan in it.
 - `persen_plan_visit = plan_tervisit / total_plan`, `persen_extracall = extracall / total_plan`, `porsi_plan = plan_tervisit / (plan_tervisit + extracall)`; whole numbers, each rounded once from the exact ratio, half up (5/13 is `38`, 17/19 is `89`), `null` when the denominator is zero. Clients show them as they are and never round again; the admin page and the Excel export show the same values.
@@ -710,7 +731,7 @@ Output `200`:
 {
   "meta": { "code": 200, "status": "success", "message": "Laporan live visit berhasil diambil" },
   "data": {
-    "week": { "week": 50, "year": 2026, "start": "2026-12-07", "end": "2026-12-13", "label": "Week 50 · 7 – 13 Des 2026" },
+    "week": { "week": 50, "year": 2026, "start": "2026-12-07", "end": "2026-12-13", "label": "Week 50 · 7 – 13 Des 2026", "locked": false, "locked_at": "2026-12-09T17:00:00+07:00" },
     "timezone": "Asia/Jakarta",
     "current_week": { "week": 50, "year": 2026 },
     "as_of": "2026-12-09T10:00:00+07:00",
@@ -768,7 +789,7 @@ Output `200`:
 {
   "meta": { "code": 200, "status": "success", "message": "Laporan live visit tim berhasil diambil" },
   "data": {
-    "week": { "week": 50, "year": 2026, "start": "2026-12-07", "end": "2026-12-13", "label": "Week 50 · 7 – 13 Des 2026" },
+    "week": { "week": 50, "year": 2026, "start": "2026-12-07", "end": "2026-12-13", "label": "Week 50 · 7 – 13 Des 2026", "locked": false, "locked_at": "2026-12-09T17:00:00+07:00" },
     "timezone": "Asia/Jakarta",
     "current_week": { "week": 50, "year": 2026 },
     "as_of": "2026-12-09T10:00:00+07:00",

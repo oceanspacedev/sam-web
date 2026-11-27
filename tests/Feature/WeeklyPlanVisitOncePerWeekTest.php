@@ -323,6 +323,12 @@ test('createOrRestoreForPeriod restores soft-deleted plan and clears realization
     ])->save();
     $plan->delete();
 
+    // While the visit is active the outlet counts as visited that week: no plan, no restore.
+    expect(fn () => PlanVisit::createOrRestoreForPeriod($payload))
+        ->toThrow(\App\Exceptions\PlanVisitAlreadyVisitedException::class);
+
+    // A soft-deleted visit does not block it.
+    Visit::withoutEvents(fn () => $visit->delete());
     $restored = PlanVisit::createOrRestoreForPeriod($payload);
 
     expect($restored->id)->toBe($plan->id)

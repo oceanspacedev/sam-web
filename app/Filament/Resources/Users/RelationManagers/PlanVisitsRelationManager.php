@@ -54,6 +54,7 @@ class PlanVisitsRelationManager extends RelationManager
                         return $state ? Carbon::parse($state)->format('d M Y') : '-';
                     }),
                 TextColumn::make('created_at')
+                    ->label('Aktif Sejak')
                     ->date('d M Y')
                     ->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('updated_at')

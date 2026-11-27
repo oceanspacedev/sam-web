@@ -184,7 +184,7 @@ class VisitResource extends Resource
                                             ? 'Pilih target dari Plan Visit'
                                             : 'Cari target berdasarkan nama/kode'))
                                     ->helperText(fn (callable $get) => $get('tipe_visit') === 'PLANNED' && $get('user_id')
-                                        ? 'Hanya menampilkan target yang ada di Plan Visit untuk user dan minggu yang dipilih'
+                                        ? 'Hanya menampilkan target yang ada di Plan Visit untuk user dan tanggal yang dipilih'
                                         : ($get('tipe_visit') === 'EXTRACALL' && $get('user_id')
                                             ? 'Hanya menampilkan target sesuai scope user yang dipilih'
                                             : null))

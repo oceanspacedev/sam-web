@@ -303,31 +303,26 @@ it('rejects a second admin PLANNED visit on the same day across plan types', fun
     \App\Filament\Resources\Visits\VisitResource::assertPlannedIsBackedByPlan($data, $first);
 });
 
-it('shows a Friday daily plan for Monday and keeps its link when an admin moves the visit within the ISO week', function () {
+it('shows a daily plan only on its date and reopens it when the visit moves off that date', function () {
     $user = repairUser();
     $outlet = Outlet::factory()->create();
     $visit = repairVisit($user, $outlet, '2026-10-21');
     $planId = repairPlan($user, $outlet, 'daily', '2026-10-23', '2026-10-23', null);
-
     $data = ['tipe_visit' => 'PLANNED', 'user_id' => $user->id, 'visitable_type' => Outlet::class, 'visitable_id' => $outlet->id];
 
     $monday = '2026-10-19';
-    expect(\App\Support\VisitTargetSelectOptions::plannedVisitableIdsForDate($user->id, Outlet::class, $monday, $visit->id))
-        ->toBe([$outlet->id]);
-    \App\Filament\Resources\Visits\VisitResource::assertPlannedIsBackedByPlan(['tanggal_visit' => $monday] + $data, $visit);
-    $visit->update(['tanggal_visit' => $monday]);
+    $friday = '2026-10-23';
+    expect(\App\Support\VisitTargetSelectOptions::plannedVisitableIdsForDate($user->id, Outlet::class, $monday, $visit->id))->toBe([])
+        ->and(\App\Support\VisitTargetSelectOptions::plannedVisitableIdsForDate($user->id, Outlet::class, $friday, $visit->id))->toBe([$outlet->id]);
+    expect(fn () => \App\Filament\Resources\Visits\VisitResource::assertPlannedIsBackedByPlan(['tanggal_visit' => $monday] + $data, $visit))
+        ->toThrow(\Illuminate\Validation\ValidationException::class);
+
+    \App\Filament\Resources\Visits\VisitResource::assertPlannedIsBackedByPlan(['tanggal_visit' => $friday] + $data, $visit);
+    $visit->update(['tanggal_visit' => $friday]);
     $plan = \App\Models\PlanVisit::findOrFail($planId);
     expect($plan->realized_visit_id)->toBe($visit->id);
 
-    $sunday = '2026-10-25';
-    \App\Filament\Resources\Visits\VisitResource::assertPlannedIsBackedByPlan(['tanggal_visit' => $sunday] + $data, $visit);
-    $visit->update(['tanggal_visit' => $sunday]);
-    expect($visit->fresh()->tipe_visit)->toBe('PLANNED')
-        ->and($plan->fresh()->realized_visit_id)->toBe($visit->id)
-        ->and($plan->fresh()->realized_at->eq($plan->realized_at))->toBeTrue()
-        ->and(\App\Support\VisitTargetSelectOptions::plannedVisitableIdsForDate($user->id, Outlet::class, $sunday))->toBe([]);
-
-    // Next week has no plan.
-    expect(fn () => \App\Filament\Resources\Visits\VisitResource::assertPlannedIsBackedByPlan(['tanggal_visit' => '2026-10-28'] + $data, $visit))
-        ->toThrow(\Illuminate\Validation\ValidationException::class);
+    $visit->update(['tanggal_visit' => $monday]);
+    expect($visit->fresh()->tipe_visit)->toBe('EXTRACALL')
+        ->and($plan->fresh()->realized_visit_id)->toBeNull();
 });

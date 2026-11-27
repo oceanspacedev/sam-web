@@ -123,10 +123,12 @@ class PlanVisitObserver
             return;
         }
 
-        // Still realizes another plan: it stays PLANNED and takes nothing more.
-        if (PlanVisit::query()->where('realized_visit_id', $visit->id)->exists()) {
+        // A legacy sibling can keep the visit PLANNED if it covers the date.
+        if (PlanVisitMatcher::hasMatchingRealizedPlan($visit)) {
             return;
         }
+
+        PlanVisitMatcher::clearRealizations($visit);
 
         if (PlanVisitMatcher::realizePlans($visit)) {
             return;

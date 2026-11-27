@@ -463,15 +463,16 @@ test('a visit never realizes a daily plan in another ISO week', function () {
         ->and($sunday->fresh()->realized_at)->toBeNull()
         ->and($monday->fresh()->realized_at)->toBeNull();
 
-    // Monday can realize the Sunday plan in the same ISO week.
-    $sameWeekVisit = oneWeekVisit($sales, $outlet, '2026-11-23');
-    expect($sameWeekVisit->fresh()->tipe_visit)->toBe('PLANNED')
-        ->and($sunday->fresh()->realized_visit_id)->toBe($sameWeekVisit->id);
+    $otherDay = oneWeekVisit($sales, $outlet, '2026-11-23');
+    $onSunday = oneWeekVisit($sales, $outlet, '2026-11-29');
+    expect($otherDay->fresh()->tipe_visit)->toBe('EXTRACALL')
+        ->and($onSunday->fresh()->tipe_visit)->toBe('PLANNED')
+        ->and($sunday->fresh()->realized_visit_id)->toBe($onSunday->id);
 });
 
 test('restoring a deleted PLANNED visit after another visit took the week makes it EXTRACALL', function () {
     ['sales' => $sales, 'outlet' => $outlet] = oneWeekFixture();
-    $plan = oneWeekPlan($sales, $outlet, '2026-11-24');
+    $plan = oneWeekPlan($sales, $outlet, '2026-11-23', 'weekly');
 
     $tuesday = oneWeekVisit($sales, $outlet, '2026-11-24');
     expect($tuesday->fresh()->tipe_visit)->toBe('PLANNED');
@@ -493,7 +494,7 @@ test('a restored visit whose week is still open takes the plan again', function 
     ['sales' => $sales, 'outlet' => $outlet] = oneWeekFixture();
     $plan = oneWeekPlan($sales, $outlet, '2026-11-27');
 
-    $visit = oneWeekVisit($sales, $outlet, '2026-11-23');
+    $visit = oneWeekVisit($sales, $outlet, '2026-11-27');
     $visit->delete();
     expect($plan->fresh()->realized_at)->toBeNull();
 
@@ -505,7 +506,7 @@ test('a restored visit whose week is still open takes the plan again', function 
 
 test('the admin bulk restore keeps one PLANNED visit per week', function () {
     ['sales' => $sales, 'outlet' => $outlet] = oneWeekFixture();
-    $plan = oneWeekPlan($sales, $outlet, '2026-11-24');
+    $plan = oneWeekPlan($sales, $outlet, '2026-11-23', 'weekly');
 
     $tuesday = oneWeekVisit($sales, $outlet, '2026-11-24');
     $tuesday->delete();

@@ -575,7 +575,7 @@ Input:
 
 Output `200`: `meta.message = "Check-in berhasil"`, `data = VisitResource`.
 
-The server sets the visit type. An open daily or weekly plan for the same sales rep, target, and ISO week makes the visit `PLANNED` and the visit realizes that plan. For example, Monday can realize a daily plan for Friday in the same week. Subsequent visits that week are `EXTRACALL`. The request still accepts either value for `tipe_visit`. Check-in also requires no active same-day visit. Approved or rejected registers cannot be visited as register targets, and LEAD visits are limited to four per month.
+The server sets the visit type. The visit is `PLANNED` when the sales rep has an unrealized daily plan for that target dated exactly on the visit date, or an unrealized weekly plan whose Monday–Sunday period contains that date. Other visits are `EXTRACALL`. A Monday visit leaves Friday’s daily plan open. The request still accepts either value for `tipe_visit`. Check-in also requires no active same-day visit. Approved or rejected registers cannot be visited as register targets, and LEAD visits are limited to four per month.
 
 ### `POST /api/visit/{id}/checkout`
 
@@ -682,7 +682,7 @@ In bulk, the refused target appears in `data.failed[]` with `message`, `reason: 
 
 Admin web only (the app has no edit endpoint): a plan of a week whose lock has passed cannot be moved to another week, target or sales (`reason: "plan_week_locked"`); delete it and create a new one.
 
-A visit realizes an open daily or weekly plan for the same sales rep and target in the same ISO week and becomes `PLANNED`. If legacy data has several active plans for that target in the week, the same visit realizes them together. Further visits to the target that week are `EXTRACALL`.
+A visit becomes `PLANNED` and realizes the plan when it matches an open daily plan on the exact date or an open weekly plan covering the date for the same sales rep and target. If legacy data has several active plans for that target in the week, the same visit realizes them together. After a `PLANNED` visit, further visits to that target in the same ISO week are `EXTRACALL`.
 
 ### `DELETE /api/planvisit/{id}`
 
@@ -718,7 +718,7 @@ How it counts (all dates in `timezone`, the week is Monday 00:00 to the next Mon
 - Lock: the weekly cut-off (`plan_visit.upload_cutoff`, default Wednesday 17:00 of that week, Asia/Jakarta). `week.locked_at` is that moment. Immediately after the cutoff, `week.locked` turns `true` (final) and P reflects the recorded activation and deletion timestamps. Do not run plan imports around Wednesday 17:00. While `locked` is false the numbers are provisional. Once locked, P is the plans activated at or before `locked_at` and not deleted before it: a plan created or restored after the lock does not count, and a plan deleted after the lock still counts (unvisited, it stays in `plan_belum_tervisit`). "Activated" is the plan's `created_at`, which a restore sets to the restore time unless the plan was deleted at or after the lock. Plans that existed before this rule count from their `created_at`. An activation after the lock but within its second (17:00:00.5) is stored as the next second, so only activations up to the lock instant count.
 - `created_at` of a plan (also in `PlanVisitResource` / `PlanVisitCompactResource`) therefore means "active since": the creation time, or the last restore or move to another week, target or sales. The creator (`created_by`, `origin`) is unchanged by a restore.
 - Cutover: the lock rule applies to every past week when it is deployed. In old weeks, plans created after that week's cut-off drop out of P and plans soft-deleted after it count again. Changing `plan_visit.upload_cutoff` recalculates P of past weeks too. "Final" describes P only: visits (plan tervisit, extracall, per-day bars) still follow the active visit rows.
-- `plan_tervisit` = planned dealers with at least one active visit dated in the week. Any visit in the week fulfils the plan, whatever day it was planned for; a dealer visited several times counts once. The numbers are not taken from `tipe_visit` or `realized_at`.
+- `plan_tervisit` = planned dealers with at least one active visit dated in the week. For this report, any visit in the week counts toward that dealer’s plan coverage, and a dealer visited several times counts once. The report uses plan and visit dates independently of `tipe_visit` and `realized_at`.
 - `plan_tidak_tervisit` = `total_plan - plan_tervisit`. `extracall` = distinct dealers visited in the week without a plan in it.
 - `persen_plan_visit = plan_tervisit / total_plan`, `persen_extracall = extracall / total_plan`, `porsi_plan = plan_tervisit / (plan_tervisit + extracall)`; whole numbers, each rounded once from the exact ratio, half up (5/13 is `38`, 17/19 is `89`), `null` when the denominator is zero. Clients show them as they are and never round again; the admin page and the Excel export show the same values.
 - `status` = `{key, label, color}` from `plan_visit.report.status_thresholds` applied to `persen_plan_visit` (default: `tercapai` >= 90 `success`, `siap_siap` 70 to 89 `warning`, `perlu_perhatian` below 70 `danger`). It is decided on the whole number that is returned, so a `persen_plan_visit` of 90 is always `tercapai`; `null` when there is no plan. `color` is the threshold's colour token.

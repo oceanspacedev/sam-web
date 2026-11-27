@@ -29,7 +29,7 @@ class VisitObserver
         $targetChanged = $visit->wasChanged(['user_id', 'visitable_type', 'visitable_id']);
         $placementChanged = $dateChanged || $targetChanged;
 
-        if ($targetChanged || ($dateChanged && $this->isoMonday($visit->tanggal_visit) !== $this->isoMonday($visit->getOriginal('tanggal_visit')))) {
+        if ($targetChanged || ($dateChanged && ! PlanVisitMatcher::hasMatchingRealizedPlan($visit))) {
             $this->deleted($visit);
         }
 
@@ -41,11 +41,6 @@ class VisitObserver
         }
     }
 
-    private function isoMonday(?Carbon $date): ?string
-    {
-        return $date?->copy()->startOfWeek(Carbon::MONDAY)->toDateString();
-    }
-
     public function restored(Visit $visit): void
     {
         $this->matchPlan($visit);
@@ -53,10 +48,7 @@ class VisitObserver
 
     public function deleted(Visit $visit): void
     {
-        PlanVisit::query()
-            ->where('realized_visit_id', $visit->id)
-            ->get()
-            ->each(fn (PlanVisit $plan) => $plan->clearRealization());
+        PlanVisitMatcher::clearRealizations($visit);
     }
 
     private function matchPlan(Visit $visit, bool $preserveUnmatched = false): void

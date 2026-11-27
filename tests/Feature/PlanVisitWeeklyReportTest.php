@@ -61,7 +61,7 @@ test('a weekly plan and daily plans for the same dealer are one plan', function 
         ->and($summary['plan_tidak_tervisit'])->toBe(1);
 });
 
-test('a visit on another day of the week fulfils a daily plan', function (): void {
+test('the weekly report counts an off-day visit even though the daily plan stays open', function (): void {
     $sales = $this->reportSales();
     $outlet = $this->reportOutlet();
 
@@ -70,7 +70,8 @@ test('a visit on another day of the week fulfils a daily plan', function (): voi
 
     $summary = $this->report->forUser($sales, $this->week)['summary'];
 
-    expect($plan->fresh()->realized_visit_id)->toBe($visit->id)
+    expect($plan->fresh()->realized_visit_id)->toBeNull()
+        ->and($visit->tipe_visit)->toBe('EXTRACALL')
         ->and($summary['plan_tervisit'])->toBe(1)
         ->and($summary['extracall'])->toBe(0);
 });

@@ -79,7 +79,7 @@ function weeklyOnceCheckin(int $outletId, string $tipeVisit = 'PLANNED'): array
     ];
 }
 
-test('Monday check-in realizes a daily or weekly plan and Friday check-in is EXTRACALL', function (string $scope) {
+test('a Friday daily plan matches Friday only and a weekly plan matches once', function (string $scope) {
     $hierarchy = weeklyOnceHierarchy();
     $user = weeklyOnceUser($hierarchy);
     $outlet = weeklyOnceOutlet($hierarchy, 'ONCE-001');
@@ -100,15 +100,14 @@ test('Monday check-in realizes a daily or weekly plan and Friday check-in is EXT
         ->postJson('/api/visit/checkin', weeklyOnceCheckin($outlet->id, 'EXTRACALL'));
 
     $first->assertOk();
-    expect($first->json('data.tipe_visit'))->toBe('PLANNED');
+    expect($first->json('data.tipe_visit'))->toBe($scope === 'daily' ? 'EXTRACALL' : 'PLANNED');
 
     $plan = PlanVisit::query()
         ->where('user_id', $user->id)
         ->where('visitable_id', $outlet->id)
         ->first();
 
-    expect($plan->realized_at)->not->toBeNull()
-        ->and($plan->realized_visit_id)->toBe($first->json('data.id'));
+    expect($plan->realized_visit_id)->toBe($scope === 'daily' ? null : $first->json('data.id'));
 
     Carbon::setTestNow($monday->copy()->addDays(4)->setTime(14, 0));
 
@@ -116,7 +115,8 @@ test('Monday check-in realizes a daily or weekly plan and Friday check-in is EXT
         ->postJson('/api/visit/checkin', weeklyOnceCheckin($outlet->id, 'PLANNED'));
 
     $second->assertOk();
-    expect($second->json('data.tipe_visit'))->toBe('EXTRACALL');
+    expect($second->json('data.tipe_visit'))->toBe($scope === 'daily' ? 'PLANNED' : 'EXTRACALL')
+        ->and($plan->fresh()->realized_visit_id)->toBe($scope === 'daily' ? $second->json('data.id') : $first->json('data.id'));
 
     $plannedCount = Visit::query()
         ->where('user_id', $user->id)

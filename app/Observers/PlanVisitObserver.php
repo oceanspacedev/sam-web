@@ -2,11 +2,9 @@
 
 namespace App\Observers;
 
-use App\Exceptions\PlanVisitWeekLockedException;
 use App\Models\PlanVisit;
 use App\Models\Visit;
 use App\Support\PlanVisitMatcher;
-use App\Support\PlanVisitWeeklyCutoff;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Validation\ValidationException;
@@ -27,15 +25,7 @@ class PlanVisitObserver
             $plan->created_by = Auth::id();
         }
 
-        if ($plan->deleted_at === null) {
-            $plan->assertWeekIsFree();
-            $plan->assertNotVisitedInWeek();
-        }
-
-        // The activation time the locked report counts by (see activationTime()).
-        if (! $plan->isDirty('created_at')) {
-            $plan->created_at = $this->activationTime($plan);
-        }
+        $plan->assertPlacementAllowed(checkVisits: true);
 
         $this->assertUniquePeriodKey($plan);
     }
@@ -64,40 +54,10 @@ class PlanVisitObserver
         $restoring = $plan->isDirty('deleted_at') && $plan->deleted_at === null;
         $changesWeek = $this->changesWeek($plan);
 
-        // A plan of a locked week stays there: moving it out would drop it
-        // from a final report. Deleting it keeps it counted for that week.
-        if ($changesWeek && $plan->getOriginal('period_start')) {
-            $previousStart = Carbon::parse($plan->getOriginal('period_start'));
-
-            if (PlanVisitWeeklyCutoff::isLocked($previousStart)) {
-                throw PlanVisitWeekLockedException::forPlan($plan, $previousStart, PlanVisitWeeklyCutoff::lockAt($previousStart));
-            }
-        }
-
         // One active plan per target per ISO week: checked whenever a plan
         // lands in a week (moved, re-targeted, re-assigned or restored).
         if ($restoring || $plan->isDirty(self::PERIOD_KEY)) {
-            $plan->assertWeekIsFree();
-        }
-
-        // No plan for a target already visited that week.
-        if ($restoring || $changesWeek) {
-            $plan->assertNotVisitedInWeek();
-        }
-
-        // created_at is the activation time the locked report counts by.
-        if ($restoring) {
-            $deletedAt = $plan->getOriginal('deleted_at');
-            $activeAtLock = $deletedAt && $plan->period_start
-                && Carbon::parse($deletedAt)->gte(PlanVisitWeeklyCutoff::lockAt(Carbon::parse($plan->period_start)));
-
-            // Deleted at or after the lock: it was active then and still counts;
-            // otherwise it becomes active now.
-            if (! $activeAtLock) {
-                $plan->created_at = $this->activationTime($plan);
-            }
-        } elseif ($changesWeek) {
-            $plan->created_at = $this->activationTime($plan);
+            $plan->assertPlacementAllowed(checkVisits: $restoring || $changesWeek);
         }
 
         if ($plan->isDirty(self::PERIOD_KEY)) {
@@ -130,12 +90,14 @@ class PlanVisitObserver
             return;
         }
 
-        // Still realizes another plan: it stays PLANNED and takes nothing more.
-        if (PlanVisit::query()->where('realized_visit_id', $visit->id)->exists()) {
+        // A legacy sibling can keep the visit PLANNED if it covers the date.
+        if (PlanVisitMatcher::hasMatchingRealizedPlan($visit)) {
             return;
         }
 
-        if (PlanVisitMatcher::realizeMatchingPlans($visit)->isNotEmpty()) {
+        PlanVisitMatcher::clearRealizations($visit);
+
+        if (PlanVisitMatcher::realizePlans($visit)) {
             return;
         }
 
@@ -143,12 +105,6 @@ class PlanVisitObserver
     }
 
     private const PERIOD_KEY = ['user_id', 'visitable_type', 'visitable_id', 'schedule_scope', 'period_start'];
-
-    /** Now, as an activation time for the plan's week (see PlanVisit::activationTimeFor()). */
-    protected function activationTime(PlanVisit $plan): Carbon
-    {
-        return PlanVisit::activationTimeFor($plan->period_start, $plan->freshTimestamp());
-    }
 
     /** Whether the plan moves to another (sales, target, ISO week). */
     protected function changesWeek(PlanVisit $plan): bool

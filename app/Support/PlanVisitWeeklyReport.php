@@ -14,20 +14,8 @@ use Illuminate\Support\Facades\DB;
 /**
  * Weekly Plan Visit report: plan vs actual per sales, unique per dealer per week.
  *
- * A dealer is the pair (visitable_type, visitable_id). For one sales and one week:
- * - P = dealers with an active daily or weekly plan whose period starts in the week;
- * - V = dealers with an active visit (counted from check-in) dated in the week.
- *
- * Once the week's lock (plan_visit.upload_cutoff, default Wednesday 17:00) has
- * passed, P is the set of plans active at that moment: activated (created_at,
- * moved to the restore time on restore) at or before the lock and not deleted
- * before it. Plans made later do not count; plans deleted later still do.
- * Before the lock P is live and the report is provisional (week.locked false).
- *
- * Total plan = |P|, plan tervisit = |P ∩ V|, plan tidak tervisit = |P − V|,
- * extracall = |V − P|. Any visit in the week fulfils the plan, whatever day it
- * was planned for, so the numbers are deliberately NOT taken from `tipe_visit`
- * or `realized_at` (those follow the ±1 day matching rule of the check-in).
+ * Counts active plans and visits by label, once per sales and dealer
+ * (visitable_type, visitable_id) in the ISO week.
  */
 class PlanVisitWeeklyReport
 {
@@ -154,7 +142,7 @@ class PlanVisitWeeklyReport
         return [
             'total_plan' => $totalPlan,
             'plan_tervisit' => $planTervisit,
-            'plan_tidak_tervisit' => $totalPlan - $planTervisit,
+            'plan_tidak_tervisit' => max(0, $totalPlan - $planTervisit),
             'extracall' => $extracall,
             'persen_plan_visit' => $persenPlanVisit,
             'persen_extracall' => self::percent($extracall, $totalPlan),
@@ -260,23 +248,19 @@ class PlanVisitWeeklyReport
     private function countsPerUser(PlanVisitReportWeek $week, array|EloquentBuilder $userIds): Collection
     {
         $plans = $this->plansInWeek($week, $userIds)
-            ->selectRaw('user_id, visitable_type, visitable_id, 1 as planned, 0 as visited');
+            ->selectRaw('user_id, visitable_type, visitable_id, 1 as planned, 0 as planned_visit, 0 as extracall');
 
         $visits = $this->visitsInWeek($week, $userIds)
-            ->selectRaw('user_id, visitable_type, visitable_id, 0 as planned, 1 as visited');
+            ->selectRaw('user_id, visitable_type, visitable_id, 0 as planned, CASE WHEN tipe_visit = ? THEN 1 ELSE 0 END as planned_visit, CASE WHEN tipe_visit = ? THEN 1 ELSE 0 END as extracall', ['PLANNED', 'EXTRACALL']);
 
-        // One row per sales and dealer, flagged planned and/or visited in the week.
         $dealers = DB::query()
             ->fromSub($plans->unionAll($visits), 'activity')
-            ->selectRaw('user_id, visitable_type, visitable_id, MAX(planned) as planned, MAX(visited) as visited')
+            ->selectRaw('user_id, visitable_type, visitable_id, MAX(planned) as planned, MAX(planned_visit) as planned_visit, MAX(extracall) as extracall')
             ->groupBy('user_id', 'visitable_type', 'visitable_id');
 
         return DB::query()
             ->fromSub($dealers, 'dealers')
-            ->selectRaw('user_id')
-            ->selectRaw('SUM(planned) as total_plan')
-            ->selectRaw('SUM(CASE WHEN planned = 1 AND visited = 1 THEN 1 ELSE 0 END) as plan_tervisit')
-            ->selectRaw('SUM(CASE WHEN planned = 0 AND visited = 1 THEN 1 ELSE 0 END) as extracall')
+            ->selectRaw('user_id, SUM(planned) as total_plan, SUM(planned * planned_visit) as plan_tervisit, SUM(extracall) as extracall')
             ->groupBy('user_id')
             ->get()
             ->keyBy(fn (object $row): int => (int) $row->user_id);
@@ -309,10 +293,8 @@ class PlanVisitWeeklyReport
     }
 
     /**
-     * Dealers the sales planned for the week and has not visited in it.
-     *
-     * The list is built from the plan identities, the same ones the summary
-     * counts, so it always has `plan_tidak_tervisit` items. A dealer that was
+     * Dealers with an active plan and no PLANNED visit in the week.
+     * A dealer that was
      * soft-deleted keeps its name; one that no longer exists at all (force
      * deleted) is still listed, with null display fields.
      *
@@ -321,18 +303,15 @@ class PlanVisitWeeklyReport
     private function unvisitedPlans(User $sales, PlanVisitReportWeek $week): array
     {
         $userIds = [(int) $sales->id];
-
-        // "Visited" is decided by visitsInWeek(), the same rule the counts use.
-        $visitOfThisDealer = $this->visitsInWeek($week, $userIds)
-            ->selectRaw('1')
-            ->whereColumn('visits.user_id', 'plan_visits.user_id')
+        $plannedVisits = $this->visitsInWeek($week, $userIds)
+            ->where('visits.tipe_visit', 'PLANNED')
             ->whereColumn('visits.visitable_type', 'plan_visits.visitable_type')
             ->whereColumn('visits.visitable_id', 'plan_visits.visitable_id');
 
         $identities = $this->plansInWeek($week, $userIds)
             ->select('plan_visits.visitable_type', 'plan_visits.visitable_id')
+            ->whereNotExists($plannedVisits)
             ->distinct()
-            ->whereNotExists($visitOfThisDealer)
             ->get();
 
         $targetTypes = [Outlet::class => 'outlet', Register::class => 'register'];
@@ -369,35 +348,16 @@ class PlanVisitWeeklyReport
             ->all();
     }
 
-    /**
-     * The plans of P: period starting in the week, and active now (before the
-     * lock) or active at the lock moment (after it). A weekly plan starts on
-     * the Monday and a daily plan on its own date, so one range catches both.
-     * `schedule_week`/`schedule_year` are not used: they are wrong at year boundaries.
-     *
-     * At the lock: created_at (the activation time) at or before it, and not
-     * deleted before it. A row without created_at counts as active before.
-     *
-     * @param  array<int>|EloquentBuilder  $userIds
-     */
+    /** @param  array<int>|EloquentBuilder  $userIds */
     private function plansInWeek(PlanVisitReportWeek $week, array|EloquentBuilder $userIds): Builder
     {
         [$start, $end] = $this->range($week);
 
         $query = DB::table('plan_visits')
+            ->whereNull('plan_visits.deleted_at')
             ->where('plan_visits.period_start', '>=', $start)
             ->where('plan_visits.period_start', '<', $end)
             ->whereIn('plan_visits.user_id', $userIds);
-
-        if ($week->lockHasPassed()) {
-            $lock = $week->lockAt()->format('Y-m-d H:i:s');
-
-            $query
-                ->where(fn (Builder $q) => $q->whereNull('plan_visits.created_at')->orWhere('plan_visits.created_at', '<=', $lock))
-                ->where(fn (Builder $q) => $q->whereNull('plan_visits.deleted_at')->orWhere('plan_visits.deleted_at', '>=', $lock));
-        } else {
-            $query->whereNull('plan_visits.deleted_at');
-        }
 
         return $this->onlyCountedTargets($query, 'plan_visits');
     }

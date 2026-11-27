@@ -79,7 +79,7 @@ function weeklyOnceCheckin(int $outletId, string $tipeVisit = 'PLANNED'): array
     ];
 }
 
-test('first weekly planned check-in is PLANNED and second same-outlet visit in week is EXTRACALL', function () {
+test('a Friday daily plan matches Friday only and a weekly plan matches once', function (string $scope) {
     $hierarchy = weeklyOnceHierarchy();
     $user = weeklyOnceUser($hierarchy);
     $outlet = weeklyOnceOutlet($hierarchy, 'ONCE-001');
@@ -88,7 +88,7 @@ test('first weekly planned check-in is PLANNED and second same-outlet visit in w
     Carbon::setTestNow($monday->copy()->setTime(10, 0));
 
     PlanVisit::create(array_merge(
-        PlanVisit::schedulePayload($monday, 'weekly'),
+        PlanVisit::schedulePayload($scope === 'daily' ? $monday->copy()->addDays(4) : $monday, $scope),
         [
             'user_id' => $user->id,
             'visitable_type' => Outlet::class,
@@ -100,23 +100,23 @@ test('first weekly planned check-in is PLANNED and second same-outlet visit in w
         ->postJson('/api/visit/checkin', weeklyOnceCheckin($outlet->id, 'EXTRACALL'));
 
     $first->assertOk();
-    expect($first->json('data.tipe_visit'))->toBe('PLANNED');
+    expect($first->json('data.tipe_visit'))->toBe($scope === 'daily' ? 'EXTRACALL' : 'PLANNED');
 
     $plan = PlanVisit::query()
         ->where('user_id', $user->id)
         ->where('visitable_id', $outlet->id)
         ->first();
 
-    expect($plan->realized_at)->not->toBeNull()
-        ->and($plan->realized_visit_id)->toBe($first->json('data.id'));
+    expect($plan->realized_visit_id)->toBe($scope === 'daily' ? null : $first->json('data.id'));
 
-    Carbon::setTestNow($monday->copy()->addDays(3)->setTime(14, 0));
+    Carbon::setTestNow($monday->copy()->addDays(4)->setTime(14, 0));
 
     $second = $this->actingAs($user, 'sanctum')
         ->postJson('/api/visit/checkin', weeklyOnceCheckin($outlet->id, 'PLANNED'));
 
     $second->assertOk();
-    expect($second->json('data.tipe_visit'))->toBe('EXTRACALL');
+    expect($second->json('data.tipe_visit'))->toBe($scope === 'daily' ? 'PLANNED' : 'EXTRACALL')
+        ->and($plan->fresh()->realized_visit_id)->toBe($scope === 'daily' ? $second->json('data.id') : $first->json('data.id'));
 
     $plannedCount = Visit::query()
         ->where('user_id', $user->id)
@@ -128,7 +128,7 @@ test('first weekly planned check-in is PLANNED and second same-outlet visit in w
     expect($plannedCount)->toBe(1);
 
     Carbon::setTestNow();
-});
+})->with(['daily', 'weekly']);
 
 test('orphan PLANNED visit blocks second PLANNED in same weekly period', function () {
     $hierarchy = weeklyOnceHierarchy('orphan');
@@ -188,24 +188,24 @@ test('orphan PLANNED visit blocks second PLANNED in same weekly period', functio
     Carbon::setTestNow();
 });
 
-test('pre-rule daily plans in one week still give one PLANNED visit for that week', function () {
+test('a check-in realizes both legacy plans in its week and deletion and restore update both', function (string $firstScope) {
     $hierarchy = weeklyOnceHierarchy('daily-multi');
     $user = weeklyOnceUser($hierarchy);
     $outlet = weeklyOnceOutlet($hierarchy, 'ONCE-DAILY');
 
     $monday = Carbon::parse('2026-07-20')->startOfDay();
     $thursday = $monday->copy()->addDays(3);
-    $plan = fn (Carbon $date) => array_merge(PlanVisit::schedulePayload($date, 'daily'), [
+    $plan = fn (Carbon $date, string $scope = 'daily') => array_merge(PlanVisit::schedulePayload($date, $scope), [
         'user_id' => $user->id,
         'visitable_type' => Outlet::class,
         'visitable_id' => $outlet->id,
     ]);
 
-    $mondayPlan = PlanVisit::create($plan($monday));
+    $mondayPlan = PlanVisit::create($plan($monday, $firstScope));
 
-    // A second daily plan in the week is refused now; only older data can hold one.
+    // Only legacy data can have a second active plan in this week.
     expect(fn () => PlanVisit::create($plan($thursday)))
-        ->toThrow(\App\Exceptions\PlanVisitWeekConflictException::class);
+        ->toThrow(\App\Exceptions\PlanVisitRuleException::class);
     $thursdayPlan = PlanVisit::withoutEvents(fn () => PlanVisit::create($plan($thursday)));
 
     Carbon::setTestNow($monday->copy()->setTime(9, 0));
@@ -229,10 +229,23 @@ test('pre-rule daily plans in one week still give one PLANNED visit for that wee
 
     expect($plannedCount)->toBe(1)
         ->and($mondayPlan->fresh()->realized_visit_id)->toBe($first->json('data.id'))
-        ->and($thursdayPlan->fresh()->realized_at)->toBeNull();
+        ->and($thursdayPlan->fresh()->realized_visit_id)->toBe($first->json('data.id'));
+
+    $plans = PlanVisit::query()->whereKey([$mondayPlan->id, $thursdayPlan->id]);
+    expect((clone $plans)->unrealized()->count())->toBe(0);
+
+    $firstVisit = Visit::findOrFail($first->json('data.id'));
+    $firstVisit->delete();
+    expect((clone $plans)->unrealized()->count())->toBe(2)
+        ->and((clone $plans)->whereNotNull('realized_visit_id')->count())->toBe(0);
+
+    $firstVisit->restore();
+    expect($firstVisit->fresh()->tipe_visit)->toBe('PLANNED')
+        ->and((clone $plans)->unrealized()->count())->toBe(0)
+        ->and($plans->where('realized_visit_id', $firstVisit->id)->count())->toBe(2);
 
     Carbon::setTestNow();
-});
+})->with(['daily', 'weekly']);
 
 test('daily plan can be recreated for the same date after it was deleted', function () {
     $hierarchy = weeklyOnceHierarchy('daily-recreate');
@@ -325,7 +338,7 @@ test('createOrRestoreForPeriod restores soft-deleted plan and clears realization
 
     // While the visit is active the outlet counts as visited that week: no plan, no restore.
     expect(fn () => PlanVisit::createOrRestoreForPeriod($payload))
-        ->toThrow(\App\Exceptions\PlanVisitAlreadyVisitedException::class);
+        ->toThrow(\App\Exceptions\PlanVisitRuleException::class);
 
     // A soft-deleted visit does not block it.
     Visit::withoutEvents(fn () => $visit->delete());

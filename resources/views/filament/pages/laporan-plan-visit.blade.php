@@ -2,6 +2,7 @@
     @php
         $week = $report['week'];
         $summary = $report['summary'];
+        $unvisitedLabel = $week['locked'] ? 'Tidak Tervisit' : 'Belum Tervisit';
         $rows = $report['rows'];
 
         $cardWrap = 'p-1 bg-gray-50 dark:bg-gray-950 rounded-xl ring-1 ring-gray-200 dark:ring-white/10 overflow-hidden';
@@ -20,9 +21,9 @@
             'danger' => ['bar' => 'bg-danger-500', 'text' => 'text-danger-600 dark:text-danger-400', 'badge' => 'bg-danger-50 text-danger-700 ring-danger-600/20 dark:bg-danger-500/10 dark:text-danger-300 dark:ring-danger-400/30'],
             'gray' => ['bar' => 'bg-gray-400', 'text' => 'text-gray-500 dark:text-gray-400', 'badge' => 'bg-gray-50 text-gray-600 ring-gray-500/20 dark:bg-white/5 dark:text-gray-300 dark:ring-white/20'],
         ];
-        $toneOf = fn (?int $percent): array => $tones[\App\Support\PlanVisitWeeklyReport::statusColorFor($percent)] ?? $tones['gray'];
+        $toneOf = fn (?int $percent): array => !$week['locked'] ? $tones['gray'] : $tones[\App\Support\PlanVisitWeeklyReport::statusColorFor($percent)] ?? $tones['gray'];
         // Porsi plan has its own thresholds (config plan_visit.report.porsi_thresholds).
-        $porsiToneOf = fn (?int $percent): array => $tones[\App\Support\PlanVisitWeeklyReport::porsiColorFor($percent)] ?? $tones['gray'];
+        $porsiToneOf = fn (?int $percent): array => !$week['locked'] ? $tones['gray'] : $tones[\App\Support\PlanVisitWeeklyReport::porsiColorFor($percent)] ?? $tones['gray'];
         $badge = 'inline-flex items-center rounded-md px-2 py-0.5 text-xs font-semibold ring-1 ring-inset';
 
         // Zero denominator -> "–". The value is already a whole number, rounded once
@@ -83,17 +84,17 @@
             <div class="{{ $cardWrap }}">
                 <div class="{{ $cardInner }}">
                     <p class="text-sm text-gray-500 dark:text-gray-400">Plan Tervisit</p>
-                    <p class="mt-1 font-sans text-3xl font-bold text-success-600 dark:text-success-400">{{ number_format($summary['plan_tervisit'], 0, ',', '.') }}</p>
+                    <p class="mt-1 font-sans text-3xl font-bold {{ $tones[$week['locked'] ? 'success' : 'gray']['text'] }}">{{ number_format($summary['plan_tervisit'], 0, ',', '.') }}</p>
                     <div class="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-gray-100 dark:bg-white/10">
-                        <div class="h-full rounded-full bg-success-500" style="width: {{ min(100, $summary['persen_plan_visit'] ?? 0) }}%"></div>
+                        <div class="h-full rounded-full {{ $tones[$week['locked'] ? 'success' : 'gray']['bar'] }}" style="width: {{ min(100, $summary['persen_plan_visit'] ?? 0) }}%"></div>
                     </div>
                 </div>
             </div>
 
             <div class="{{ $cardWrap }}">
                 <div class="{{ $cardInner }}">
-                    <p class="text-sm text-gray-500 dark:text-gray-400">Plan Tidak Tervisit</p>
-                    <p class="mt-1 font-sans text-3xl font-bold text-danger-600 dark:text-danger-400">{{ number_format($summary['plan_tidak_tervisit'], 0, ',', '.') }}</p>
+                    <p class="text-sm text-gray-500 dark:text-gray-400">{{ $unvisitedLabel }}</p>
+                    <p class="mt-1 font-sans text-3xl font-bold {{ $tones[$week['locked'] ? 'danger' : 'gray']['text'] }}">{{ number_format($summary['plan_tidak_tervisit'], 0, ',', '.') }}</p>
                     <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
                         {{ $pct(\App\Support\PlanVisitWeeklyReport::percent($summary['plan_tidak_tervisit'], $summary['total_plan'])) }} dari plan
                     </p>
@@ -123,15 +124,8 @@
 
         {{-- How it counts --}}
         <p class="text-xs text-gray-500 dark:text-gray-400">
-            @if ($week['locked'])
-                <span class="font-semibold text-gray-700 dark:text-gray-200">Final.</span>
-                Plan dikunci {{ $lockLabel }}: yang dihitung hanya plan yang aktif saat itu. Plan yang dibuat sesudahnya tidak dihitung, plan yang dihapus sesudahnya tetap dihitung.
-            @else
-                <span class="font-semibold text-warning-600 dark:text-warning-400">Sementara.</span>
-                Plan minggu ini dikunci {{ $lockLabel }}; sampai saat itu jumlah plan masih bisa berubah.
-            @endif
-            Dihitung unik per toko per sales per minggu (Senin–Minggu): toko yang dikunjungi lebih dari sekali tetap dihitung 1,
-            dan kunjungan di hari apa pun dalam minggu itu memenuhi plan. Extracall = toko yang dikunjungi tanpa plan di minggu tersebut.
+            Dihitung per toko dan tenaga penjualan, Senin–Minggu.<br>
+            Kunjungan dibedakan menurut jenisnya: terencana atau dadakan.
         </p>
 
         @if ($rows === [])
@@ -139,7 +133,7 @@
                 <div class="{{ $cardInner }}">
                     <div class="flex flex-col items-center justify-center px-6 py-10 text-center">
                         <x-filament::icon icon="heroicon-o-chart-bar" class="size-8 text-gray-300 dark:text-gray-600" />
-                        <p class="mt-2 text-sm text-gray-500 dark:text-gray-400">Belum ada plan atau kunjungan pada {{ $week['label'] }}.</p>
+                        <p class="mt-2 text-sm text-gray-500 dark:text-gray-400">Belum ada plan atau kunjungan pada Minggu {{ $week['week'] }}.</p>
                     </div>
                 </div>
             </div>
@@ -237,16 +231,16 @@
                                 <tr class="bg-gray-50 dark:bg-white/5">
                                     <th class="{{ $stickyHead }}"></th>
                                     <th colspan="2"></th>
-                                    <th colspan="6" class="{{ $thTight }} border-l border-gray-200 text-center text-primary-600 dark:border-white/10 dark:text-primary-400">Live Visit Week {{ $week['week'] }}</th>
+                                    <th colspan="6" class="{{ $thTight }} border-l border-gray-200 text-center text-primary-600 dark:border-white/10 dark:text-primary-400">Kunjungan Minggu {{ $week['week'] }}</th>
                                     <th colspan="{{ count($days) }}" class="{{ $thTight }} border-l border-gray-200 text-center text-primary-600 dark:border-white/10 dark:text-primary-400">Kunjungan per Hari</th>
                                 </tr>
                                 <tr class="border-b border-gray-200 bg-gray-50 dark:border-white/10 dark:bg-white/5">
                                     <th class="{{ $thTight }} {{ $stickyHead }} text-left">Nama Sales</th>
                                     <th class="{{ $thTight }} text-left">Atasan</th>
                                     <th class="{{ $thTight }} text-left">Cluster</th>
-                                    <th class="{{ $thTight }} border-l border-gray-200 text-center dark:border-white/10">Plan Week {{ $week['week'] }}</th>
+                                    <th class="{{ $thTight }} border-l border-gray-200 text-center dark:border-white/10">Plan Minggu {{ $week['week'] }}</th>
                                     <th class="{{ $thTight }} text-center">Plan Tervisit</th>
-                                    <th class="{{ $thTight }} text-center">Plan Tidak Tervisit</th>
+                                    <th class="{{ $thTight }} text-center">{{ $unvisitedLabel }}</th>
                                     <th class="{{ $thTight }} text-center">Extracall</th>
                                     <th class="{{ $thTight }} text-center">(%) Plan Visit</th>
                                     <th class="{{ $thTight }} text-center">(%) Extracall</th>

@@ -10,7 +10,7 @@ use PhpOffice\PhpSpreadsheet\IOFactory;
 function planVisitExportReport(): array
 {
     return [
-        'week' => ['week' => 50, 'year' => 2026, 'start' => '2026-12-07', 'end' => '2026-12-13', 'label' => 'Week 50 · 7 – 13 Des 2026'],
+        'week' => ['week' => 50, 'year' => 2026, 'start' => '2026-12-07', 'end' => '2026-12-13', 'locked' => true, 'label' => 'Week 50 · 7 – 13 Des 2026'],
         'rows' => [
             [
                 'user' => ['id' => 1, 'username' => 'abdurachim', 'nama_lengkap' => 'ABDURACHIM NR'],
@@ -91,7 +91,8 @@ test('rows follow the template columns, sunday is left out and column K stays em
 
 test('the file name carries the iso year and week', function (): void {
     expect(PlanVisitWeeklyReportExport::fileName(2026, 50))->toBe('laporan-live-visit-2026-W50.xlsx')
-        ->and(PlanVisitWeeklyReportExport::fileName(2026, 7))->toBe('laporan-live-visit-2026-W07.xlsx');
+        ->and(PlanVisitWeeklyReportExport::fileName(2026, 7))->toBe('laporan-live-visit-2026-W07.xlsx')
+        ->and(PlanVisitWeeklyReportExport::fileName(2026, 7, false))->toBe('laporan-live-visit-2026-W07-sementara.xlsx');
 });
 
 test('the generated workbook matches the template layout', function (): void {

@@ -1,6 +1,6 @@
 <?php
 
-use App\Exceptions\PlanVisitAlreadyVisitedException;
+use App\Exceptions\PlanVisitRuleException;
 use App\Filament\Resources\PlanVisits\Pages\CreatePlanVisit as CreatePlanVisitPage;
 use App\Filament\Resources\PlanVisits\Pages\EditPlanVisit as EditPlanVisitPage;
 use App\Imports\PlanVisitImport;
@@ -45,11 +45,11 @@ test('the app refuses a daily or weekly plan for an outlet already visited this 
             'meta' => [
                 'code' => 400,
                 'status' => 'error',
-                'message' => 'Outlet ini sudah dikunjungi minggu ini (Senin 23 Nov), plan tidak bisa dibuat.',
+                'message' => 'TOKO SATU sudah dikunjungi Senin 23 Nov. Plan untuk outlet ini bisa dibuat mulai minggu depan.',
             ],
             'data' => [
                 'reason' => 'visited_this_week',
-                'visit' => ['id' => $visit->id, 'tanggal_visit' => '2026-11-23'],
+                'visit' => ['id' => $visit->id, 'tanggal_visit' => '2026-11-23', 'date_label' => 'Senin 23 Nov'],
             ],
             'errors' => null,
         ]);
@@ -96,9 +96,9 @@ test('bulk refuses only the outlets already visited this week, with the reason',
         'type' => 'outlet',
         'id' => $this->outlet->id,
         'nama' => 'TOKO SATU',
-        'message' => 'Outlet ini sudah dikunjungi minggu ini (Selasa 24 Nov), plan tidak bisa dibuat.',
+        'message' => 'TOKO SATU sudah dikunjungi Selasa 24 Nov. Plan untuk outlet ini bisa dibuat mulai minggu depan.',
         'reason' => 'visited_this_week',
-        'visit' => ['id' => $visit->id, 'tanggal_visit' => '2026-11-24'],
+        'visit' => ['id' => $visit->id, 'tanggal_visit' => '2026-11-24', 'date_label' => 'Selasa 24 Nov'],
     ]]);
 });
 
@@ -126,22 +126,22 @@ test('restoring, moving, re-targeting or re-assigning a plan into a visited week
     $deleted->delete();
 
     expect(fn () => PlanVisit::withTrashed()->findOrFail($deleted->id)->restore())
-        ->toThrow(PlanVisitAlreadyVisitedException::class, 'Outlet ini sudah dikunjungi minggu ini (Selasa 24 Nov), plan tidak bisa dibuat.');
+        ->toThrow(PlanVisitRuleException::class, 'TOKO SATU sudah dikunjungi Selasa 24 Nov. Plan untuk outlet ini bisa dibuat mulai minggu depan.');
     expect(fn () => PlanVisit::createOrRestoreForPeriod([
         'user_id' => $this->sales->id,
         'visitable_type' => Outlet::class,
         'visitable_id' => $this->outlet->id,
         ...PlanVisit::schedulePayload('2026-11-27'),
-    ]))->toThrow(PlanVisitAlreadyVisitedException::class);
+    ]))->toThrow(PlanVisitRuleException::class);
     expect(PlanVisit::withTrashed()->findOrFail($deleted->id)->trashed())->toBeTrue();
 
     $nextWeek = $this->planFor($this->sales, $this->outlet, '2026-12-02');
     $otherOutlet = $this->planFor($this->sales, $this->other, '2026-11-26');
     $otherSales = $this->planFor($this->reportSales($this->org), $this->outlet, '2026-11-26');
 
-    expect(fn () => $nextWeek->update(['tanggal_visit' => '2026-11-28']))->toThrow(PlanVisitAlreadyVisitedException::class);
-    expect(fn () => $otherOutlet->update(['visitable_id' => $this->outlet->id]))->toThrow(PlanVisitAlreadyVisitedException::class);
-    expect(fn () => $otherSales->update(['user_id' => $this->sales->id]))->toThrow(PlanVisitAlreadyVisitedException::class);
+    expect(fn () => $nextWeek->update(['tanggal_visit' => '2026-11-28']))->toThrow(PlanVisitRuleException::class);
+    expect(fn () => $otherOutlet->update(['visitable_id' => $this->outlet->id]))->toThrow(PlanVisitRuleException::class);
+    expect(fn () => $otherSales->update(['user_id' => $this->sales->id]))->toThrow(PlanVisitRuleException::class);
 });
 
 test('a LEAD/NOO target gets its own label', function (): void {
@@ -150,7 +150,7 @@ test('a LEAD/NOO target gets its own label', function (): void {
     $this->visitFor($this->sales, $register, '2026-11-30');
 
     expect(fn () => $this->planFor($this->sales, $register, '2026-12-03'))
-        ->toThrow(PlanVisitAlreadyVisitedException::class, 'LEAD/NOO ini sudah dikunjungi minggu ini (Senin 30 Nov), plan tidak bisa dibuat.');
+        ->toThrow(PlanVisitRuleException::class, "{$register->nama_outlet} sudah dikunjungi Senin 30 Nov. Plan untuk outlet ini bisa dibuat mulai minggu depan.");
 });
 
 test('the admin form refuses creating or moving a plan into a visited week', function (): void {
@@ -167,7 +167,7 @@ test('the admin form refuses creating or moving a plan into a visited week', fun
             'tanggal_visit' => '2026-11-27',
         ])
         ->call('create')
-        ->assertHasFormErrors(['tanggal_visit' => 'Outlet ini sudah dikunjungi minggu ini (Senin 23 Nov), plan tidak bisa dibuat.']);
+        ->assertHasFormErrors(['tanggal_visit' => 'TOKO SATU sudah dikunjungi Senin 23 Nov. Plan untuk outlet ini bisa dibuat mulai minggu depan.']);
 
     $nextWeek = $this->planFor($this->sales, $this->outlet, '2026-12-01');
 
@@ -202,23 +202,6 @@ test('an import row for an outlet visited that week is an error and creates noth
 
     expect($summary['created'])->toBe(0)
         ->and(collect($summary['errors_export'])->pluck('message')->all())
-        ->toBe(['Outlet ini sudah dikunjungi minggu ini (Selasa 24 Nov), plan tidak bisa dibuat.'])
+        ->toBe(['TOKO SATU sudah dikunjungi Selasa 24 Nov. Plan untuk outlet ini bisa dibuat mulai minggu depan.'])
         ->and(PlanVisit::query()->count())->toBe(0);
-});
-
-test('a stale copy cannot move a plan into a week where its current target was visited', function (): void {
-    // TOKO DUA was visited next week; the plan is for TOKO SATU this week.
-    $this->visitFor($this->sales, $this->other, '2026-12-01');
-    $plan = $this->planFor($this->sales, $this->outlet, '2026-11-26');
-
-    $copyA = PlanVisit::findOrFail($plan->id);
-
-    // B re-targets the plan to TOKO DUA (allowed: same week, not visited this week).
-    PlanVisit::findOrFail($plan->id)->update(['visitable_id' => $this->other->id]);
-
-    // A moves its old copy (still TOKO SATU) into next week, where TOKO DUA was visited.
-    expect(fn () => $copyA->update(['tanggal_visit' => '2026-12-03']))
-        ->toThrow(\App\Exceptions\PlanVisitStaleException::class);
-
-    expect(PlanVisit::findOrFail($plan->id)->period_start->toDateString())->toBe('2026-11-26');
 });

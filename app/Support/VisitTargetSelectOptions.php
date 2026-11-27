@@ -3,11 +3,9 @@
 namespace App\Support;
 
 use App\Models\Outlet;
-use App\Models\PlanVisit;
 use App\Models\Register;
 use App\Models\User;
 use App\Services\SystemSettingResolver;
-use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
 
 class VisitTargetSelectOptions
@@ -156,32 +154,7 @@ class VisitTargetSelectOptions
             return [];
         }
 
-        $date = Carbon::parse($visitDate);
-
-        return PlanVisit::query()
-            ->where('user_id', $userId)
-            ->where('visitable_type', $visitableType)
-            ->where(function (Builder $query) use ($includeRealizedVisitId): void {
-                $query->whereNull('realized_at');
-
-                if ($includeRealizedVisitId) {
-                    $query->orWhere('realized_visit_id', $includeRealizedVisitId);
-                }
-            })
-            ->where(function (Builder $query) use ($date): void {
-                $query
-                    ->where(function (Builder $daily) use ($date): void {
-                        $daily
-                            ->where('schedule_scope', 'daily')
-                            ->whereDate('tanggal_visit', $date);
-                    })
-                    ->orWhere(function (Builder $weekly) use ($date): void {
-                        $weekly
-                            ->where('schedule_scope', 'weekly')
-                            ->whereDate('period_start', '<=', $date)
-                            ->whereDate('period_end', '>=', $date);
-                    });
-            })
+        return PlanVisitMatcher::availablePlans((int) $userId, $visitableType, $visitDate, $includeRealizedVisitId)
             ->pluck('visitable_id')
             ->map(fn ($id): int => (int) $id)
             ->unique()

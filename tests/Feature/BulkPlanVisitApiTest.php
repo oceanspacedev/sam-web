@@ -1,5 +1,6 @@
 <?php
 
+use App\Exceptions\PlanVisitRuleException;
 use App\Models\BadanUsaha;
 use App\Models\Cluster;
 use App\Models\Division;
@@ -220,13 +221,14 @@ test('bulk plan visit reports partial success with per-target failure messages',
             'type' => 'outlet',
             'id' => $alreadyPlanned->id,
             'nama' => 'Outlet BLK-DUP',
-            'message' => \App\Exceptions\PlanVisitWeekConflictException::messageFor($existing),
+            'message' => PlanVisitRuleException::forExisting($existing)->getMessage(),
             'reason' => 'plan_week_conflict',
             'existing_plan' => [
                 'id' => $existing->id,
                 'schedule_scope' => 'daily',
                 'period_start' => $date,
                 'period_end' => $date,
+                'date_label' => 'Kamis 23 Jul',
             ],
         ],
         ['type' => 'outlet', 'id' => $foreign->id, 'nama' => null, 'message' => 'Outlet tidak ditemukan'],
@@ -352,7 +354,7 @@ test('single plan visit endpoint keeps working alongside bulk', function () {
         'outlet_id' => $outlet->id,
         'tanggal_visit' => $date,
     ])->assertStatus(400)
-        ->assertJsonPath('meta.message', \App\Exceptions\PlanVisitWeekConflictException::messageFor(PlanVisit::query()->where('visitable_id', $outlet->id)->firstOrFail()))
+        ->assertJsonPath('meta.message', PlanVisitRuleException::forExisting(PlanVisit::query()->where('visitable_id', $outlet->id)->firstOrFail())->getMessage())
         ->assertJsonPath('data.reason', 'plan_week_conflict');
 
     $this->actingAs($user, 'sanctum')->postJson('/api/planvisit', [

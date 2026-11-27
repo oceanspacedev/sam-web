@@ -3,7 +3,6 @@
 namespace App\Exports\PlanVisit;
 
 use App\Exports\Concerns\PreservesTextColumns;
-use Carbon\Carbon;
 use Maatwebsite\Excel\Concerns\FromArray;
 use Maatwebsite\Excel\Concerns\WithColumnFormatting;
 use Maatwebsite\Excel\Concerns\WithColumnWidths;
@@ -39,9 +38,9 @@ class PlanVisitWeeklyReportExport implements FromArray, WithColumnFormatting, Wi
      */
     public function __construct(private array $report) {}
 
-    public static function fileName(int $year, int $week): string
+    public static function fileName(int $year, int $week, bool $final = true): string
     {
-        return sprintf('laporan-live-visit-%04d-W%02d.xlsx', $year, $week);
+        return sprintf('laporan-live-visit-%04d-W%02d%s.xlsx', $year, $week, $final ? '' : '-sementara');
     }
 
     public function title(): string
@@ -56,7 +55,7 @@ class PlanVisitWeeklyReportExport implements FromArray, WithColumnFormatting, Wi
             'NAMA',
             'ATASAN',
             'CLUSTER',
-            'PLAN WEEK '.($this->report['week']['week'] ?? ''),
+            'PLAN WEEK '.($this->report['week']['week'] ?? '').($this->planStatusNote() === 'Sementara' ? ' (SEMENTARA)' : ''),
             'PLAN TERVISIT',
             'PLAN TIDAK TERVISIT',
             'EXTRACALL',
@@ -146,6 +145,11 @@ class PlanVisitWeeklyReportExport implements FromArray, WithColumnFormatting, Wi
             'alignment' => ['horizontal' => Alignment::HORIZONTAL_CENTER],
         ]);
 
+        if ($this->planStatusNote() === 'Sementara') {
+            $sheet->getStyle('E1')->getAlignment()->setWrapText(true);
+            $sheet->getRowDimension(1)->setRowHeight(30);
+        }
+
         // Visits-per-day headers: light green, bold, centred.
         $sheet->getStyle('L1:Q1')->applyFromArray([
             'font' => ['bold' => true, 'size' => 10, 'color' => ['rgb' => '000000']],
@@ -153,7 +157,7 @@ class PlanVisitWeeklyReportExport implements FromArray, WithColumnFormatting, Wi
             'alignment' => ['horizontal' => Alignment::HORIZONTAL_CENTER],
         ]);
 
-        // Whether the plan column is final (week locked) or may still change; a note keeps the 17-column template.
+        // Keep the report status in a comment to preserve the template.
         $sheet->getComment('E1')->setWidth('260pt')->setHeight('70pt')->getText()->createTextRun($this->planStatusNote());
 
         $sheet->getStyle("B1:D{$lastRow}")->applyFromArray([
@@ -168,15 +172,9 @@ class PlanVisitWeeklyReportExport implements FromArray, WithColumnFormatting, Wi
         return $sheet;
     }
 
-    /** "Final: …" once the week is locked, "Sementara: …" before. */
     public function planStatusNote(): string
     {
-        $week = $this->report['week'] ?? [];
-        $lockedAt = isset($week['locked_at']) ? Carbon::parse($week['locked_at'])->format('d-m-Y H.i') : '';
-
-        return ! empty($week['locked'])
-            ? "Final: plan yang aktif saat kunci {$lockedAt}. Plan yang dibuat sesudahnya tidak dihitung, plan yang dihapus sesudahnya tetap dihitung."
-            : "Sementara: plan dikunci {$lockedAt}; sampai saat itu jumlah plan masih bisa berubah.";
+        return empty($this->report['week']['locked']) ? 'Sementara' : 'Final';
     }
 
     protected function textColumns(): array

@@ -24,6 +24,8 @@ class CreatePlanVisit extends CreateRecord
     protected function handleRecordCreation(array $data): Model
     {
         try {
+            PlanVisitResource::assertWeeklyCreationAllowed($data);
+
             return PlanVisit::createOrRestoreForPeriod($data);
         } catch (ValidationException $exception) {
             PlanVisitResource::throwScheduleConflict($exception, $data);

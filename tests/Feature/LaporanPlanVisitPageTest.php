@@ -71,15 +71,17 @@ test('the page shows the weekly numbers, the off-plan hint and how it counts', f
     Livewire::test(LaporanPlanVisit::class)
         ->assertSet('week', 50)
         ->assertSet('year', 2026)
-        ->assertSee('Week 50 · 7 – 13 Des 2026 · 2 sales')
+        ->assertSee('Minggu 50 · 7 – 13 Des 2026 · 2 sales')
         ->assertSee('Ranking (%) Plan Visit per Sales')
         ->assertSee('Plan vs Extracall')
         ->assertSee('Detail per Sales')
-        ->assertSee('Live Visit Week 50')
+        ->assertSee('Kunjungan Minggu 50')
         ->assertSee('TEDY BRAMASTA')
         ->assertSee('adi.putro')
         ->assertSee('ADI PUTRO extracall 1 tapi plan cuma tervisit 0')
-        ->assertSee('Dihitung unik per toko per sales per minggu')
+        ->assertSee('Dihitung per toko dan tenaga penjualan, Senin–Minggu.')
+        ->assertSee('Belum Tervisit')
+        ->assertDontSee('Tidak Tervisit')
         ->assertSee('Export Excel')
         ->assertDontSee('Minggu</th>', false);
 });
@@ -105,7 +107,7 @@ test('week and cluster filters change the report and bad values fall back', func
         ->set('clusterId', null)
         ->set('week', 49)
         ->call('applyFilters')
-        ->assertSee('Week 49 · 30 Nov – 6 Des 2026 · 1 sales')
+        ->assertSee('Minggu 49 · 30 Nov – 6 Des 2026 · 1 sales')
         ->assertDontSee('SECOND SALES')
         ->set('week', 51)
         ->call('applyFilters')
@@ -126,7 +128,7 @@ test('export downloads the weekly excel file and needs the export permission', f
 
     Livewire::test(LaporanPlanVisit::class)
         ->call('exportExcel')
-        ->assertFileDownloaded('laporan-live-visit-2026-W50.xlsx');
+        ->assertFileDownloaded('laporan-live-visit-2026-W50-sementara.xlsx');
 
     $this->actingAs($this->reportAdmin('all', null, ['ViewAny:PlanVisit', 'View:LaporanPlanVisit']));
 
@@ -175,7 +177,7 @@ test('the export of a scoped viewer holds only the sales inside its scope', func
         ->assertSee('SALES DALAM')
         ->assertDontSee('SALES LUAR')
         ->call('exportExcel')
-        ->assertFileDownloaded('laporan-live-visit-2026-W50.xlsx');
+        ->assertFileDownloaded('laporan-live-visit-2026-W50-sementara.xlsx');
 
     // Read the workbook that was actually sent to the browser.
     $path = tempnam(sys_get_temp_dir(), 'plan-visit-export').'.xlsx';
@@ -190,7 +192,8 @@ test('the export of a scoped viewer holds only the sales inside its scope', func
 
     expect($usernames)->toBe(['sales.dalam'])
         ->and($sheet->getCell('B2')->getValue())->toBe('SALES DALAM')
-        ->and($sheet->getCell('E1')->getValue())->toBe('PLAN WEEK 50')
+        ->and($sheet->getCell('E1')->getValue())->toBe('PLAN WEEK 50 (SEMENTARA)')
+        ->and($sheet->getStyle('E1')->getAlignment()->getWrapText())->toBeTrue()
         ->and($sheet->getCell('E2')->getValue())->toBe(2)
         ->and($sheet->getCell('F2')->getValue())->toBe(1)
         ->and($sheet->getCell('G2')->getValue())->toBe(1)

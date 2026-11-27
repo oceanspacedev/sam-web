@@ -22,6 +22,7 @@ use Illuminate\Database\Eloquent\Relations\MorphTo;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
 
@@ -406,8 +407,10 @@ class PlanVisitController extends Controller
             : Register::visibleTo($user)->whereIn('id', $registerIds)->get()->keyBy('id');
 
         $periodStart = Carbon::parse($tanggalVisit)->startOfDay();
+        $cutoff = $scheduleScope === 'weekly' ? $this->weeklyCutoff($periodStart) : null;
         $created = [];
         $failed = [];
+        $cutoffBlocked = 0;
 
         foreach ($targets as $item) {
             $isOutlet = $item['type'] === 'outlet';
@@ -415,14 +418,21 @@ class PlanVisitController extends Controller
             $target = $isOutlet ? $outlets->get($item['id']) : $registers->get($item['id']);
 
             try {
-                $created[] = $this->createPlanForTarget(
+                $plan = $this->createPlanForTarget(
                     $user,
                     $visitableType,
                     $item['id'],
                     $target,
                     $periodStart->copy(),
-                    $scheduleScope
+                    $scheduleScope,
+                    bulkWeekOpen: $cutoff === null,
                 );
+
+                if ($plan) {
+                    $created[] = $plan;
+                } else {
+                    $cutoffBlocked++;
+                }
             } catch (BadRequestException|ResourceNotFoundException $exception) {
                 Log::channel('planvisit')->warning('Plan visit bulk add failed for target', [
                     'user_id' => $user->id,
@@ -460,7 +470,7 @@ class PlanVisitController extends Controller
             'schedule_scope' => $scheduleScope,
             'requested' => $requested,
             'created_count' => $createdCount,
-            'failed_count' => count($failed),
+            'failed_count' => count($failed) + $cutoffBlocked,
         ]);
 
         return response()->json([
@@ -474,9 +484,10 @@ class PlanVisitController extends Controller
                 'schedule_scope' => $scheduleScope,
                 'requested' => $requested,
                 'created_count' => $createdCount,
-                'failed_count' => count($failed),
+                'failed_count' => count($failed) + $cutoffBlocked,
                 'created' => PlanVisitCompactResource::collection($createdPlans)->resolve($request),
                 'failed' => $failed,
+                ...($cutoff ? ['weekly_cutoff' => [...$cutoff, 'blocked_count' => $cutoffBlocked]] : []),
             ],
             'errors' => null,
         ]);
@@ -495,8 +506,9 @@ class PlanVisitController extends Controller
         int $targetId,
         Outlet|Register|null $target,
         Carbon $periodStart,
-        string $scheduleScope = 'daily'
-    ): PlanVisit {
+        string $scheduleScope = 'daily',
+        ?bool $bulkWeekOpen = null,
+    ): ?PlanVisit {
         if ($visitableType === Outlet::class) {
             if (! $target) {
                 Log::channel('planvisit')->warning('Plan visit add failed: outlet not found', [
@@ -531,12 +543,6 @@ class PlanVisitController extends Controller
             }
         }
 
-        if ($scheduleScope === 'weekly') {
-            $this->assertWeeklyPeriodIsOpen($periodStart);
-        } else {
-            $this->assertDailyDateIsAllowed($target, $periodStart);
-        }
-
         $schedulePayload = PlanVisit::schedulePayload($periodStart, $scheduleScope);
 
         // The sales plans for themself: the app is the only API client that creates plans.
@@ -549,7 +555,31 @@ class PlanVisitController extends Controller
         ]);
 
         try {
-            $addPlan = PlanVisit::createOrRestoreForPeriod($attributes);
+            $addPlan = DB::transaction(function () use ($user, $attributes, $scheduleScope, $periodStart, $target, $bulkWeekOpen): ?PlanVisit {
+                // Check-in locks the same row before reading or writing visits.
+                User::query()->whereKey($user->id)->lockForUpdate()->firstOrFail();
+
+                if ($scheduleScope === 'weekly') {
+                    $cutoff = $bulkWeekOpen === null ? $this->weeklyCutoff($periodStart) : null;
+                    if ($cutoff || $bulkWeekOpen === false) {
+                        (new PlanVisit($attributes))->assertPlacementAllowed();
+
+                        if ($cutoff) {
+                            throw new BadRequestException($cutoff['message'], [
+                                'reason' => $cutoff['reason'],
+                                'period_start' => $cutoff['period_start'],
+                                'earliest_period_start' => $cutoff['earliest_period_start'],
+                            ]);
+                        }
+
+                        return null;
+                    }
+                } else {
+                    $this->assertDailyDateIsAllowed($target, $periodStart);
+                }
+
+                return PlanVisit::createOrRestoreForPeriod($attributes);
+            });
         } catch (PlanVisitRuleException $exception) {
             Log::channel('planvisit')->warning('Plan visit add refused by a weekly rule', [
                 'user_id' => $user->id,
@@ -573,6 +603,10 @@ class PlanVisitController extends Controller
                     ? 'Plan visit mingguan untuk target ini di minggu tersebut sudah ada'
                     : 'Plan visit untuk target ini sudah ada'
             );
+        }
+
+        if (! $addPlan) {
+            return null;
         }
 
         Log::channel('planvisit')->info('Plan visit add success', [
@@ -616,22 +650,27 @@ class PlanVisitController extends Controller
     /**
      * Weekly plans follow the same cut-off as the admin weekly import.
      *
-     * @throws BadRequestException
+     * @return array{reason: string, message: string, period_start: string, earliest_period_start: string}|null
      */
-    private function assertWeeklyPeriodIsOpen(Carbon $periodStart): void
+    private function weeklyCutoff(Carbon $periodStart): ?array
     {
         $now = now();
 
         if (PlanVisitWeeklyCutoff::allowsWeek($periodStart, $now)) {
-            return;
+            return null;
         }
 
         $earliest = PlanVisitWeeklyCutoff::earliestWeekStart($now);
+        $requested = $periodStart->copy()->startOfWeek(Carbon::MONDAY);
 
-        throw new BadRequestException(
-            'Plan mingguan untuk minggu ini sudah melewati batas '.PlanVisitWeeklyCutoff::label()
-            .'. Paling cepat minggu mulai '.$earliest->translatedFormat('d M Y').'.'
-        );
+        return [
+            'reason' => 'weekly_cutoff',
+            'message' => 'Plan mingguan mulai '.$requested->locale('id')->translatedFormat('d M Y')
+                .' sudah melewati batas '.PlanVisitWeeklyCutoff::label()
+                .'. Pilih minggu mulai '.$earliest->locale('id')->translatedFormat('d M Y').' atau gunakan plan harian.',
+            'period_start' => $requested->toDateString(),
+            'earliest_period_start' => $earliest->toDateString(),
+        ];
     }
 
     public function destroy(int $id): JsonResponse

@@ -211,7 +211,7 @@ class PlanVisit extends Model
             ? $periodStart->toDateString()
             : Carbon::parse($periodStart)->toDateString();
 
-        return static::withTrashed()
+        return PlanVisitWriteLock::current(static::withTrashed())
             ->where('user_id', $userId)
             ->where('visitable_type', $visitableType)
             ->where('visitable_id', $visitableId)
@@ -258,7 +258,7 @@ class PlanVisit extends Model
         try {
             return static::create($attributes);
         } catch (ValidationException|UniqueConstraintViolationException $exception) {
-            $existing = static::findForPeriodAttributes($attributes);
+            $existing = static::findForPeriodAttributes($attributes, current: true);
 
             if ($existing?->trashed()) {
                 return $existing->restoreForReuse($attributes);
@@ -295,7 +295,7 @@ class PlanVisit extends Model
         try {
             return [static::create($attributes), true];
         } catch (ValidationException|UniqueConstraintViolationException $exception) {
-            $existing = static::findForPeriodAttributes($attributes);
+            $existing = static::findForPeriodAttributes($attributes, current: true);
 
             if (! $existing) {
                 throw $exception;
@@ -325,7 +325,7 @@ class PlanVisit extends Model
     ): ?static {
         $monday = Carbon::parse($periodStart)->startOfDay()->startOfWeek(Carbon::MONDAY);
 
-        return static::query()
+        return PlanVisitWriteLock::current(static::query())
             ->where('user_id', $userId)
             ->where('visitable_type', $visitableType)
             ->where('visitable_id', $visitableId)
@@ -362,8 +362,9 @@ class PlanVisit extends Model
 
     /**
      * A write that can put the plan into a week (create, restore, move) runs
-     * under the sales' lock, so the observer's week check and the write are
-     * atomic against other requests for the same sales.
+     * under the sales' row lock (PlanVisitWriteLock), so the observer's week
+     * check reads committed data and the write is atomic against other
+     * requests for the same sales.
      */
     public function save(array $options = []): bool
     {
@@ -374,7 +375,11 @@ class PlanVisit extends Model
         return PlanVisitWriteLock::forUser((int) $this->user_id, $this->getConnection(), fn (): bool => parent::save($options));
     }
 
-    public static function findForPeriodAttributes(array $attributes): ?static
+    /**
+     * @param  bool  $current  read the latest committed row (after a failed insert,
+     *                         when this transaction's snapshot may be older)
+     */
+    public static function findForPeriodAttributes(array $attributes, bool $current = false): ?static
     {
         $userId = (int) ($attributes['user_id'] ?? 0);
         $visitableType = (string) ($attributes['visitable_type'] ?? '');
@@ -387,6 +392,7 @@ class PlanVisit extends Model
         }
 
         return static::queryForPeriodKey($userId, $visitableType, $visitableId, $scheduleScope, $periodStart)
+            ->when($current, fn (Builder $query) => $query->sharedLock())
             ->orderByRaw('deleted_at is not null')
             ->orderBy('id')
             ->first();

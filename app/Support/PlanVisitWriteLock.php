@@ -3,29 +3,36 @@
 namespace App\Support;
 
 use App\Exceptions\PlanVisitBusyException;
-use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Database\ConnectionInterface;
-use Illuminate\Support\Facades\Cache;
-use Throwable;
+use Illuminate\Database\Eloquent\Builder as EloquentBuilder;
+use Illuminate\Database\Query\Builder as QueryBuilder;
+use Illuminate\Database\QueryException;
 
 /**
- * Plan writes that can put a plan into a week (create, restore, move) run one
- * at a time per sales, so "one plan per target per week" is checked and
- * written atomically without a unique index: two requests for the same sales
- * cannot both pass the check before either has written.
+ * Writes that decide a sales' weekly plan/visit state run one at a time per
+ * sales: plan create, restore and move (one plan per target per week), and
+ * visit create, restore and move (one PLANNED visit per target per week).
  *
- * Same mechanism as the check-in lock (Cache::lock, shared cache store). The
- * lock is held until the surrounding database transaction commits or rolls
- * back (an Excel import runs in one), so another process never checks against
- * data that is not committed yet. It is re-entrant within one process.
+ * The serialization is a row lock on the sales' `users` row
+ * (SELECT … FOR UPDATE) inside a database transaction, so it needs no schema
+ * change and no shared cache, cannot expire, and is held until the outermost
+ * transaction commits or rolls back (an Excel import chunk runs in one).
+ * Re-entry within the same transaction is free.
+ *
+ * Reads that validate the write must see committed data. Entered outside a
+ * transaction, the lock is the transaction's first statement, so the snapshot
+ * of every later plain read is taken after the lock and is current. Entered
+ * inside a transaction that may already hold an older snapshot (an import),
+ * validation queries go through current() and become locking reads, which
+ * always read the latest committed rows.
  */
 final class PlanVisitWriteLock
 {
-    /** Seconds a held lock lives at most, in case a process dies holding it. */
-    private const TTL_SECONDS = 120;
+    /** MySQL: lock wait timeout, deadlock. */
+    private const BUSY_ERRORS = [1205, 1213];
 
-    /** @var array<string, true> */
-    private static array $held = [];
+    /** Depth of lock sections entered inside an existing transaction (per request / job). */
+    private static int $nestedDepth = 0;
 
     /**
      * @template T
@@ -33,54 +40,48 @@ final class PlanVisitWriteLock
      * @param  callable(): T  $callback
      * @return T
      *
-     * @throws PlanVisitBusyException when another write of this sales holds the lock past the wait
+     * @throws PlanVisitBusyException when the lock wait timed out or deadlocks persisted
      */
     public static function forUser(int $userId, ConnectionInterface $connection, callable $callback): mixed
     {
-        $key = self::key($userId);
-
-        if (isset(self::$held[$key])) {
-            return $callback();
-        }
-
-        $lock = Cache::lock($key, self::TTL_SECONDS);
+        $nested = $connection->transactionLevel() > 0;
 
         try {
-            $lock->block(max(0, (int) config('plan_visit.plan_lock_wait_seconds', 10)));
-        } catch (LockTimeoutException) {
-            throw PlanVisitBusyException::create();
-        }
+            return $connection->transaction(function () use ($userId, $connection, $callback, $nested): mixed {
+                $connection->table('users')->where('id', $userId)->lockForUpdate()->value('id');
 
-        self::$held[$key] = true;
-        $released = false;
-        $release = function () use ($key, $lock, &$released): void {
-            if ($released) {
-                return;
+                if ($nested) {
+                    self::$nestedDepth++;
+                }
+
+                try {
+                    return $callback();
+                } finally {
+                    if ($nested) {
+                        self::$nestedDepth--;
+                    }
+                }
+            }, $nested ? 1 : 3);
+        } catch (QueryException $exception) {
+            if (in_array((int) ($exception->errorInfo[1] ?? 0), self::BUSY_ERRORS, true)) {
+                throw PlanVisitBusyException::create();
             }
-
-            $released = true;
-            unset(self::$held[$key]);
-            $lock->release();
-        };
-
-        try {
-            $result = $callback();
-        } catch (Throwable $exception) {
-            // The refused write stored nothing.
-            $release();
 
             throw $exception;
         }
-
-        // Runs at once outside a transaction.
-        $connection->afterCommit($release);
-        $connection->afterRollBack($release);
-
-        return $result;
     }
 
-    public static function key(int $userId): string
+    /**
+     * A validation query that must read committed data: a locking (shared)
+     * read when the lock was entered inside an older transaction.
+     *
+     * @template TBuilder of EloquentBuilder|QueryBuilder
+     *
+     * @param  TBuilder  $query
+     * @return TBuilder
+     */
+    public static function current(EloquentBuilder|QueryBuilder $query): EloquentBuilder|QueryBuilder
     {
-        return 'plan-visit-week:'.$userId;
+        return self::$nestedDepth > 0 ? $query->sharedLock() : $query;
     }
 }

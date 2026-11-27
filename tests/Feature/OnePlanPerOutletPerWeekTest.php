@@ -15,10 +15,8 @@ use App\Models\Role;
 use App\Models\User;
 use App\Models\Visit;
 use App\Support\PlanVisitMatcher;
-use App\Support\PlanVisitWriteLock;
 use Carbon\Carbon;
 use Filament\Facades\Filament;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Livewire\Livewire;
 use Maatwebsite\Excel\Row;
@@ -315,14 +313,28 @@ test('moving, re-targeting or re-assigning a plan into a taken week is refused',
 });
 
 // --- Concurrency ---------------------------------------------------------
+// Two-connection MySQL regressions are in tests/Concurrency.
 
-test('plan writes of one sales wait for each other; a write that cannot get the lock is refused, not doubled', function () {
+test('inside an import-like transaction a refused row rolls back alone and the next rows carry on', function () {
+    ['sales' => $sales, 'outlet' => $outlet, 'other' => $other] = oneWeekFixture();
+
+    DB::transaction(function () use ($sales, $outlet, $other): void {
+        oneWeekPlan($sales, $outlet, '2026-11-24');
+        expect(fn () => oneWeekPlan($sales, $outlet, '2026-11-26'))->toThrow(PlanVisitWeekConflictException::class);
+        oneWeekPlan($sales, $other, '2026-11-26');
+    });
+
+    expect(PlanVisit::query()->orderBy('id')->pluck('visitable_id')->all())->toBe([$outlet->id, $other->id]);
+});
+
+test('a lock wait timeout or deadlock is reported as plan_busy, not as a server error', function () {
     ['sales' => $sales, 'outlet' => $outlet] = oneWeekFixture();
-    config()->set('plan_visit.plan_lock_wait_seconds', 0);
 
-    // Another request of this sales is between its week check and its insert.
-    $other = Cache::lock(PlanVisitWriteLock::key($sales->id), 60);
-    expect($other->get())->toBeTrue();
+    $timeout = new \Illuminate\Database\QueryException('mysql', 'select 1', [], new PDOException('Lock wait timeout exceeded'));
+    $timeout->errorInfo = ['HY000', 1205, 'Lock wait timeout exceeded; try restarting transaction'];
+    PlanVisit::creating(function () use ($timeout): void {
+        throw $timeout;
+    });
 
     $this->actingAs($sales, 'sanctum')
         ->postJson('/api/planvisit', ['outlet_id' => $outlet->id, 'tanggal_visit' => '2026-11-24'])
@@ -331,37 +343,6 @@ test('plan writes of one sales wait for each other; a write that cannot get the 
         ->assertJsonPath('data.reason', 'plan_busy');
 
     expect(PlanVisit::query()->count())->toBe(0);
-
-    // Other sales are not held up, and once released this one goes through.
-    oneWeekPlan(User::factory()->create(), $outlet, '2026-11-24');
-    $other->release();
-
-    $this->actingAs($sales, 'sanctum')
-        ->postJson('/api/planvisit', ['outlet_id' => $outlet->id, 'tanggal_visit' => '2026-11-24'])
-        ->assertOk();
-});
-
-test('the lock is held until the surrounding transaction commits and is re-entrant inside it', function () {
-    ['sales' => $sales, 'outlet' => $outlet, 'other' => $other] = oneWeekFixture();
-    $key = PlanVisitWriteLock::key($sales->id);
-
-    DB::transaction(function () use ($sales, $outlet, $other, $key): void {
-        oneWeekPlan($sales, $outlet, '2026-11-24');
-        // Not committed yet: another process must not check against this week now.
-        expect(Cache::lock($key, 1)->get())->toBeFalse();
-        // The same process (e.g. the next import row) carries on.
-        oneWeekPlan($sales, $other, '2026-11-24');
-    });
-
-    $after = Cache::lock($key, 1);
-    expect($after->get())->toBeTrue();
-    $after->release();
-
-    // A refused write releases at once.
-    expect(fn () => oneWeekPlan($sales, $outlet, '2026-11-26'))->toThrow(PlanVisitWeekConflictException::class);
-    $free = Cache::lock($key, 1);
-    expect($free->get())->toBeTrue();
-    $free->release();
 });
 
 // --- Admin web and import ----------------------------------------------
@@ -417,6 +398,31 @@ test('the admin edit form refuses moving a plan into a taken week and keeps the 
         ->assertHasNoFormErrors();
 
     expect($nextWeek->fresh()->period_start->toDateString())->toBe('2026-12-03');
+});
+
+test('the admin edit form refuses re-assigning a plan to a sales who has the outlet that week, and switches daily to weekly', function () {
+    ['sales' => $sales, 'outlet' => $outlet] = oneWeekFixture();
+    $this->actingAs(oneWeekAdmin());
+    $otherSales = User::factory()->create();
+
+    oneWeekPlan($sales, $outlet, '2026-11-24');
+    $plan = oneWeekPlan($otherSales, $outlet, '2026-11-26');
+
+    Livewire::test(EditPlanVisitPage::class, ['record' => $plan->getRouteKey()])
+        ->fillForm(['user_id' => $sales->id, 'schedule_scope' => 'daily', 'tanggal_visit' => '2026-11-26'])
+        ->call('save')
+        ->assertHasFormErrors(['tanggal_visit' => 'Outlet ini sudah punya plan di minggu ini (harian Selasa 24 Nov).']);
+
+    expect($plan->fresh()->user_id)->toBe($otherSales->id);
+
+    Livewire::test(EditPlanVisitPage::class, ['record' => $plan->getRouteKey()])
+        ->fillForm(['schedule_scope' => 'weekly', 'schedule_week_selector' => '48_2026-11-23'])
+        ->call('save')
+        ->assertHasNoFormErrors();
+
+    expect($plan->fresh())
+        ->schedule_scope->toBe('weekly')
+        ->and($plan->fresh()->period_start->toDateString())->toBe('2026-11-23');
 });
 
 test('an import row for a taken week is reported as an error and creates nothing', function () {
@@ -479,6 +485,72 @@ test('a visit never realizes a daily plan of another ISO week through the one-da
     $saturdayVisit = oneWeekVisit($sales, $outlet, '2026-11-28');
     expect($saturdayVisit->fresh()->tipe_visit)->toBe('PLANNED')
         ->and($sunday->fresh()->realized_visit_id)->toBe($saturdayVisit->id);
+});
+
+test('restoring a deleted PLANNED visit after another visit took the week makes it EXTRACALL', function () {
+    ['sales' => $sales, 'outlet' => $outlet] = oneWeekFixture();
+    $plan = oneWeekPlan($sales, $outlet, '2026-11-24');
+
+    $tuesday = oneWeekVisit($sales, $outlet, '2026-11-24');
+    expect($tuesday->fresh()->tipe_visit)->toBe('PLANNED');
+    $tuesday->delete();
+
+    $wednesday = oneWeekVisit($sales, $outlet, '2026-11-25');
+    expect($wednesday->fresh()->tipe_visit)->toBe('PLANNED')
+        ->and($plan->fresh()->realized_visit_id)->toBe($wednesday->id);
+
+    Visit::withTrashed()->findOrFail($tuesday->id)->restore();
+
+    expect($tuesday->fresh()->tipe_visit)->toBe('EXTRACALL')
+        ->and($wednesday->fresh()->tipe_visit)->toBe('PLANNED')
+        ->and($plan->fresh()->realized_visit_id)->toBe($wednesday->id)
+        ->and(Visit::query()->where('visitable_id', $outlet->id)->where('tipe_visit', 'PLANNED')->count())->toBe(1);
+});
+
+test('a restored visit whose week is still open takes the plan again', function () {
+    ['sales' => $sales, 'outlet' => $outlet] = oneWeekFixture();
+    $plan = oneWeekPlan($sales, $outlet, '2026-11-24');
+
+    $visit = oneWeekVisit($sales, $outlet, '2026-11-24');
+    $visit->delete();
+    expect($plan->fresh()->realized_at)->toBeNull();
+
+    Visit::withTrashed()->findOrFail($visit->id)->restore();
+
+    expect($visit->fresh()->tipe_visit)->toBe('PLANNED')
+        ->and($plan->fresh()->realized_visit_id)->toBe($visit->id);
+});
+
+test('the admin bulk restore keeps one PLANNED visit per week', function () {
+    ['sales' => $sales, 'outlet' => $outlet] = oneWeekFixture();
+    $plan = oneWeekPlan($sales, $outlet, '2026-11-24');
+
+    $tuesday = oneWeekVisit($sales, $outlet, '2026-11-24');
+    $tuesday->delete();
+    $wednesday = oneWeekVisit($sales, $outlet, '2026-11-25');
+    expect($wednesday->fresh()->tipe_visit)->toBe('PLANNED');
+    $wednesday->delete();
+
+    Filament::setCurrentPanel('admin');
+    $permissions = collect(['ViewAny:Visit', 'RestoreAny:Visit', 'Restore:Visit'])
+        ->map(fn (string $name) => Permission::firstOrCreate(['name' => $name, 'guard_name' => 'web']));
+    $role = Role::factory()->create(['name' => 'SUPER ADMIN', 'can_access_web' => true, 'organizational_scope_level' => 'all']);
+    $role->syncPermissions($permissions);
+    $admin = User::factory()->create(['role_id' => $role->id]);
+    $admin->assignRole($role);
+    app(PermissionRegistrar::class)->forgetCachedPermissions();
+    $this->actingAs($admin);
+
+    // Both visits were PLANNED when deleted; restored together only one may stay PLANNED.
+    Visit::withTrashed()->whereKey([$tuesday->id, $wednesday->id])->update(['tipe_visit' => 'PLANNED']);
+
+    Livewire::test(\App\Filament\Resources\Visits\Pages\ListVisits::class)
+        ->filterTable('trashed', false)
+        ->callTableBulkAction('restore', [$tuesday->id, $wednesday->id]);
+
+    expect(Visit::query()->whereKey([$tuesday->id, $wednesday->id])->count())->toBe(2)
+        ->and(Visit::query()->where('visitable_id', $outlet->id)->where('tipe_visit', 'PLANNED')->count())->toBe(1)
+        ->and($plan->fresh()->realized_visit_id)->not->toBeNull();
 });
 
 // --- Existing data -------------------------------------------------------

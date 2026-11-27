@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Support\PlanVisitWriteLock;
 use App\Traits\CleansUpMedia;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -14,7 +15,12 @@ class Visit extends Model
 {
     use CleansUpMedia;
     use HasFactory;
-    use SoftDeletes;
+    use SoftDeletes {
+        restore as protected restoreSoftDeleted;
+    }
+
+    /** Columns whose change can make the visit count in another (sales, target, day). */
+    private const MATCH_COLUMNS = ['user_id', 'visitable_type', 'visitable_id', 'tanggal_visit', 'deleted_at'];
 
     protected $guarded = [
         'id',
@@ -24,6 +30,33 @@ class Visit extends Model
         'picture_visit_in',
         'picture_visit_out',
     ];
+
+    /**
+     * Creating, moving or restoring a visit decides whether it is the week's
+     * one PLANNED visit for its target. It runs under the sales' row lock, the
+     * same one plan writes take, so both sides read committed data.
+     */
+    public function save(array $options = []): bool
+    {
+        if (! $this->user_id || ($this->exists && ! $this->isDirty(self::MATCH_COLUMNS))) {
+            return parent::save($options);
+        }
+
+        return PlanVisitWriteLock::forUser((int) $this->user_id, $this->getConnection(), fn (): bool => parent::save($options));
+    }
+
+    /**
+     * The whole restore, including the re-match in VisitObserver::restored(),
+     * runs under the sales' row lock.
+     */
+    public function restore(): bool
+    {
+        if (! $this->user_id) {
+            return (bool) $this->restoreSoftDeleted();
+        }
+
+        return (bool) PlanVisitWriteLock::forUser((int) $this->user_id, $this->getConnection(), fn () => $this->restoreSoftDeleted());
+    }
 
     protected function casts(): array
     {

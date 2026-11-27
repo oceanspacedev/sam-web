@@ -3,8 +3,9 @@
 namespace App\Exceptions;
 
 /**
- * Another plan write of the same sales still holds the per-sales lock
- * (PlanVisitWriteLock) after the wait time.
+ * Another write of the same sales held the per-sales row lock
+ * (PlanVisitWriteLock) past the database lock wait timeout, or deadlocks
+ * persisted after retries. Nothing was written; retrying is safe.
  */
 class PlanVisitBusyException extends PlanVisitRuleException
 {

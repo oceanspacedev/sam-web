@@ -54,6 +54,17 @@ class VisitObserver
 
     private const MATCH_KEY = ['user_id', 'visitable_type', 'visitable_id', 'tanggal_visit'];
 
+    /**
+     * Deleting the visit cleared its plan link, and the week may have been
+     * used by another visit since. A restored visit is matched again like a
+     * new one: it takes an open plan of its week or, if none is left, a
+     * PLANNED label becomes EXTRACALL, so a week never has two PLANNED visits.
+     */
+    public function restored(Visit $visit): void
+    {
+        $this->markRelatedPlanVisit($visit, demoteWhenUnmatched: true);
+    }
+
     public function deleted(Visit $visit): void
     {
         PlanVisit::query()

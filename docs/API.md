@@ -648,7 +648,7 @@ Business rules: plan visit must belong to the authenticated user. Weekly plan vi
 
 ### `GET /api/planvisit/report`
 
-Weekly Plan Visit report of the authenticated user (own numbers only). Auth: required. Permission: `ViewAny:PlanVisit` (`permissions.can_view_plan_visit_report`).
+Weekly Live Visit report of the authenticated user (own numbers only). Auth: required. Permission: `ViewAny:PlanVisit` (`permissions.can_view_plan_visit_report`).
 
 Query:
 
@@ -676,7 +676,7 @@ Output `200`:
 
 ```json
 {
-  "meta": { "code": 200, "status": "success", "message": "Laporan plan visit berhasil diambil" },
+  "meta": { "code": 200, "status": "success", "message": "Laporan live visit berhasil diambil" },
   "data": {
     "week": { "week": 50, "year": 2026, "start": "2026-12-07", "end": "2026-12-13", "label": "Week 50 · 7 – 13 Des 2026" },
     "timezone": "Asia/Jakarta",
@@ -717,7 +717,7 @@ Output `403`: the role lacks `ViewAny:PlanVisit`. Output `422`: invalid `week`, 
 
 ### `GET /api/planvisit/report/team`
 
-Weekly Plan Visit report of every sales inside the caller's organizational scope. Auth: required. Permission: `View:LaporanPlanVisit` (`permissions.can_view_team_plan_visit_report`).
+Weekly Live Visit report of every sales inside the caller's organizational scope. Auth: required. Permission: `View:LaporanPlanVisit` (`permissions.can_view_team_plan_visit_report`).
 
 Query: `week`, `year`/`tahun`, `date` as above, plus:
 
@@ -734,7 +734,7 @@ Output `200`:
 
 ```json
 {
-  "meta": { "code": 200, "status": "success", "message": "Laporan plan visit tim berhasil diambil" },
+  "meta": { "code": 200, "status": "success", "message": "Laporan live visit tim berhasil diambil" },
   "data": {
     "week": { "week": 50, "year": 2026, "start": "2026-12-07", "end": "2026-12-13", "label": "Week 50 · 7 – 13 Des 2026" },
     "timezone": "Asia/Jakarta",
@@ -762,11 +762,11 @@ Output `200`:
 }
 ```
 
-`atasan` comes from `users.tm_id` and is `null` when it is empty. The admin page Laporan > Plan Visit shows the same numbers and exports them to Excel (`laporan-plan-visit-{year}-W{week}.xlsx`).
+`atasan` comes from `users.tm_id` and is `null` when it is empty. The admin page Laporan > Live Visit shows the same numbers and exports them to Excel (`laporan-live-visit-{year}-W{week}.xlsx`).
 
 Output `403`: the role lacks `View:LaporanPlanVisit`. Output `422`: invalid `week`, `year`, `date`, `cluster_id` or `user_id`.
 
-The permission is granted per role in the admin panel: Settings > Roles > edit the role > tab Pages > "Dashboard Plan Visit".
+The permission is granted per role in the admin panel: Settings > Roles > edit the role > tab Pages > "Laporan Live Visit".
 
 ## Registers
 

@@ -130,7 +130,7 @@ test('the page and the exported workbook show the same percentages as the api', 
     expect($html)->toMatch('/bg-warning-50[^>]*title="Siap-siap">89%</')
         ->and($html)->not->toMatch('/title="Siap-siap">90%</');
 
-    $page->call('exportExcel')->assertFileDownloaded('laporan-plan-visit-2026-W50.xlsx');
+    $page->call('exportExcel')->assertFileDownloaded('laporan-live-visit-2026-W50.xlsx');
 
     $path = tempnam(sys_get_temp_dir(), 'plan-visit-rounding').'.xlsx';
     file_put_contents($path, base64_decode($page->effects['download']['content']));

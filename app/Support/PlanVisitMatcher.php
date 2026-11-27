@@ -56,26 +56,23 @@ class PlanVisitMatcher
             ->exists();
     }
 
-    public static function realizePlan(Visit $visit): bool
+    public static function realizePlans(Visit $visit): bool
     {
         if (! $visit->user_id || ! $visit->visitable_id || ! $visit->tanggal_visit) {
             return false;
         }
 
-        $plan = self::availablePlans($visit->user_id, $visit->visitable_type, $visit->tanggal_visit, $visit->id)
+        $plans = self::availablePlans($visit->user_id, $visit->visitable_type, $visit->tanggal_visit, $visit->id)
             ->where('visitable_id', $visit->visitable_id)
             ->unrealized()
-            ->orderByDesc('schedule_scope')
-            ->orderBy('period_start')
-            ->orderBy('id')
-            ->first();
+            ->get();
 
-        if (! $plan) {
-            return false;
+        // Legacy siblings close together so the app's unrealized list reflects the match.
+        $realizedAt = $visit->check_out_time ?? $visit->check_in_time ?? now();
+        foreach ($plans as $plan) {
+            $plan->markAsRealized($visit, $realizedAt);
         }
 
-        $plan->markAsRealized($visit, $visit->check_out_time ?? $visit->check_in_time ?? now());
-
-        return true;
+        return $plans->isNotEmpty();
     }
 }

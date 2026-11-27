@@ -47,7 +47,7 @@ it('does not match the previous weekly plan on monday', function () {
         'latlong_in' => '0,0',
     ]));
 
-    expect(PlanVisitMatcher::realizePlan($visit))->toBeTrue();
+    expect(PlanVisitMatcher::realizePlans($visit))->toBeTrue();
 
     expect($thisWeek->fresh()->realized_visit_id)->toBe($visit->id)
         ->and($lastWeek->fresh()->realized_at)->toBeNull();

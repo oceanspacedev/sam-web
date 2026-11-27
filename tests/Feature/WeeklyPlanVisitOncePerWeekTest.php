@@ -188,22 +188,22 @@ test('orphan PLANNED visit blocks second PLANNED in same weekly period', functio
     Carbon::setTestNow();
 });
 
-test('pre-rule daily plans in one week still give one PLANNED visit for that week', function () {
+test('a check-in realizes both legacy plans in its week and deletion and restore update both', function (string $firstScope) {
     $hierarchy = weeklyOnceHierarchy('daily-multi');
     $user = weeklyOnceUser($hierarchy);
     $outlet = weeklyOnceOutlet($hierarchy, 'ONCE-DAILY');
 
     $monday = Carbon::parse('2026-07-20')->startOfDay();
     $thursday = $monday->copy()->addDays(3);
-    $plan = fn (Carbon $date) => array_merge(PlanVisit::schedulePayload($date, 'daily'), [
+    $plan = fn (Carbon $date, string $scope = 'daily') => array_merge(PlanVisit::schedulePayload($date, $scope), [
         'user_id' => $user->id,
         'visitable_type' => Outlet::class,
         'visitable_id' => $outlet->id,
     ]);
 
-    $mondayPlan = PlanVisit::create($plan($monday));
+    $mondayPlan = PlanVisit::create($plan($monday, $firstScope));
 
-    // A second daily plan in the week is refused now; only older data can hold one.
+    // Only legacy data can have a second active plan in this week.
     expect(fn () => PlanVisit::create($plan($thursday)))
         ->toThrow(\App\Exceptions\PlanVisitRuleException::class);
     $thursdayPlan = PlanVisit::withoutEvents(fn () => PlanVisit::create($plan($thursday)));
@@ -229,10 +229,23 @@ test('pre-rule daily plans in one week still give one PLANNED visit for that wee
 
     expect($plannedCount)->toBe(1)
         ->and($mondayPlan->fresh()->realized_visit_id)->toBe($first->json('data.id'))
-        ->and($thursdayPlan->fresh()->realized_at)->toBeNull();
+        ->and($thursdayPlan->fresh()->realized_visit_id)->toBe($first->json('data.id'));
+
+    $plans = PlanVisit::query()->whereKey([$mondayPlan->id, $thursdayPlan->id]);
+    expect((clone $plans)->unrealized()->count())->toBe(0);
+
+    $firstVisit = Visit::findOrFail($first->json('data.id'));
+    $firstVisit->delete();
+    expect((clone $plans)->unrealized()->count())->toBe(2)
+        ->and((clone $plans)->whereNotNull('realized_visit_id')->count())->toBe(0);
+
+    $firstVisit->restore();
+    expect($firstVisit->fresh()->tipe_visit)->toBe('PLANNED')
+        ->and((clone $plans)->unrealized()->count())->toBe(0)
+        ->and($plans->where('realized_visit_id', $firstVisit->id)->count())->toBe(2);
 
     Carbon::setTestNow();
-});
+})->with(['daily', 'weekly']);
 
 test('daily plan can be recreated for the same date after it was deleted', function () {
     $hierarchy = weeklyOnceHierarchy('daily-recreate');

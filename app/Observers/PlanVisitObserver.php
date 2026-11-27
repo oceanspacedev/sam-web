@@ -128,7 +128,7 @@ class PlanVisitObserver
             return;
         }
 
-        if (PlanVisitMatcher::realizePlan($visit)) {
+        if (PlanVisitMatcher::realizePlans($visit)) {
             return;
         }
 

@@ -146,7 +146,7 @@ it('does not count a same-day PLANNED visit as free period for a second visit', 
         ->and(\App\Support\PlanVisitMatcher::shouldMarkPlanned($user->id, Outlet::class, $outlet->id, '2026-10-21', $first->id))->toBeTrue();
 });
 
-it('does not let a visit take a second plan when it is saved again', function () {
+it('preserves the realization time of both legacy plans when the visit is saved again', function () {
     $user = repairUser();
     $outlet = Outlet::factory()->create();
     $tuesdayPlan = repairPlan($user, $outlet, 'daily', '2026-10-21', '2026-10-21', null);
@@ -159,12 +159,13 @@ it('does not let a visit take a second plan when it is saved again', function ()
         'tanggal_visit' => '2026-10-21',
         'tipe_visit' => 'PLANNED',
     ]);
-    expect(DB::table('plan_visits')->where('id', $tuesdayPlan)->value('realized_visit_id'))->toBe($visit->id);
+    $plans = \App\Models\PlanVisit::query()->whereKey([$tuesdayPlan, $wednesdayPlan]);
+    expect((clone $plans)->where('realized_visit_id', $visit->id)->count())->toBe(2);
+    $realizedAt = (clone $plans)->orderBy('id')->pluck('realized_at')->all();
 
-    // Check-out saves the visit again; tomorrow's daily plan stays open.
     $visit->update(['check_out_time' => now()]);
 
-    expect(DB::table('plan_visits')->where('id', $wednesdayPlan)->value('realized_visit_id'))->toBeNull();
+    expect($plans->orderBy('id')->pluck('realized_at')->all())->toEqual($realizedAt);
 });
 
 it('rejects an admin PLANNED visit without an open plan', function () {

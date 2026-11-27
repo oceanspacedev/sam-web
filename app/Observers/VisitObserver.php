@@ -62,7 +62,7 @@ class VisitObserver
     private function matchPlan(Visit $visit, bool $preserveUnmatched = false): void
     {
         $hasPlan = PlanVisit::query()->where('realized_visit_id', $visit->id)->exists()
-            || PlanVisitMatcher::realizePlan($visit);
+            || PlanVisitMatcher::realizePlans($visit);
 
         $type = $hasPlan ? 'PLANNED' : 'EXTRACALL';
 

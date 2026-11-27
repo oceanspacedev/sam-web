@@ -682,7 +682,7 @@ In bulk, the refused target appears in `data.failed[]` with `message`, `reason: 
 
 Admin web only (the app has no edit endpoint): a plan of a week whose lock has passed cannot be moved to another week, target or sales (`reason: "plan_week_locked"`); delete it and create a new one.
 
-Only one visit per target per week can be `PLANNED`: the first visit that realizes the week's plan. Any other visit to that target in the same week is `EXTRACALL`. A daily plan is realized by a visit on its day or the day before/after, but only within the same ISO week.
+A visit realizes an open daily or weekly plan for the same sales rep and target in the same ISO week and becomes `PLANNED`. If legacy data has several active plans for that target in the week, the same visit realizes them together. Further visits to the target that week are `EXTRACALL`.
 
 ### `DELETE /api/planvisit/{id}`
 

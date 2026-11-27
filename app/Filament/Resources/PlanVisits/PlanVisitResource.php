@@ -13,6 +13,7 @@ use App\Services\SystemSettingResolver;
 use App\Support\FilamentMorphVisitableSearch;
 use App\Support\FilamentOrganizationalScope;
 use App\Support\FilamentTableEagerLoad;
+use App\Support\PlanVisitWeeklyCutoff;
 use App\Support\ScopedUserSelectOptions;
 use App\Support\VisitTargetSelectOptions;
 use Carbon\Carbon;
@@ -395,6 +396,15 @@ class PlanVisitResource extends Resource
         $field = ($data['schedule_scope'] ?? 'daily') === 'weekly' ? 'data.schedule_week_selector' : 'data.tanggal_visit';
 
         throw ValidationException::withMessages([$field => $message]);
+    }
+
+    public static function assertWeeklyCreationAllowed(array $data): void
+    {
+        if ($data['schedule_scope'] === 'weekly' && ! PlanVisitWeeklyCutoff::allowsWeek(Carbon::parse($data['period_start']), now())) {
+            throw ValidationException::withMessages([
+                'period_start' => 'Plan mingguan sudah melewati batas '.PlanVisitWeeklyCutoff::label().'. Pilih minggu berikutnya.',
+            ]);
+        }
     }
 
     public static function prepareSchedulePayload(array $data): array

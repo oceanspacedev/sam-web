@@ -112,7 +112,8 @@ test('the app can create weekly plans in bulk for the week of the given date', f
 test('weekly plans follow the weekly cut-off instead of the daily H+N rule', function () {
     ['user' => $user, 'outlet' => $outlet] = originPlanFixture();
 
-    // Before the cut-off the current week is still open, even though Monday is in the past.
+    // The exact cutoff instant is still allowed.
+    Carbon::setTestNow(Carbon::parse('2026-07-22 17:00:00'));
     $this->actingAs($user, 'sanctum')->postJson('/api/planvisit', [
         'tanggal_visit' => '2026-07-22',
         'schedule_scope' => 'weekly',
@@ -120,7 +121,7 @@ test('weekly plans follow the weekly cut-off instead of the daily H+N rule', fun
     ])->assertOk()->assertJsonPath('data.period_start', fn ($value) => $value !== null);
 
     PlanVisit::query()->forceDelete();
-    Carbon::setTestNow(Carbon::parse('2026-07-22 17:01:00'));
+    Carbon::setTestNow(Carbon::parse('2026-07-22 17:00:00.000001'));
 
     $this->actingAs($user, 'sanctum')->postJson('/api/planvisit', [
         'tanggal_visit' => '2026-07-22',

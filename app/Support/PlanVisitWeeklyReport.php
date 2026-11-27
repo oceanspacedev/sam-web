@@ -18,16 +18,12 @@ use Illuminate\Support\Facades\DB;
  * - P = dealers with an active daily or weekly plan whose period starts in the week;
  * - V = dealers with an active visit (counted from check-in) dated in the week.
  *
- * Once the week's lock (plan_visit.upload_cutoff, default Wednesday 17:00) has
- * passed, P is the set of plans active at that moment: activated (created_at,
- * moved to the restore time on restore) at or before the lock and not deleted
- * before it. Plans made later do not count; plans deleted later still do.
- * Before the lock P is live and the report is provisional (week.locked false).
+ * Daily plans are always counted live. After the weekly cutoff, weekly plans
+ * count if they were activated by the cutoff and were still active then.
  *
  * Total plan = |P|, plan tervisit = |P ∩ V|, plan tidak tervisit = |P − V|,
- * extracall = |V − P|. Any visit in the week fulfils the plan, whatever day it
- * was planned for, so the numbers are deliberately NOT taken from `tipe_visit`
- * or `realized_at`. The report independently uses the recorded visit dates and plan set.
+ * extracall = |V − P|. The report measures dealer coverage using the plan
+ * set and all recorded visit dates in the week.
  */
 class PlanVisitWeeklyReport
 {
@@ -375,8 +371,8 @@ class PlanVisitWeeklyReport
      * the Monday and a daily plan on its own date, so one range catches both.
      * `schedule_week`/`schedule_year` are not used: they are wrong at year boundaries.
      *
-     * At the lock: created_at (the activation time) at or before it, and not
-     * deleted before it. A row without created_at counts as active before.
+     * After the cutoff, weekly plans use the activation and deletion
+     * timestamps. A missing activation timestamp predates the cutoff.
      *
      * @param  array<int>|EloquentBuilder  $userIds
      */
@@ -392,9 +388,12 @@ class PlanVisitWeeklyReport
         if ($week->isLocked()) {
             $lock = $week->lockAt()->format('Y-m-d H:i:s');
 
-            $query
-                ->where(fn (Builder $q) => $q->whereNull('plan_visits.created_at')->orWhere('plan_visits.created_at', '<=', $lock))
-                ->where(fn (Builder $q) => $q->whereNull('plan_visits.deleted_at')->orWhere('plan_visits.deleted_at', '>=', $lock));
+            $query->where(fn (Builder $plans) => $plans
+                ->where(fn (Builder $daily) => $daily->where('plan_visits.schedule_scope', 'daily')
+                    ->whereNull('plan_visits.deleted_at'))
+                ->orWhere(fn (Builder $weekly) => $weekly->where('plan_visits.schedule_scope', 'weekly')
+                    ->where(fn (Builder $q) => $q->whereNull('plan_visits.created_at')->orWhere('plan_visits.created_at', '<=', $lock))
+                    ->where(fn (Builder $q) => $q->whereNull('plan_visits.deleted_at')->orWhere('plan_visits.deleted_at', '>=', $lock))));
         } else {
             $query->whereNull('plan_visits.deleted_at');
         }

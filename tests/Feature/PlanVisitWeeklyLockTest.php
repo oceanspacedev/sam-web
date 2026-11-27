@@ -4,6 +4,7 @@ use App\Exceptions\PlanVisitRuleException;
 use App\Exports\PlanVisit\PlanVisitWeeklyReportExport;
 use App\Models\Outlet;
 use App\Models\PlanVisit;
+use App\Models\SystemSetting;
 use App\Models\User;
 use App\Support\PlanVisitReportWeek;
 use App\Support\PlanVisitWeeklyReport;
@@ -15,7 +16,7 @@ uses(BuildsPlanVisitReportData::class);
 /*
  * Weekly lock at the cut-off (owner decision 2026-11-27). Week 48 of 2026:
  * Monday 23 – Sunday 29 Nov, locked at Wednesday 25 Nov 17:00 (Asia/Jakarta).
- * After the lock, P = the plans active at that moment.
+ * After the lock, P combines the weekly snapshot and active daily plans.
  */
 
 beforeEach(function (): void {
@@ -30,7 +31,7 @@ afterEach(function (): void {
 });
 
 /** Creates a plan at the given moment, as a request then would. */
-function lockPlanAt(string $moment, User $sales, Outlet $outlet, string $date, string $scope = 'daily'): PlanVisit
+function lockPlanAt(string $moment, User $sales, Outlet $outlet, string $date, string $scope = 'weekly'): PlanVisit
 {
     Carbon::setTestNow($moment);
 
@@ -111,7 +112,7 @@ test('before the lock the week is live: a deleted plan drops out', function (): 
         ->and($data['summary']['total_plan'])->toBe(1);
 });
 
-test('a plan deleted after the lock still counts and stays unvisited; one deleted before it does not', function (): void {
+test('a weekly plan deleted after the lock still counts and stays unvisited; one deleted before it does not', function (): void {
     $deletedAfter = $this->reportOutlet($this->org, ['nama_outlet' => 'HAPUS SESUDAH']);
     $deletedBefore = $this->reportOutlet($this->org, ['nama_outlet' => 'HAPUS SEBELUM']);
 
@@ -120,8 +121,8 @@ test('a plan deleted after the lock still counts and stays unvisited; one delete
 
     Carbon::setTestNow('2026-11-25 16:59:59');
     $before->delete();
-    Carbon::setTestNow('2026-11-25 17:00:00');
-    $after->delete(); // exactly at the lock: not deleted before it
+    Carbon::setTestNow('2026-11-26 09:00:00');
+    $after->delete();
 
     $data = lockSummary($this, '2026-11-30 09:00:00');
 
@@ -165,7 +166,7 @@ test('a restore before the lock makes the plan count again', function (): void {
     expect(lockSummary($this, '2026-11-30 09:00:00')['summary']['total_plan'])->toBe(1);
 });
 
-test('a plan of a locked week cannot be moved out of it; within the week, or before the lock, it can', function (): void {
+test('a weekly plan cannot leave the snapshot or become daily after the lock', function (): void {
     $outlet = $this->reportOutlet($this->org);
     $plan = lockPlanAt('2026-11-20 09:00:00', $this->sales, $outlet, '2026-11-24');
 
@@ -179,10 +180,36 @@ test('a plan of a locked week cannot be moved out of it; within the week, or bef
     expect(fn () => $plan->fresh()->update(['visitable_id' => $this->reportOutlet($this->org)->id]))->toThrow(PlanVisitRuleException::class);
     expect(fn () => $plan->fresh()->update(['user_id' => $this->reportSales($this->org)->id]))->toThrow(PlanVisitRuleException::class);
 
-    // Same week, same target: allowed, still counted.
-    $plan->fresh()->update(['schedule_scope' => 'weekly']);
+    expect(fn () => $plan->fresh()->update(['schedule_scope' => 'daily']))->toThrow(PlanVisitRuleException::class);
     expect($plan->fresh()->period_start->toDateString())->toBe('2026-11-23')
         ->and(lockSummary($this, '2026-11-30 09:00:00')['summary']['total_plan'])->toBe(1);
+});
+
+test('daily plans follow H+1 after the cutoff and their creation, deletion, restore and moves change the live count', function (): void {
+    $outlet = $this->reportOutlet($this->org);
+    SystemSetting::factory()->withMinDays(1)->create();
+    Carbon::setTestNow('2026-11-26 09:00:00');
+
+    $this->actingAs($this->sales, 'sanctum')
+        ->postJson('/api/planvisit', ['outlet_id' => $outlet->id, 'tanggal_visit' => '2026-11-26'])
+        ->assertStatus(400);
+    $response = $this->postJson('/api/planvisit', ['outlet_id' => $outlet->id, 'tanggal_visit' => '2026-11-27'])
+        ->assertOk();
+
+    $plan = PlanVisit::findOrFail($response->json('data.id'));
+    $count = fn () => $this->report->forUser($this->sales, $this->week)['summary']['total_plan'];
+    expect($this->week->isLocked())->toBeTrue()->and($count())->toBe(1);
+
+    $plan->delete();
+    expect($count())->toBe(0);
+    $plan->restore();
+    expect($count())->toBe(1);
+
+    $plan->update(['tanggal_visit' => '2026-12-04']);
+    expect($count())->toBe(0);
+    $plan->update(['tanggal_visit' => '2026-11-27']);
+    expect($count())->toBe(1)
+        ->and($plan->fresh()->created_at->toDateTimeString())->toBe('2026-11-26 09:00:00');
 });
 
 test('a plan moved into a locked week does not count there', function (): void {
@@ -218,10 +245,13 @@ test('rows without created_at count as active before the lock', function (): voi
 test('the API, the team report and the Excel export use the locked plan set', function (): void {
     $kept = $this->reportOutlet($this->org);
     $late = $this->reportOutlet($this->org);
+    $daily = $this->reportOutlet($this->org);
     lockPlanAt('2026-11-20 09:00:00', $this->sales, $kept, '2026-11-26');
     $this->visitFor($this->sales, $kept, '2026-11-26');
     lockPlanAt('2026-11-25 18:00:00', $this->sales, $late, '2026-11-28');
     $this->visitFor($this->sales, $late, '2026-11-28');
+    lockPlanAt('2026-11-26 09:00:00', $this->sales, $daily, '2026-11-27', 'daily');
+    $this->visitFor($this->sales, $daily, '2026-11-27');
 
     Carbon::setTestNow('2026-11-30 09:00:00');
 
@@ -230,8 +260,8 @@ test('the API, the team report and the Excel export use the locked plan set', fu
         ->assertOk()
         ->assertJsonPath('data.week.locked', true)
         ->assertJsonPath('data.week.locked_at', '2026-11-25T17:00:00+07:00')
-        ->assertJsonPath('data.summary.total_plan', 1)
-        ->assertJsonPath('data.summary.plan_tervisit', 1)
+        ->assertJsonPath('data.summary.total_plan', 2)
+        ->assertJsonPath('data.summary.plan_tervisit', 2)
         ->assertJsonPath('data.summary.extracall', 1)
         ->assertJsonPath('data.plan_belum_tervisit', []);
 
@@ -239,11 +269,11 @@ test('the API, the team report and the Excel export use the locked plan set', fu
     $export = new PlanVisitWeeklyReportExport($team);
     $row = collect($export->array())->firstWhere(0, $this->sales->username);
 
-    expect($team['summary'])->toMatchArray(['total_plan' => 1, 'plan_tervisit' => 1, 'extracall' => 1])
-        ->and(array_slice($row, 4, 4))->toBe([1, 1, 0, 1])
-        ->and($export->planStatusNote())->toStartWith('Final: plan yang aktif saat kunci 25-11-2026 17.00.');
+    expect($team['summary'])->toMatchArray(['total_plan' => 2, 'plan_tervisit' => 2, 'extracall' => 1])
+        ->and(array_slice($row, 4, 4))->toBe([2, 2, 0, 1])
+        ->and($export->planStatusNote())->toStartWith('Final: plan weekly yang aktif saat kunci 25-11-2026 17.00.');
 
     Carbon::setTestNow('2026-11-24 09:00:00');
     $provisional = new PlanVisitWeeklyReportExport($this->report->forTeam($this->reportAdmin(), $this->week));
-    expect($provisional->planStatusNote())->toStartWith('Sementara: plan dikunci 25-11-2026 17.00');
+    expect($provisional->planStatusNote())->toStartWith('Sementara: plan weekly dikunci 25-11-2026 17.00');
 });

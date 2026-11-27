@@ -465,10 +465,9 @@ class PlanVisitImport implements OnEachRow, ShouldQueue, WithChunkReading, WithE
         $now = $this->submittedAt->copy();
         $today = $now->copy()->startOfDay();
 
-        $cutoffTime = self::uploadCutoffTimeFor($today);
-        $cutoffLabel = self::uploadCutoffLabel();
-
         if ($this->scheduleScope === 'weekly') {
+            $cutoffTime = self::uploadCutoffTimeFor($today);
+            $cutoffLabel = self::uploadCutoffLabel();
             if ($tanggal->isoWeekYear === $now->isoWeekYear && $tanggal->weekOfYear === $now->weekOfYear && $now->gt($cutoffTime)) {
                 throw new Exception('Plan minggu '.$tanggal->weekOfYear.' sudah melewati batas cut-off '.$cutoffLabel.'.');
             }
@@ -490,10 +489,6 @@ class PlanVisitImport implements OnEachRow, ShouldQueue, WithChunkReading, WithE
 
         if ($tanggal->lt($minimumAllowedDate)) {
             throw new Exception('Tanggal '.$tanggal->format('Y-m-d').' tidak valid. Minimal satu minggu dari hari ini (>= '.$minimumAllowedDate->format('Y-m-d').').');
-        }
-
-        if ($tanggal->isoWeekYear === $now->isoWeekYear && $tanggal->weekOfYear <= $now->weekOfYear && $now->gt($cutoffTime)) {
-            throw new Exception('Plan minggu '.$tanggal->weekOfYear.' sudah melewati batas cut-off '.$cutoffLabel.'.');
         }
     }
 

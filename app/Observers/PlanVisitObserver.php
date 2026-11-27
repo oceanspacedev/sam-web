@@ -31,7 +31,7 @@ class PlanVisitObserver
         $this->assertPlacementAllowed($plan, checkVisits: true);
 
         // The activation time the locked report counts by (see activationTime()).
-        if (! $plan->isDirty('created_at')) {
+        if ($plan->isWeekly() && ! $plan->isDirty('created_at')) {
             $plan->created_at = $this->activationTime($plan);
         }
 
@@ -62,9 +62,10 @@ class PlanVisitObserver
         $restoring = $plan->isDirty('deleted_at') && $plan->deleted_at === null;
         $changesWeek = $this->changesWeek($plan);
 
-        // A plan of a locked week stays there: moving it out would drop it
-        // from a final report. Deleting it keeps it counted for that week.
-        if ($changesWeek && $plan->getOriginal('period_start')) {
+        $wasWeekly = $plan->getOriginal('schedule_scope') === 'weekly';
+
+        // A weekly plan stays in its locked snapshot even when later deleted.
+        if ($wasWeekly && ($changesWeek || ! $plan->isWeekly()) && $plan->getOriginal('period_start')) {
             $previousStart = Carbon::parse($plan->getOriginal('period_start'));
 
             if (PlanVisitWeeklyCutoff::isLocked($previousStart)) {
@@ -79,7 +80,7 @@ class PlanVisitObserver
         }
 
         // created_at is the activation time the locked report counts by.
-        if ($restoring) {
+        if ($plan->isWeekly() && $restoring && $wasWeekly) {
             $deletedAt = $plan->getOriginal('deleted_at');
             $activeAtLock = $deletedAt && $plan->period_start
                 && Carbon::parse($deletedAt)->gte(PlanVisitWeeklyCutoff::lockAt(Carbon::parse($plan->period_start)));
@@ -89,7 +90,7 @@ class PlanVisitObserver
             if (! $activeAtLock) {
                 $plan->created_at = $this->activationTime($plan);
             }
-        } elseif ($changesWeek) {
+        } elseif ($plan->isWeekly() && ($changesWeek || ! $wasWeekly)) {
             $plan->created_at = $this->activationTime($plan);
         }
 

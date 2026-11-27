@@ -360,6 +360,25 @@ test('the admin create form shows the week conflict on the date field', function
     expect(PlanVisit::query()->where('visitable_id', $outlet->id)->count())->toBe(1);
 });
 
+test('Filament refuses weekly creation after the cutoff and still accepts a daily plan', function () {
+    ['sales' => $sales, 'outlet' => $outlet] = oneWeekFixture();
+    Carbon::setTestNow('2026-11-25 17:00:01');
+    $this->actingAs(oneWeekAdmin());
+    $target = ['user_id' => $sales->id, 'visitable_type' => Outlet::class, 'visitable_id' => $outlet->id];
+
+    Livewire::test(CreatePlanVisitPage::class)
+        ->fillForm($target + ['schedule_scope' => 'weekly', 'schedule_week_selector' => '48_2026-11-23'])
+        ->call('create')
+        ->assertHasFormErrors(['schedule_week_selector' => 'Plan mingguan sudah melewati batas Rabu 17.00. Pilih minggu berikutnya.']);
+
+    Livewire::test(CreatePlanVisitPage::class)
+        ->fillForm($target + ['schedule_scope' => 'daily', 'tanggal_visit' => '2026-11-27'])
+        ->call('create')
+        ->assertHasNoFormErrors();
+
+    expect(PlanVisit::query()->sole()->schedule_scope)->toBe('daily');
+});
+
 test('the admin edit form refuses moving a plan into a taken week and keeps the record', function () {
     ['sales' => $sales, 'outlet' => $outlet] = oneWeekFixture();
     $this->actingAs(oneWeekAdmin());

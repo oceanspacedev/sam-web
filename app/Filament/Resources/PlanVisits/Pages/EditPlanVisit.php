@@ -27,6 +27,10 @@ class EditPlanVisit extends EditRecord
     protected function handleRecordUpdate(Model $record, array $data): Model
     {
         try {
+            if (! $record->isWeekly()) {
+                PlanVisitResource::assertWeeklyCreationAllowed($data);
+            }
+
             return parent::handleRecordUpdate($record, $data);
         } catch (ValidationException $exception) {
             // The save failed: the form keeps the user's input, the record its stored values.

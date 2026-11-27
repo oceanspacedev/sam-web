@@ -188,24 +188,25 @@ test('orphan PLANNED visit blocks second PLANNED in same weekly period', functio
     Carbon::setTestNow();
 });
 
-test('daily plans still allow multiple PLANNED visits within one week', function () {
+test('pre-rule daily plans in one week still give one PLANNED visit for that week', function () {
     $hierarchy = weeklyOnceHierarchy('daily-multi');
     $user = weeklyOnceUser($hierarchy);
     $outlet = weeklyOnceOutlet($hierarchy, 'ONCE-DAILY');
 
     $monday = Carbon::parse('2026-07-20')->startOfDay();
     $thursday = $monday->copy()->addDays(3);
+    $plan = fn (Carbon $date) => array_merge(PlanVisit::schedulePayload($date, 'daily'), [
+        'user_id' => $user->id,
+        'visitable_type' => Outlet::class,
+        'visitable_id' => $outlet->id,
+    ]);
 
-    foreach ([$monday, $thursday] as $planDate) {
-        PlanVisit::create(array_merge(
-            PlanVisit::schedulePayload($planDate, 'daily'),
-            [
-                'user_id' => $user->id,
-                'visitable_type' => Outlet::class,
-                'visitable_id' => $outlet->id,
-            ]
-        ));
-    }
+    $mondayPlan = PlanVisit::create($plan($monday));
+
+    // A second daily plan in the week is refused now; only older data can hold one.
+    expect(fn () => PlanVisit::create($plan($thursday)))
+        ->toThrow(\App\Exceptions\PlanVisitWeekConflictException::class);
+    $thursdayPlan = PlanVisit::withoutEvents(fn () => PlanVisit::create($plan($thursday)));
 
     Carbon::setTestNow($monday->copy()->setTime(9, 0));
     $first = $this->actingAs($user, 'sanctum')
@@ -217,7 +218,7 @@ test('daily plans still allow multiple PLANNED visits within one week', function
     $second = $this->actingAs($user, 'sanctum')
         ->postJson('/api/visit/checkin', weeklyOnceCheckin($outlet->id, 'PLANNED'));
     $second->assertOk();
-    expect($second->json('data.tipe_visit'))->toBe('PLANNED');
+    expect($second->json('data.tipe_visit'))->toBe('EXTRACALL');
 
     $plannedCount = Visit::query()
         ->where('user_id', $user->id)
@@ -226,14 +227,9 @@ test('daily plans still allow multiple PLANNED visits within one week', function
         ->whereBetween('tanggal_visit', [$monday->toDateString(), $monday->copy()->addDays(6)->toDateString()])
         ->count();
 
-    expect($plannedCount)->toBe(2)
-        ->and(
-            PlanVisit::query()
-                ->where('user_id', $user->id)
-                ->where('visitable_id', $outlet->id)
-                ->whereNull('realized_at')
-                ->count()
-        )->toBe(0);
+    expect($plannedCount)->toBe(1)
+        ->and($mondayPlan->fresh()->realized_visit_id)->toBe($first->json('data.id'))
+        ->and($thursdayPlan->fresh()->realized_at)->toBeNull();
 
     Carbon::setTestNow();
 });
@@ -448,7 +444,7 @@ test('monday check-in realizes this weeks weekly plan not the previous week', fu
     Carbon::setTestNow();
 });
 
-test('planned visit already linked to previous week does not block this weeks realization', function () {
+test('a PLANNED visit already in the week makes the next visit EXTRACALL, even when old data linked it to the previous week', function () {
     $hierarchy = weeklyOnceHierarchy('legacy-mislink');
     $user = weeklyOnceUser($hierarchy);
     $outlet = weeklyOnceOutlet($hierarchy, 'ONCE-LEG');
@@ -490,9 +486,10 @@ test('planned visit already linked to previous week does not block this weeks re
     $checkin = $this->actingAs($user, 'sanctum')
         ->postJson('/api/visit/checkin', weeklyOnceCheckin($outlet->id, 'PLANNED'));
 
+    // One PLANNED visit per sales, outlet and week: Monday's visit already is.
     $checkin->assertOk();
-    expect($checkin->json('data.tipe_visit'))->toBe('PLANNED')
-        ->and($thisWeek->fresh()->realized_visit_id)->toBe($checkin->json('data.id'))
+    expect($checkin->json('data.tipe_visit'))->toBe('EXTRACALL')
+        ->and($thisWeek->fresh()->realized_visit_id)->toBeNull()
         ->and($lastWeek->fresh()->realized_visit_id)->toBe($mondayVisit->id);
 
     Carbon::setTestNow();

@@ -4,6 +4,7 @@ namespace App\Http\Controllers\API;
 
 use App\Exceptions\Api\BadRequestException;
 use App\Exceptions\Api\ResourceNotFoundException;
+use App\Exceptions\PlanVisitRuleException;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\API\StoreBulkPlanVisitRequest;
 use App\Http\Requests\API\StorePlanVisitRequest;
@@ -430,12 +431,12 @@ class PlanVisitController extends Controller
                     'message' => $exception->getMessage(),
                 ]);
 
-                $failed[] = [
+                $failed[] = array_merge([
                     'type' => $item['type'],
                     'id' => $item['id'],
                     'nama' => $target?->nama_outlet,
                     'message' => $exception->getMessage(),
-                ];
+                ], is_array($exception->getData()) ? $exception->getData() : []);
             }
         }
 
@@ -549,6 +550,16 @@ class PlanVisitController extends Controller
 
         try {
             $addPlan = PlanVisit::createOrRestoreForPeriod($attributes);
+        } catch (PlanVisitRuleException $exception) {
+            Log::channel('planvisit')->warning('Plan visit add refused by a weekly rule', [
+                'user_id' => $user->id,
+                'visitable_type' => $visitableType,
+                'visitable_id' => $target->id,
+                'period_start' => $schedulePayload['period_start'],
+                'reason' => $exception->reason(),
+            ]);
+
+            throw new BadRequestException($exception->getMessage(), $exception->toApiData());
         } catch (ValidationException $exception) {
             Log::channel('planvisit')->warning('Plan visit add failed: duplicate', [
                 'user_id' => $user->id,

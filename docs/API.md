@@ -632,7 +632,39 @@ Input:
 
 Output `200`: `meta.message = "berhasil"`, `data = PlanVisitResource`.
 
-Business rules include min plan day from system settings, duplicate plan prevention, and register visit permission.
+Business rules include min plan day from system settings, register visit permission, and **one plan per target per ISO week** (below).
+
+#### One plan per target per week
+
+A sales holds at most one active plan per target (outlet or LEAD/NOO) per ISO week (Monday–Sunday, Asia/Jakarta): one weekly plan for that week, or one daily plan on one day of it. A soft-deleted plan does not hold the week. The same rule applies to `POST /api/planvisit/bulk`, the admin web form and the Excel import.
+
+Output `400` when the week is already taken (also for the exact same day and scope):
+
+```json
+{
+  "meta": {
+    "code": 400,
+    "status": "error",
+    "message": "Outlet ini sudah punya plan di minggu ini (harian Selasa 24 Nov)."
+  },
+  "data": {
+    "reason": "plan_week_conflict",
+    "existing_plan": {
+      "id": 123,
+      "schedule_scope": "daily",
+      "period_start": "2026-11-24",
+      "period_end": "2026-11-24"
+    }
+  },
+  "errors": null
+}
+```
+
+`meta.message` is ready to show. It starts with `Outlet ini` or `LEAD/NOO ini`, and names the existing plan as `harian <Hari> <tgl> <Bln>` or `mingguan <tgl> – <tgl> <Bln>`. Match on `data.reason`, not on the text. In `POST /api/planvisit/bulk`, a refused target appears in `data.failed[]` with the same `message`, plus `reason` and `existing_plan`; the other targets are still created. Other failures keep `data = null` (single) or only `type`, `id`, `nama`, `message` (bulk), except `reason: "plan_busy"` (`Plan visit lain untuk sales ini masih diproses. Coba lagi sebentar.`): another write of the same sales (for example an Excel import chunk) held the per-sales row lock past the database lock wait timeout; nothing was written and retrying is safe.
+
+To show "already planned this week" before posting, read the week with `GET /api/planvisit?period=week&date=<any day of the week>` (or `week` + `tahun`) and look for the target's `visitable_type` + `visitable_id`; both daily and weekly plans of the week are returned.
+
+Only one visit per target per week can be `PLANNED`: the first visit that realizes the week's plan. Any other visit to that target in the same week is `EXTRACALL`. A daily plan is realized by a visit on its day or the day before/after, but only within the same ISO week.
 
 ### `DELETE /api/planvisit/{id}`
 

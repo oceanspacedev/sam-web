@@ -5,6 +5,7 @@ namespace App\Observers;
 use App\Models\PlanVisit;
 use App\Models\Visit;
 use App\Support\PlanVisitMatcher;
+use App\Support\PlanVisitWriteLock;
 use Carbon\Carbon;
 
 class VisitObserver
@@ -18,9 +19,14 @@ class VisitObserver
         $this->calculateDurasiVisit($visit);
     }
 
+    /**
+     * Runs under the sales' lock (Visit::save). The visit takes an open plan of
+     * its week, or a PLANNED label is not backed and becomes EXTRACALL: two
+     * requests that both validated PLANNED before the lock cannot both keep it.
+     */
     public function created(Visit $visit): void
     {
-        $this->markRelatedPlanVisit($visit);
+        $this->markRelatedPlanVisit($visit, demoteWhenUnmatched: true);
     }
 
     public function updated(Visit $visit): void
@@ -54,6 +60,17 @@ class VisitObserver
 
     private const MATCH_KEY = ['user_id', 'visitable_type', 'visitable_id', 'tanggal_visit'];
 
+    /**
+     * Deleting the visit cleared its plan link, and the week may have been
+     * used by another visit since. A restored visit is matched again like a
+     * new one: it takes an open plan of its week or, if none is left, a
+     * PLANNED label becomes EXTRACALL, so a week never has two PLANNED visits.
+     */
+    public function restored(Visit $visit): void
+    {
+        $this->markRelatedPlanVisit($visit, demoteWhenUnmatched: true);
+    }
+
     public function deleted(Visit $visit): void
     {
         PlanVisit::query()
@@ -69,7 +86,7 @@ class VisitObserver
         // A visit realizes one plan period. Saving it again (check-out, an
         // edit) must not let it take a second plan, e.g. tomorrow's daily
         // plan through the ±1 day window.
-        if (PlanVisit::query()->where('realized_visit_id', $visit->id)->exists()) {
+        if (PlanVisitWriteLock::current(PlanVisit::query())->where('realized_visit_id', $visit->id)->exists()) {
             return;
         }
 

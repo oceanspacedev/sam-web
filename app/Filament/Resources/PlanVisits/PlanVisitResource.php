@@ -24,6 +24,7 @@ use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\Hidden;
 use Filament\Forms\Components\Radio;
 use Filament\Forms\Components\Select;
+use Filament\Notifications\Notification;
 use Filament\Resources\Resource;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Schema;
@@ -35,6 +36,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Routing\Route;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Validation\ValidationException;
 
 class PlanVisitResource extends Resource
 {
@@ -371,6 +373,26 @@ class PlanVisitResource extends Resource
         $creator = $record->creator?->nama_lengkap;
 
         return $creator ? 'Dibuat oleh '.$creator : null;
+    }
+
+    /**
+     * A plan the model refused (same period key, or another plan in the ISO
+     * week): notify, and show the reason on the visible date input, since
+     * period_start is derived rather than a form field.
+     */
+    public static function throwScheduleConflict(ValidationException $exception, array $data): never
+    {
+        $message = $exception->validator->errors()->first('period_start') ?: $exception->getMessage();
+
+        Notification::make()
+            ->title('Plan visit bentrok')
+            ->body($message)
+            ->danger()
+            ->send();
+
+        $field = ($data['schedule_scope'] ?? 'daily') === 'weekly' ? 'data.schedule_week_selector' : 'data.tanggal_visit';
+
+        throw ValidationException::withMessages([$field => $message]);
     }
 
     public static function prepareSchedulePayload(array $data): array

@@ -1,5 +1,8 @@
 <?php
 
+// PLANNED visits here are stored data (orphan or linked before the plan); written past the observer,
+// which would demote an unmatched PLANNED label on a live write.
+
 use App\Exports\Visit\VisitsThisMonthSheet;
 use App\Models\Outlet;
 use App\Models\PlanVisit;
@@ -18,13 +21,13 @@ it('labels planned visits as Daily or Weekly from the linked plan', function () 
     $user = visitExportUser();
     $outlet = Outlet::factory()->create();
 
-    $dailyVisit = Visit::factory()->create([
+    $dailyVisit = Visit::withoutEvents(fn () => Visit::factory()->create([
         'user_id' => $user->id,
         'visitable_type' => Outlet::class,
         'visitable_id' => $outlet->id,
         'tipe_visit' => 'PLANNED',
         'tanggal_visit' => '2026-08-18',
-    ]);
+    ]));
     PlanVisit::factory()->create(array_merge(
         PlanVisit::schedulePayload('2026-08-18', 'daily'),
         [
@@ -36,15 +39,15 @@ it('labels planned visits as Daily or Weekly from the linked plan', function () 
         ]
     ));
 
-    $weeklyVisit = Visit::factory()->create([
+    $weeklyVisit = Visit::withoutEvents(fn () => Visit::factory()->create([
         'user_id' => $user->id,
         'visitable_type' => Outlet::class,
         'visitable_id' => $outlet->id,
         'tipe_visit' => 'PLANNED',
-        'tanggal_visit' => '2026-08-17',
-    ]);
+        'tanggal_visit' => '2026-08-24',
+    ]));
     PlanVisit::factory()->create(array_merge(
-        PlanVisit::schedulePayload('2026-08-17', 'weekly'),
+        PlanVisit::schedulePayload('2026-08-24', 'weekly'),
         [
             'user_id' => $user->id,
             'visitable_type' => Outlet::class,
@@ -69,12 +72,12 @@ it('labels extracall and orphan planned visits without a schedule', function () 
         'tipe_visit' => 'EXTRACALL',
     ]);
 
-    $orphanPlanned = Visit::factory()->create([
+    $orphanPlanned = Visit::withoutEvents(fn () => Visit::factory()->create([
         'user_id' => $user->id,
         'visitable_type' => Outlet::class,
         'visitable_id' => $outlet->id,
         'tipe_visit' => 'PLANNED',
-    ]);
+    ]));
 
     expect($extracall->plannedScheduleLabel())->toBe('-')
         ->and($orphanPlanned->plannedScheduleLabel())->toBe('-');
@@ -84,13 +87,13 @@ it('includes jadwal in the monthly visit export sheet', function () {
     $user = visitExportUser();
     $outlet = Outlet::factory()->create();
 
-    $visit = Visit::factory()->create([
+    $visit = Visit::withoutEvents(fn () => Visit::factory()->create([
         'user_id' => $user->id,
         'visitable_type' => Outlet::class,
         'visitable_id' => $outlet->id,
         'tipe_visit' => 'PLANNED',
         'tanggal_visit' => '2026-08-19',
-    ]);
+    ]));
     PlanVisit::factory()->create(array_merge(
         PlanVisit::schedulePayload('2026-08-19', 'weekly'),
         [

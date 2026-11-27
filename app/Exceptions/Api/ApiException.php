@@ -63,6 +63,14 @@ abstract class ApiException extends Exception
     }
 
     /**
+     * Additional error data sent as the response's `data`.
+     */
+    public function getData(): mixed
+    {
+        return $this->errorData;
+    }
+
+    /**
      * Set additional error data
      */
     public function withData(mixed $data): static

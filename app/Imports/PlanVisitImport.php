@@ -16,6 +16,7 @@ use App\Support\StorageDisk;
 use Carbon\Carbon;
 use Exception;
 use Illuminate\Contracts\Queue\ShouldQueue;
+use Illuminate\Database\DeadlockException;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -151,6 +152,10 @@ class PlanVisitImport implements OnEachRow, ShouldQueue, WithChunkReading, WithE
             } else {
                 $this->incrementUpdated();
             }
+        } catch (DeadlockException $exception) {
+            // MySQL may have rolled the whole chunk transaction back: fail the chunk
+            // as a unit instead of recording results of rows that no longer exist.
+            throw $exception;
         } catch (Exception $exception) {
             $this->rememberError($rowIndex, $data, $exception->getMessage());
 
@@ -727,9 +732,14 @@ class PlanVisitImport implements OnEachRow, ShouldQueue, WithChunkReading, WithE
         }
     }
 
+    /**
+     * Each chunk is one database transaction that holds the row lock of every
+     * sales it writes until it commits; small chunks keep check-ins and app
+     * plan writes of those sales from waiting long.
+     */
     public function chunkSize(): int
     {
-        return 1000;
+        return 100;
     }
 
     public function getSummaryKey(): string

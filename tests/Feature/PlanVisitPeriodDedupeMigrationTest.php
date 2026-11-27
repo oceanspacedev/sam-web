@@ -1,5 +1,8 @@
 <?php
 
+// PLANNED visits here are stored data (orphan or linked before the plan); written past the observer,
+// which would demote an unmatched PLANNED label on a live write.
+
 use App\Models\Outlet;
 use App\Models\Role;
 use App\Models\User;
@@ -18,21 +21,21 @@ it('dedupe prefers realized keeper and demotes the duplicate realized planned vi
         $table->dropUnique('plan_visits_user_visitable_scope_period_unique');
     });
 
-    $keeperVisit = Visit::factory()->create([
+    $keeperVisit = Visit::withoutEvents(fn () => Visit::factory()->create([
         'user_id' => $user->id,
         'visitable_type' => Outlet::class,
         'visitable_id' => $outlet->id,
         'tanggal_visit' => $periodStart,
         'tipe_visit' => 'PLANNED',
-    ]);
+    ]));
 
-    $duplicateVisit = Visit::factory()->create([
+    $duplicateVisit = Visit::withoutEvents(fn () => Visit::factory()->create([
         'user_id' => $user->id,
         'visitable_type' => Outlet::class,
         'visitable_id' => $outlet->id,
         'tanggal_visit' => '2026-07-22',
         'tipe_visit' => 'PLANNED',
-    ]);
+    ]));
 
     $keeperId = DB::table('plan_visits')->insertGetId([
         'user_id' => $user->id,
@@ -96,13 +99,13 @@ it('dedupe keeps the realized plan when an unrealized duplicate shares the perio
         $table->dropUnique('plan_visits_user_visitable_scope_period_unique');
     });
 
-    $realizedVisit = Visit::factory()->create([
+    $realizedVisit = Visit::withoutEvents(fn () => Visit::factory()->create([
         'user_id' => $user->id,
         'visitable_type' => Outlet::class,
         'visitable_id' => $outlet->id,
         'tanggal_visit' => $periodStart,
         'tipe_visit' => 'PLANNED',
-    ]);
+    ]));
 
     DB::table('plan_visits')->insert([
         'user_id' => $user->id,

@@ -2,6 +2,8 @@
 
 namespace App\Models;
 
+use App\Exceptions\PlanVisitWeekConflictException;
+use App\Support\PlanVisitWriteLock;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -21,9 +23,23 @@ class PlanVisit extends Model
     /**
      * Unique period key: (user_id, visitable_type, visitable_id, schedule_scope, period_start).
      * Soft-deleted rows still occupy that key — restore/reuse instead of inserting a duplicate.
+     *
+     * One active plan per (user_id, visitable_type, visitable_id) per ISO week:
+     * the observer checks it, and save() runs such writes under a per-sales
+     * lock (PlanVisitWriteLock) so concurrent requests cannot both pass.
      */
     protected $guarded = [
         'id',
+    ];
+
+    /** Stored columns that place a plan; a save of a copy loaded before they changed is refused. */
+    public const STORED_PLACEMENT_COLUMNS = [
+        'user_id', 'visitable_type', 'visitable_id', 'schedule_scope', 'period_start', 'deleted_at',
+    ];
+
+    /** Columns whose change can put the plan into a (new) week. */
+    private const WEEK_PLACEMENT_COLUMNS = [
+        'user_id', 'visitable_type', 'visitable_id', 'schedule_scope', 'period_start', 'tanggal_visit', 'deleted_at',
     ];
 
     protected $hidden = [
@@ -200,7 +216,7 @@ class PlanVisit extends Model
             ? $periodStart->toDateString()
             : Carbon::parse($periodStart)->toDateString();
 
-        return static::withTrashed()
+        return PlanVisitWriteLock::current(static::withTrashed())
             ->where('user_id', $userId)
             ->where('visitable_type', $visitableType)
             ->where('visitable_id', $visitableId)
@@ -229,16 +245,15 @@ class PlanVisit extends Model
     /**
      * Create a plan for the period key, or restore the soft-deleted row that still occupies it.
      *
-     * @throws ValidationException when an active plan already occupies the key
+     * @throws ValidationException when an active plan already holds the key or its ISO week
+     *                             (PlanVisitWeekConflictException)
      */
     public static function createOrRestoreForPeriod(array $attributes): static
     {
         $existing = static::findForPeriodAttributes($attributes);
 
         if ($existing && ! $existing->trashed()) {
-            throw ValidationException::withMessages([
-                'period_start' => 'Plan visit untuk target, scope, dan periode ini sudah ada.',
-            ]);
+            throw PlanVisitWeekConflictException::forExisting($existing);
         }
 
         if ($existing) {
@@ -248,16 +263,14 @@ class PlanVisit extends Model
         try {
             return static::create($attributes);
         } catch (ValidationException|UniqueConstraintViolationException $exception) {
-            $existing = static::findForPeriodAttributes($attributes);
+            $existing = static::findForPeriodAttributes($attributes, current: true);
 
             if ($existing?->trashed()) {
                 return $existing->restoreForReuse($attributes);
             }
 
             if ($existing) {
-                throw ValidationException::withMessages([
-                    'period_start' => 'Plan visit untuk target, scope, dan periode ini sudah ada.',
-                ]);
+                throw PlanVisitWeekConflictException::forExisting($existing);
             }
 
             throw $exception;
@@ -287,7 +300,7 @@ class PlanVisit extends Model
         try {
             return [static::create($attributes), true];
         } catch (ValidationException|UniqueConstraintViolationException $exception) {
-            $existing = static::findForPeriodAttributes($attributes);
+            $existing = static::findForPeriodAttributes($attributes, current: true);
 
             if (! $existing) {
                 throw $exception;
@@ -304,7 +317,92 @@ class PlanVisit extends Model
         }
     }
 
-    public static function findForPeriodAttributes(array $attributes): ?static
+    /**
+     * The active plan that already holds the ISO week (Mon–Sun) of $periodStart
+     * for this user and target, daily or weekly. Duplicates from before the rule count.
+     */
+    public static function activePlanInWeek(
+        int $userId,
+        string $visitableType,
+        int $visitableId,
+        Carbon|string $periodStart,
+        ?int $exceptId = null,
+    ): ?static {
+        $monday = Carbon::parse($periodStart)->startOfDay()->startOfWeek(Carbon::MONDAY);
+
+        return PlanVisitWriteLock::current(static::query())
+            ->where('user_id', $userId)
+            ->where('visitable_type', $visitableType)
+            ->where('visitable_id', $visitableId)
+            ->whereDate('period_start', '>=', $monday->toDateString())
+            ->whereDate('period_start', '<=', $monday->copy()->addDays(6)->toDateString())
+            ->when($exceptId, fn (Builder $query) => $query->whereKeyNot($exceptId))
+            ->orderByRaw('case when realized_at is null then 1 else 0 end')
+            ->orderBy('period_start')
+            ->orderBy('id')
+            ->first();
+    }
+
+    /**
+     * @throws PlanVisitWeekConflictException when another active plan holds the week
+     */
+    public function assertWeekIsFree(): void
+    {
+        if ($this->trashed() || ! $this->user_id || ! $this->visitable_type || ! $this->visitable_id || ! $this->period_start) {
+            return;
+        }
+
+        $existing = static::activePlanInWeek(
+            (int) $this->user_id,
+            (string) $this->visitable_type,
+            (int) $this->visitable_id,
+            $this->period_start,
+            $this->exists ? (int) $this->id : null,
+        );
+
+        if ($existing) {
+            throw PlanVisitWeekConflictException::forExisting($existing);
+        }
+    }
+
+    /**
+     * A write that can put the plan into a week (create, restore, move) runs
+     * under the sales' row lock (PlanVisitWriteLock), so the observer's week
+     * check reads committed data and the write is atomic against other
+     * requests for the same sales.
+     */
+    public function save(array $options = []): bool
+    {
+        if (! $this->user_id || ($this->exists && ! $this->isDirty(self::WEEK_PLACEMENT_COLUMNS))) {
+            return parent::save($options);
+        }
+
+        // A re-save from this model's own events, inside the guarded save below.
+        if ($this->savingUnderWriteLock) {
+            return parent::save($options);
+        }
+
+        return PlanVisitWriteLock::forUser((int) $this->user_id, $this->getConnection(), function () use ($options): bool {
+            $this->savingUnderWriteLock = true;
+
+            try {
+                PlanVisitWriteLock::assertCurrentPlacement($this, self::STORED_PLACEMENT_COLUMNS);
+
+                return parent::save($options);
+            } finally {
+                $this->savingUnderWriteLock = false;
+            }
+        });
+    }
+
+    /** Set while this instance is saved under the sales lock (see save()). */
+    private bool $savingUnderWriteLock = false;
+
+    /**
+     * @param  bool  $current  read the latest committed row (after a failed insert,
+     *                         when this transaction's snapshot may be older)
+     */
+    public static function findForPeriodAttributes(array $attributes, bool $current = false): ?static
     {
         $userId = (int) ($attributes['user_id'] ?? 0);
         $visitableType = (string) ($attributes['visitable_type'] ?? '');
@@ -317,6 +415,7 @@ class PlanVisit extends Model
         }
 
         return static::queryForPeriodKey($userId, $visitableType, $visitableId, $scheduleScope, $periodStart)
+            ->when($current, fn (Builder $query) => $query->sharedLock())
             ->orderByRaw('deleted_at is not null')
             ->orderBy('id')
             ->first();

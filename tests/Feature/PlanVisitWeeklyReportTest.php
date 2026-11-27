@@ -1,6 +1,8 @@
 <?php
 
+use App\Models\Outlet;
 use App\Models\Register;
+use App\Models\SystemSetting;
 use App\Support\PlanVisitReportWeek;
 use App\Support\PlanVisitWeeklyReport;
 use Carbon\Carbon;
@@ -358,7 +360,7 @@ test('a visit counts from check-in, before check-out', function (): void {
         ->and($this->report->forUser($sales, $this->week)['summary']['plan_tervisit'])->toBe(1);
 });
 
-test('lead and noo targets count as dealers unless the config excludes them', function (): void {
+test('lead and noo targets count as dealers unless System Settings exclude them', function (): void {
     $sales = $this->reportSales();
     $org = $this->reportHierarchy();
     $lead = Register::factory()->create($org + ['nama_outlet' => 'CALON TOKO']);
@@ -372,14 +374,14 @@ test('lead and noo targets count as dealers unless the config excludes them', fu
 
     expect($withRegisters['summary'])->toMatchArray(['total_plan' => 2, 'plan_tervisit' => 1]);
 
-    config(['plan_visit.report.include_registers' => false]);
+    $global = SystemSetting::factory()->global()->create(['report_include_registers' => false]);
     $outletsOnly = $this->report->forUser($sales, $this->week);
 
     expect($outletsOnly['summary'])->toMatchArray(['total_plan' => 1, 'plan_tervisit' => 0, 'extracall' => 0])
         ->and($outletsOnly['total_kunjungan'])->toBe(0)
         ->and(array_column($outletsOnly['plan_belum_tervisit'], 'target_type'))->toBe(['outlet']);
 
-    config(['plan_visit.report.include_registers' => true]);
+    $global->update(['report_include_registers' => true]);
     $this->planFor($sales, Register::factory()->create($org + ['nama_outlet' => 'AAA LEAD']), '2026-12-07', 'weekly');
 
     expect(array_column($this->report->forUser($sales, $this->week)['plan_belum_tervisit'], 'target_type'))
@@ -429,7 +431,7 @@ test('status is decided on the displayed whole number', function (int $visited, 
     '0' => [0, 10, 0, 'perlu_perhatian', 'danger'],
 ]);
 
-test('status follows the configured thresholds', function (): void {
+test('status follows the default thresholds when nothing is configured', function (): void {
     expect(PlanVisitWeeklyReport::statusFor(100))->toBe(['key' => 'tercapai', 'label' => 'Tercapai', 'color' => 'success'])
         ->and(PlanVisitWeeklyReport::statusFor(90)['key'])->toBe('tercapai')
         ->and(PlanVisitWeeklyReport::statusFor(89)['key'])->toBe('siap_siap')
@@ -439,19 +441,16 @@ test('status follows the configured thresholds', function (): void {
         ->and(PlanVisitWeeklyReport::statusFor(null))->toBeNull()
         ->and(PlanVisitWeeklyReport::statusColorFor(83))->toBe('warning')
         ->and(PlanVisitWeeklyReport::statusColorFor(null))->toBe('gray');
+});
 
-    config(['plan_visit.report.status_thresholds' => [
-        ['min' => 50, 'key' => 'ok', 'label' => 'OK', 'color' => 'success'],
-        ['min' => 0, 'key' => 'kurang', 'label' => 'Kurang', 'color' => 'danger'],
-    ]]);
+test('status follows the thresholds of the Global System Setting', function (): void {
+    SystemSetting::factory()->global()->create(['report_status_success_min' => 50, 'report_status_warning_min' => 30]);
 
-    expect(PlanVisitWeeklyReport::statusFor(60))->toBe(['key' => 'ok', 'label' => 'OK', 'color' => 'success'])
-        ->and(PlanVisitWeeklyReport::statusFor(49)['key'])->toBe('kurang');
-
-    // A threshold configured without a colour still yields one.
-    config(['plan_visit.report.status_thresholds' => [['min' => 0, 'key' => 'ada', 'label' => 'Ada']]]);
-
-    expect(PlanVisitWeeklyReport::statusFor(10))->toBe(['key' => 'ada', 'label' => 'Ada', 'color' => 'gray']);
+    // Keys and labels stay fixed; only the minimums move.
+    expect(PlanVisitWeeklyReport::statusFor(60))->toBe(['key' => 'tercapai', 'label' => 'Tercapai', 'color' => 'success'])
+        ->and(PlanVisitWeeklyReport::statusFor(49)['key'])->toBe('siap_siap')
+        ->and(PlanVisitWeeklyReport::statusFor(30)['key'])->toBe('siap_siap')
+        ->and(PlanVisitWeeklyReport::statusFor(29)['key'])->toBe('perlu_perhatian');
 });
 
 test('porsi plan has its own colour thresholds', function (): void {
@@ -467,9 +466,77 @@ test('porsi plan has its own colour thresholds', function (): void {
         // The same 78 is amber as a plan visit status.
         ->and(PlanVisitWeeklyReport::statusColorFor(78))->toBe('warning');
 
-    config(['plan_visit.report.porsi_thresholds' => [['min' => 80, 'color' => 'success'], ['min' => 0, 'color' => 'danger']]]);
+    SystemSetting::factory()->global()->create(['report_porsi_success_min' => 80, 'report_porsi_warning_min' => 0]);
 
-    expect(PlanVisitWeeklyReport::porsiColorFor(78))->toBe('danger');
+    expect(PlanVisitWeeklyReport::porsiColorFor(78))->toBe('warning')
+        ->and(PlanVisitWeeklyReport::porsiColorFor(80))->toBe('success');
+});
+
+test('each team row uses its own sales thresholds and the summary the viewer\'s', function (): void {
+    $strictOrg = $this->reportHierarchy();
+    $defaultOrg = $this->reportHierarchy();
+    SystemSetting::factory()->global()->create();
+    SystemSetting::factory()->forRegion($strictOrg['region_id'])->inheriting()->create([
+        'badanusaha_id' => $strictOrg['badanusaha_id'], 'division_id' => $strictOrg['divisi_id'],
+        'report_status_success_min' => 95, 'report_status_warning_min' => 85,
+        'report_porsi_success_min' => 90, 'report_porsi_warning_min' => 80,
+    ]);
+
+    $strict = $this->reportSales($strictOrg, ['username' => 'strict']);
+    $relaxed = $this->reportSales($defaultOrg, ['username' => 'relaxed']);
+
+    // Both sales: 9 of 10 plans visited (90%), plus 1 extracall (porsi 90%).
+    foreach ([[$strict, $strictOrg], [$relaxed, $defaultOrg]] as [$sales, $org]) {
+        foreach (range(1, 10) as $i) {
+            $outlet = $this->reportOutlet($org);
+            $this->planFor($sales, $outlet, '2026-12-07', 'weekly');
+            if ($i <= 9) {
+                $this->visitFor($sales, $outlet, '2026-12-08');
+            }
+        }
+        $this->visitFor($sales, $this->reportOutlet($org), '2026-12-08');
+    }
+
+    $rows = collect($this->report->forTeam($this->reportAdmin(), $this->week)['rows'])->keyBy('user.username');
+
+    expect($rows['strict'])->toMatchArray(['persen_plan_visit' => 90, 'porsi_plan' => 90, 'porsi_color' => 'success'])
+        ->and($rows['strict']['status']['key'])->toBe('siap_siap')
+        ->and($rows['relaxed'])->toMatchArray(['persen_plan_visit' => 90, 'porsi_plan' => 90, 'porsi_color' => 'success'])
+        ->and($rows['relaxed']['status']['key'])->toBe('tercapai');
+
+    // The summary (90%) follows the viewer: an admin of the strict region sees Siap-siap,
+    // an admin without an assignment sees the Global rules (Tercapai).
+    $strictViewer = $this->reportAdmin('all', $strictOrg);
+
+    expect($this->report->forTeam($strictViewer, $this->week)['summary']['status']['key'])->toBe('siap_siap')
+        ->and($this->report->forTeam($this->reportAdmin(), $this->week)['summary']['status']['key'])->toBe('tercapai')
+        // The sales' own report uses the sales' rules.
+        ->and($this->report->forUser($strict, $this->week)['summary']['status']['key'])->toBe('siap_siap');
+});
+
+test('include registers off for one cluster leaves out only that cluster\'s LEAD/NOO', function (): void {
+    $offOrg = $this->reportHierarchy();
+    $onOrg = $this->reportHierarchy();
+    SystemSetting::factory()->forCluster($offOrg['cluster_id'])->inheriting()->create([
+        'badanusaha_id' => $offOrg['badanusaha_id'], 'division_id' => $offOrg['divisi_id'], 'region_id' => $offOrg['region_id'],
+        'report_include_registers' => false,
+    ]);
+
+    $off = $this->reportSales($offOrg, ['username' => 'off']);
+    $on = $this->reportSales($onOrg, ['username' => 'on']);
+
+    foreach ([[$off, $offOrg], [$on, $onOrg]] as [$sales, $org]) {
+        $this->planFor($sales, Register::factory()->create($org), '2026-12-07', 'weekly');
+        $this->planFor($sales, $this->reportOutlet($org), '2026-12-07', 'weekly');
+        $this->visitFor($sales, Register::factory()->create($org), '2026-12-08');
+    }
+
+    $rows = collect($this->report->forTeam($this->reportAdmin(), $this->week)['rows'])->keyBy('user.username');
+
+    expect($rows['off'])->toMatchArray(['total_plan' => 1, 'extracall' => 0])
+        ->and($rows['off']['kunjungan_per_hari']['selasa'])->toBe(0)
+        ->and($rows['on'])->toMatchArray(['total_plan' => 2, 'extracall' => 1])
+        ->and($this->report->forUser($off, $this->week)['summary']['total_plan'])->toBe(1);
 });
 
 test('the team report has one row per sales and sums them', function (): void {

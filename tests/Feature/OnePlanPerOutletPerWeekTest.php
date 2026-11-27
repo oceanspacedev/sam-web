@@ -12,6 +12,7 @@ use App\Models\Permission;
 use App\Models\PlanVisit;
 use App\Models\Region;
 use App\Models\Role;
+use App\Models\SystemSetting;
 use App\Models\User;
 use App\Models\Visit;
 use App\Support\PlanVisitMatcher;
@@ -455,6 +456,41 @@ test('the admin edit form refuses re-assigning a plan to a sales who has the out
     expect($plan->fresh())
         ->schedule_scope->toBe('weekly')
         ->and($plan->fresh()->period_start->toDateString())->toBe('2026-11-23');
+});
+
+test('a weekly edit that moves the plan to another sales checks that sales\' cut-off', function () {
+    ['sales' => $late, 'outlet' => $outlet] = oneWeekFixture();
+    $early = User::factory()->create(); // no assignment: Global, Rabu 17.00
+    $cluster = $late->clusters()->first();
+    SystemSetting::factory()->global()->create();
+    SystemSetting::factory()->forCluster($cluster)->inheriting()->create([
+        'badanusaha_id' => $cluster->badanusaha_id, 'division_id' => $cluster->divisi_id, 'region_id' => $cluster->region_id,
+        'plan_cutoff_day' => 3, 'plan_cutoff_time' => '12:00',
+    ]);
+    $this->actingAs(oneWeekAdmin());
+
+    // Thursday 11:00: the late sales (Kamis 12.00) may still plan this week, the early one (Rabu 17.00) not.
+    Carbon::setTestNow(Carbon::parse('2026-11-26 11:00:00'));
+    $plan = oneWeekPlan($late, $outlet, '2026-11-23', 'weekly');
+
+    Livewire::test(EditPlanVisitPage::class, ['record' => $plan->getRouteKey()])
+        ->fillForm(['user_id' => $early->id, 'schedule_week_selector' => '48_2026-11-23'])
+        ->call('save')
+        ->assertHasFormErrors(['schedule_week_selector' => 'Plan mingguan sudah melewati batas Rabu 17.00. Pilih minggu berikutnya.']);
+
+    expect($plan->fresh()->user_id)->toBe($late->id);
+
+    // An edit that keeps sales, target and week keeps its activation: allowed even after the cut-off.
+    Carbon::setTestNow(Carbon::parse('2026-11-26 13:00:00'));
+    Livewire::test(EditPlanVisitPage::class, ['record' => $plan->getRouteKey()])
+        ->fillForm(['schedule_week_selector' => '48_2026-11-23'])
+        ->call('save')
+        ->assertHasNoFormErrors();
+
+    expect(EditPlanVisitPage::activatesWeeklyPlan($plan->fresh(), ['schedule_scope' => 'weekly', 'period_start' => '2026-11-25']))->toBeFalse()
+        ->and(EditPlanVisitPage::activatesWeeklyPlan($plan->fresh(), ['schedule_scope' => 'weekly', 'period_start' => '2026-11-30']))->toBeTrue()
+        ->and(EditPlanVisitPage::activatesWeeklyPlan($plan->fresh(), ['schedule_scope' => 'weekly', 'visitable_id' => $outlet->id + 1]))->toBeTrue()
+        ->and(EditPlanVisitPage::activatesWeeklyPlan($plan->fresh(), ['schedule_scope' => 'daily']))->toBeFalse();
 });
 
 test('an import row for a taken week is reported as an error and creates nothing', function () {

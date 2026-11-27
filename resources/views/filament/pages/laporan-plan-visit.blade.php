@@ -14,16 +14,18 @@
         $thTight = 'px-1.5 py-2 align-bottom text-[10px] font-semibold uppercase leading-tight tracking-wide text-gray-500 dark:text-gray-400';
         $tdTight = 'whitespace-nowrap px-1.5 py-3 text-sm text-gray-900 dark:text-white';
 
-        // Status colour (config plan_visit.report.status_thresholds) -> classes.
+        // Colour token -> classes. Status and porsi colours come with the data: each sales row
+        // uses its own System Settings thresholds, the summary uses the viewer's.
         $tones = [
             'success' => ['bar' => 'bg-success-500', 'text' => 'text-success-600 dark:text-success-400', 'badge' => 'bg-success-50 text-success-700 ring-success-600/20 dark:bg-success-500/10 dark:text-success-300 dark:ring-success-400/30'],
             'warning' => ['bar' => 'bg-warning-500', 'text' => 'text-warning-600 dark:text-warning-400', 'badge' => 'bg-warning-50 text-warning-700 ring-warning-600/20 dark:bg-warning-500/10 dark:text-warning-300 dark:ring-warning-400/30'],
             'danger' => ['bar' => 'bg-danger-500', 'text' => 'text-danger-600 dark:text-danger-400', 'badge' => 'bg-danger-50 text-danger-700 ring-danger-600/20 dark:bg-danger-500/10 dark:text-danger-300 dark:ring-danger-400/30'],
             'gray' => ['bar' => 'bg-gray-400', 'text' => 'text-gray-500 dark:text-gray-400', 'badge' => 'bg-gray-50 text-gray-600 ring-gray-500/20 dark:bg-white/5 dark:text-gray-300 dark:ring-white/20'],
         ];
-        $toneOf = fn (?int $percent): array => !$week['locked'] ? $tones['gray'] : $tones[\App\Support\PlanVisitWeeklyReport::statusColorFor($percent)] ?? $tones['gray'];
-        // Porsi plan has its own thresholds (config plan_visit.report.porsi_thresholds).
-        $porsiToneOf = fn (?int $percent): array => !$week['locked'] ? $tones['gray'] : $tones[\App\Support\PlanVisitWeeklyReport::porsiColorFor($percent)] ?? $tones['gray'];
+        // Provisional weeks stay gray; otherwise the colours come with the data: each sales
+        // row uses its own System Settings thresholds, the summary uses the viewer's.
+        $toneOf = fn (array $metrics): array => ! $week['locked'] ? $tones['gray'] : $tones[$metrics['status']['color'] ?? 'gray'] ?? $tones['gray'];
+        $porsiToneOf = fn (array $metrics): array => ! $week['locked'] ? $tones['gray'] : $tones[$metrics['porsi_color'] ?? 'gray'] ?? $tones['gray'];
         $badge = 'inline-flex items-center rounded-md px-2 py-0.5 text-xs font-semibold ring-1 ring-inset';
 
         // Zero denominator -> "–". The value is already a whole number, rounded once
@@ -106,7 +108,7 @@
                     <p class="text-sm text-gray-500 dark:text-gray-400">(%) Plan Visit</p>
                     <p class="mt-1 font-sans text-3xl font-bold text-gray-900 dark:text-white">{{ $pct($summary['persen_plan_visit']) }}</p>
                     @if ($summary['status'])
-                        <span class="mt-1 {{ $badge }} {{ $toneOf($summary['persen_plan_visit'])['badge'] }}">{{ $summary['status']['label'] }}</span>
+                        <span class="mt-1 {{ $badge }} {{ $toneOf($summary)['badge'] }}">{{ $summary['status']['label'] }}</span>
                     @else
                         <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">Belum ada plan</p>
                     @endif
@@ -125,7 +127,8 @@
         {{-- How it counts --}}
         <p class="text-xs text-gray-500 dark:text-gray-400">
             Dihitung per toko dan tenaga penjualan, Senin–Minggu.<br>
-            Kunjungan dibedakan menurut jenisnya: terencana atau dadakan.
+            Kunjungan dibedakan menurut jenisnya: terencana atau dadakan.<br>
+            Ambang warna status, porsi plan, dan LEAD/NOO diatur per wilayah di System Settings: tiap baris memakai aturan wilayah sales itu, ringkasan memakai aturan wilayah Anda.
         </p>
 
         @if ($rows === [])
@@ -151,7 +154,7 @@
                                     <span class="truncate text-sm font-semibold text-gray-900 dark:text-white" title="{{ $row['user']['nama_lengkap'] }}">{{ $row['user']['nama_lengkap'] }}</span>
                                     <span class="text-right text-sm font-bold text-gray-900 sm:order-3 dark:text-white">{{ $pct($row['persen_plan_visit']) }}</span>
                                     <div class="col-span-2 h-2.5 overflow-hidden rounded-full bg-gray-100 sm:order-2 sm:col-span-1 dark:bg-white/10">
-                                        <div class="h-full rounded-full {{ $toneOf($row['persen_plan_visit'])['bar'] }}" style="width: {{ min(100, $row['persen_plan_visit'] ?? 0) }}%"></div>
+                                        <div class="h-full rounded-full {{ $toneOf($row)['bar'] }}" style="width: {{ min(100, $row['persen_plan_visit'] ?? 0) }}%"></div>
                                     </div>
                                 </div>
                             @endforeach
@@ -200,7 +203,7 @@
                                                 @if ($row['porsi_plan'] === null)
                                                     –
                                                 @else
-                                                    <span class="{{ $badge }} {{ $porsiToneOf($row['porsi_plan'])['badge'] }}">{{ $pct($row['porsi_plan']) }}</span>
+                                                    <span class="{{ $badge }} {{ $porsiToneOf($row)['badge'] }}">{{ $pct($row['porsi_plan']) }}</span>
                                                 @endif
                                             </td>
                                         </tr>
@@ -270,7 +273,7 @@
                                             @if ($row['persen_plan_visit'] === null)
                                                 –
                                             @else
-                                                <span class="{{ $badge }} {{ $toneOf($row['persen_plan_visit'])['badge'] }}" title="{{ $row['status']['label'] ?? '' }}">{{ $pct($row['persen_plan_visit']) }}</span>
+                                                <span class="{{ $badge }} {{ $toneOf($row)['badge'] }}" title="{{ $row['status']['label'] ?? '' }}">{{ $pct($row['persen_plan_visit']) }}</span>
                                             @endif
                                         </td>
                                         <td class="{{ $tdTight }} text-center">{{ $pct($row['persen_extracall']) }}</td>

@@ -5,6 +5,7 @@ namespace App\Support;
 use App\Models\Outlet;
 use App\Models\Register;
 use App\Models\User;
+use App\Services\SystemSettingResolver;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder as EloquentBuilder;
 use Illuminate\Database\Query\Builder;
@@ -16,6 +17,11 @@ use Illuminate\Support\Facades\DB;
  *
  * Counts active plans and visits by label, once per sales and dealer
  * (visitable_type, visitable_id) in the ISO week.
+ *
+ * Whether LEAD/NOO count and the status/porsi thresholds are Settings >
+ * System Settings rules, resolved per sales from the sales' organisation
+ * (PlanVisitSettings). In the team report each row uses its own sales' rules;
+ * the team summary uses the viewer's.
  */
 class PlanVisitWeeklyReport
 {
@@ -26,9 +32,10 @@ class PlanVisitWeeklyReport
      */
     public function forUser(User $sales, PlanVisitReportWeek $week): array
     {
+        $settings = $this->settings()->planVisitSettingsForUser($sales);
         $userIds = [(int) $sales->id];
-        $counts = $this->countsPerUser($week, $userIds)->get($sales->id);
-        $perDay = $this->visitsPerDay($week, $userIds)->get($sales->id, []);
+        $counts = $this->countsPerUser($week, $userIds, $settings)->get($sales->id);
+        $perDay = $this->visitsPerDay($week, $userIds, $settings)->get($sales->id, []);
 
         $days = array_map(fn (array $day): array => [
             'date' => $day['date'],
@@ -47,10 +54,11 @@ class PlanVisitWeeklyReport
                 (int) ($counts->total_plan ?? 0),
                 (int) ($counts->plan_tervisit ?? 0),
                 (int) ($counts->extracall ?? 0),
+                $settings,
             ),
             'kunjungan_per_hari' => $days,
             'total_kunjungan' => array_sum(array_column($days, 'total')),
-            'plan_belum_tervisit' => $this->unvisitedPlans($sales, $week),
+            'plan_belum_tervisit' => $this->unvisitedPlans($sales, $week, $settings),
         ];
     }
 
@@ -62,9 +70,32 @@ class PlanVisitWeeklyReport
      */
     public function forTeam(User $viewer, PlanVisitReportWeek $week, ?int $clusterId = null, ?int $userId = null): array
     {
+        $resolver = $this->settings();
         $scope = $this->scopedUserIds($viewer, $clusterId, $userId);
-        $counts = $this->countsPerUser($week, $scope);
-        $perDay = $this->visitsPerDay($week, $scope);
+        $viewerSettings = $resolver->planVisitSettingsForUser($viewer);
+
+        // Sales with the same LEAD/NOO rule share one query. Without any rule
+        // below Global every sales has the Global rules.
+        if ($resolver->hasPlanVisitOverrides()) {
+            $settingsByUser = $resolver->planVisitSettingsForUsers($scope->pluck('users.id')->all());
+            $groups = collect($settingsByUser)
+                ->groupBy(fn (PlanVisitSettings $settings): int => (int) $settings->includeRegisters, preserveKeys: true)
+                ->map(fn (Collection $group): array => [$group->first(), $group->keys()->map(fn ($id): int => (int) $id)->all()])
+                ->values()
+                ->all();
+        } else {
+            $settingsByUser = [];
+            $groups = [[$resolver->planVisitSettingsGlobal(), $scope]];
+        }
+
+        $counts = collect();
+        $perDay = collect();
+        foreach ($groups as [$settings, $userIds]) {
+            $counts = $counts->union($this->countsPerUser($week, $userIds, $settings));
+            $perDay = $perDay->union($this->visitsPerDay($week, $userIds, $settings));
+        }
+
+        $settingsOf = fn (int $id): PlanVisitSettings => $settingsByUser[$id] ?? $groups[0][0] ?? $resolver->planVisitSettingsGlobal();
 
         $users = $counts->isEmpty()
             ? collect()
@@ -78,7 +109,7 @@ class PlanVisitWeeklyReport
 
         $rows = $counts
             ->filter(fn (object $count, int|string $id): bool => $users->has($id))
-            ->map(function (object $count, int|string $id) use ($users, $perDay, $days): array {
+            ->map(function (object $count, int|string $id) use ($users, $perDay, $days, $settingsOf): array {
                 /** @var User $user */
                 $user = $users->get($id);
                 $visits = $perDay->get($id, []);
@@ -102,7 +133,8 @@ class PlanVisitWeeklyReport
                         ->map(fn ($cluster): array => ['id' => (int) $cluster->id, 'name' => $cluster->name])
                         ->values()
                         ->all(),
-                    ...self::metrics((int) $count->total_plan, (int) $count->plan_tervisit, (int) $count->extracall),
+                    // Status and porsi colour follow this sales' own thresholds.
+                    ...self::metrics((int) $count->total_plan, (int) $count->plan_tervisit, (int) $count->extracall, $settingsOf((int) $id)),
                     'kunjungan_per_hari' => $perDayByKey,
                 ];
             })
@@ -126,6 +158,8 @@ class PlanVisitWeeklyReport
                     (int) $rows->sum('total_plan'),
                     (int) $rows->sum('plan_tervisit'),
                     (int) $rows->sum('extracall'),
+                    // The summary status and porsi colour are the viewer's rules.
+                    $viewerSettings,
                 ),
             ],
             'rows' => $rows->all(),
@@ -133,11 +167,14 @@ class PlanVisitWeeklyReport
     }
 
     /**
-     * @return array{total_plan: int, plan_tervisit: int, plan_tidak_tervisit: int, extracall: int, persen_plan_visit: int|null, persen_extracall: int|null, porsi_plan: int|null, status: array{key: string, label: string, color: string}|null}
+     * @param  PlanVisitSettings|null  $settings  thresholds to use; null = Global level
+     * @return array{total_plan: int, plan_tervisit: int, plan_tidak_tervisit: int, extracall: int, persen_plan_visit: int|null, persen_extracall: int|null, porsi_plan: int|null, porsi_color: string, status: array{key: string, label: string, color: string}|null}
      */
-    public static function metrics(int $totalPlan, int $planTervisit, int $extracall): array
+    public static function metrics(int $totalPlan, int $planTervisit, int $extracall, ?PlanVisitSettings $settings = null): array
     {
+        $settings ??= app(SystemSettingResolver::class)->planVisitSettingsGlobal();
         $persenPlanVisit = self::percent($planTervisit, $totalPlan);
+        $porsiPlan = self::percent($planTervisit, $planTervisit + $extracall);
 
         return [
             'total_plan' => $totalPlan,
@@ -146,8 +183,9 @@ class PlanVisitWeeklyReport
             'extracall' => $extracall,
             'persen_plan_visit' => $persenPlanVisit,
             'persen_extracall' => self::percent($extracall, $totalPlan),
-            'porsi_plan' => self::percent($planTervisit, $planTervisit + $extracall),
-            'status' => self::statusFor($persenPlanVisit),
+            'porsi_plan' => $porsiPlan,
+            'porsi_color' => self::porsiColorFor($porsiPlan, $settings),
+            'status' => self::statusFor($persenPlanVisit, $settings),
         ];
     }
 
@@ -166,62 +204,42 @@ class PlanVisitWeeklyReport
     }
 
     /**
-     * Status of a "% plan visit" value from config plan_visit.report.status_thresholds.
-     * It is decided on the displayed whole number, so a shown 90% is always "Tercapai".
+     * Status of a "% plan visit" value: Tercapai, Siap-siap or Perlu perhatian,
+     * by the "status" minimums of the sales' System Settings (default 90 and 70).
+     * It is decided on the displayed whole number, so under the defaults a shown
+     * 90% is always "Tercapai".
      *
-     * `color` is the threshold's colour token (success, warning, danger by default),
-     * so clients never hard-code the thresholds or their colours.
+     * `color` is the colour token (success, warning, danger), so clients never
+     * hard-code the thresholds or their colours.
      *
      * @return array{key: string, label: string, color: string}|null null when there is no plan
      */
-    public static function statusFor(?int $persenPlanVisit): ?array
+    public static function statusFor(?int $persenPlanVisit, ?PlanVisitSettings $settings = null): ?array
     {
-        $threshold = self::thresholdFor($persenPlanVisit, 'status_thresholds');
+        if ($persenPlanVisit === null) {
+            return null;
+        }
 
-        return $threshold
-            ? ['key' => (string) $threshold['key'], 'label' => (string) $threshold['label'], 'color' => $threshold['color']]
-            : null;
+        return ($settings ?? app(SystemSettingResolver::class)->planVisitSettingsGlobal())->status($persenPlanVisit);
     }
 
     /** Colour token (success, warning, danger) of a "% plan visit" value; 'gray' without a plan. */
-    public static function statusColorFor(?int $persenPlanVisit): string
+    public static function statusColorFor(?int $persenPlanVisit, ?PlanVisitSettings $settings = null): string
     {
-        return self::thresholdFor($persenPlanVisit, 'status_thresholds')['color'] ?? 'gray';
+        return self::statusFor($persenPlanVisit, $settings)['color'] ?? 'gray';
     }
 
     /**
-     * Colour token of a "porsi plan" value from config plan_visit.report.porsi_thresholds,
-     * which are separate from the plan visit status thresholds; 'gray' without visits.
+     * Colour token of a "porsi plan" value by the "porsi" minimums of System
+     * Settings (default 70 and 50), separate from the status; 'gray' without visits.
      */
-    public static function porsiColorFor(?int $porsiPlan): string
+    public static function porsiColorFor(?int $porsiPlan, ?PlanVisitSettings $settings = null): string
     {
-        return self::thresholdFor($porsiPlan, 'porsi_thresholds')['color'] ?? 'gray';
-    }
-
-    /**
-     * The first entry of config plan_visit.report.<$configKey>, highest `min` first, that $percent reaches.
-     *
-     * @return array{min: float, color: string, key?: string, label?: string}|null
-     */
-    private static function thresholdFor(?int $percent, string $configKey): ?array
-    {
-        if ($percent === null) {
-            return null;
+        if ($porsiPlan === null) {
+            return 'gray';
         }
 
-        $thresholds = collect((array) config("plan_visit.report.{$configKey}", []))
-            ->filter(fn ($threshold): bool => is_array($threshold))
-            ->sortByDesc(fn (array $threshold): float => (float) ($threshold['min'] ?? 0))
-            ->values();
-
-        $match = $thresholds->first(fn (array $threshold): bool => $percent >= (float) ($threshold['min'] ?? 0))
-            ?? $thresholds->last();
-
-        if (! $match) {
-            return null;
-        }
-
-        return [...$match, 'min' => (float) ($match['min'] ?? 0), 'color' => (string) ($match['color'] ?? 'gray')];
+        return ($settings ?? app(SystemSettingResolver::class)->planVisitSettingsGlobal())->porsiColor($porsiPlan);
     }
 
     /**
@@ -245,12 +263,12 @@ class PlanVisitWeeklyReport
      * @param  array<int>|EloquentBuilder  $userIds  user ids, or a query selecting them
      * @return Collection<int, object{user_id: int, total_plan: int, plan_tervisit: int, extracall: int}>
      */
-    private function countsPerUser(PlanVisitReportWeek $week, array|EloquentBuilder $userIds): Collection
+    private function countsPerUser(PlanVisitReportWeek $week, array|EloquentBuilder $userIds, PlanVisitSettings $settings): Collection
     {
-        $plans = $this->plansInWeek($week, $userIds)
+        $plans = $this->plansInWeek($week, $userIds, $settings)
             ->selectRaw('user_id, visitable_type, visitable_id, 1 as planned, 0 as planned_visit, 0 as extracall');
 
-        $visits = $this->visitsInWeek($week, $userIds)
+        $visits = $this->visitsInWeek($week, $userIds, $settings)
             ->selectRaw('user_id, visitable_type, visitable_id, 0 as planned, CASE WHEN tipe_visit = ? THEN 1 ELSE 0 END as planned_visit, CASE WHEN tipe_visit = ? THEN 1 ELSE 0 END as extracall', ['PLANNED', 'EXTRACALL']);
 
         $dealers = DB::query()
@@ -272,10 +290,10 @@ class PlanVisitWeeklyReport
      * @param  array<int>|EloquentBuilder  $userIds
      * @return Collection<int, array<string, int>>
      */
-    private function visitsPerDay(PlanVisitReportWeek $week, array|EloquentBuilder $userIds): Collection
+    private function visitsPerDay(PlanVisitReportWeek $week, array|EloquentBuilder $userIds, PlanVisitSettings $settings): Collection
     {
         // A dealer visited twice on one day (possible through the admin form) counts once that day.
-        $dealerDays = $this->visitsInWeek($week, $userIds)
+        $dealerDays = $this->visitsInWeek($week, $userIds, $settings)
             ->selectRaw('user_id, DATE(tanggal_visit) as visit_day, visitable_type, visitable_id')
             ->groupByRaw('user_id, DATE(tanggal_visit), visitable_type, visitable_id');
 
@@ -300,15 +318,15 @@ class PlanVisitWeeklyReport
      *
      * @return array<int, array{target_type: string, id: int, kode_outlet: string|null, nama_outlet: string|null, distric: string|null}>
      */
-    private function unvisitedPlans(User $sales, PlanVisitReportWeek $week): array
+    private function unvisitedPlans(User $sales, PlanVisitReportWeek $week, PlanVisitSettings $settings): array
     {
         $userIds = [(int) $sales->id];
-        $plannedVisits = $this->visitsInWeek($week, $userIds)
+        $plannedVisits = $this->visitsInWeek($week, $userIds, $settings)
             ->where('visits.tipe_visit', 'PLANNED')
             ->whereColumn('visits.visitable_type', 'plan_visits.visitable_type')
             ->whereColumn('visits.visitable_id', 'plan_visits.visitable_id');
 
-        $identities = $this->plansInWeek($week, $userIds)
+        $identities = $this->plansInWeek($week, $userIds, $settings)
             ->select('plan_visits.visitable_type', 'plan_visits.visitable_id')
             ->whereNotExists($plannedVisits)
             ->distinct()
@@ -349,7 +367,7 @@ class PlanVisitWeeklyReport
     }
 
     /** @param  array<int>|EloquentBuilder  $userIds */
-    private function plansInWeek(PlanVisitReportWeek $week, array|EloquentBuilder $userIds): Builder
+    private function plansInWeek(PlanVisitReportWeek $week, array|EloquentBuilder $userIds, PlanVisitSettings $settings): Builder
     {
         [$start, $end] = $this->range($week);
 
@@ -359,7 +377,7 @@ class PlanVisitWeeklyReport
             ->where('plan_visits.period_start', '<', $end)
             ->whereIn('plan_visits.user_id', $userIds);
 
-        return $this->onlyCountedTargets($query, 'plan_visits');
+        return $this->onlyCountedTargets($query, 'plan_visits', $settings);
     }
 
     /**
@@ -372,7 +390,7 @@ class PlanVisitWeeklyReport
      *
      * @param  array<int>|EloquentBuilder  $userIds
      */
-    private function visitsInWeek(PlanVisitReportWeek $week, array|EloquentBuilder $userIds): Builder
+    private function visitsInWeek(PlanVisitReportWeek $week, array|EloquentBuilder $userIds, PlanVisitSettings $settings): Builder
     {
         [$start, $end] = $this->range($week);
 
@@ -382,16 +400,22 @@ class PlanVisitWeeklyReport
             ->where('visits.tanggal_visit', '<', $end)
             ->whereIn('visits.user_id', $userIds);
 
-        return $this->onlyCountedTargets($query, 'visits');
+        return $this->onlyCountedTargets($query, 'visits', $settings);
     }
 
-    private function onlyCountedTargets(Builder $query, string $table): Builder
+    /** LEAD/NOO count as dealers unless the sales' System Settings leave them out. */
+    private function onlyCountedTargets(Builder $query, string $table, PlanVisitSettings $settings): Builder
     {
-        if (config('plan_visit.report.include_registers', true)) {
+        if ($settings->includeRegisters) {
             return $query;
         }
 
         return $query->where("{$table}.visitable_type", Outlet::class);
+    }
+
+    private function settings(): SystemSettingResolver
+    {
+        return app(SystemSettingResolver::class);
     }
 
     /**

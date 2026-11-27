@@ -7,6 +7,8 @@ use App\Models\SystemSetting;
 use App\Services\RegisterAttributeService;
 use App\Services\SystemSettingResolver;
 use App\Support\OrganizationalHierarchyOptions;
+use App\Support\PlanVisitSettings;
+use App\Support\PlanVisitWeeklyCutoff;
 use Filament\Actions\DeleteAction;
 use Filament\Actions\EditAction;
 use Filament\Forms\Components\Repeater;
@@ -45,6 +47,8 @@ class SystemSettingResource extends Resource
     protected static ?int $navigationSort = 5;
 
     private const INHERIT = 'inherit';
+
+    private const PORSI_NOTE = 'Porsi plan = plan tervisit ÷ (plan tervisit + extracall).';
 
     /** System fallbacks used by the resolver when no level sets a value. */
     private const FALLBACKS = SystemSetting::GLOBAL_DEFAULTS;
@@ -160,8 +164,122 @@ class SystemSettingResource extends Resource
                     ->maxValue(255),
                 static::ruleNumber('default_register_radius', 'Radius default register', 'm')
                     ->minValue(1),
+                static::planVisitSection(),
                 static::registerAttributesRepeater(),
             ]);
+    }
+
+    /**
+     * Weekly plan creation deadline and Plan Visit report rules. Resolved per sales from
+     * the sales' wilayah, like H+N (see SystemSettingResolver::planVisitSettingsForUser()).
+     */
+    protected static function planVisitSection(): Section
+    {
+        // Warning must stay below success, so a band is never empty.
+        $percent = fn (string $field, string $label, int $min, int $max): TextInput => static::ruleNumber($field, $label, '%')
+            ->minValue($min)
+            ->maxValue($max);
+
+        return Section::make('Plan mingguan & laporan plan visit')
+            // Global has no level above it and its fields are required.
+            ->description(fn (Get $get): string => static::isGlobal($get)
+                ? 'Berlaku per sales sesuai wilayah sales tersebut.'
+                : 'Berlaku per sales sesuai wilayah sales tersebut. Kosongkan untuk mengikuti level di atas.')
+            ->compact()
+            ->collapsible()
+            ->schema([
+                static::ruleChoice('plan_cutoff_day', 'Batas buat plan mingguan: hari', PlanVisitWeeklyCutoff::DAY_LABELS,
+                    'Plan mingguan minggu berjalan bisa dibuat sampai batas ini (app, admin, import).'),
+                TextInput::make('plan_cutoff_time')
+                    ->label('Batas buat plan mingguan: jam')
+                    ->placeholder(fn (Get $get): string => static::isGlobal($get)
+                        ? 'JJ:MM'
+                        : 'Ikuti level di atas ('.static::formatRuleValue('plan_cutoff_time', static::inheritedValue($get, 'plan_cutoff_time') ?? self::FALLBACKS['plan_cutoff_time']).')')
+                    ->regex('/^([01]?\d|2[0-3])[:.][0-5]\d$/')
+                    ->validationMessages(['regex' => 'Format jam JJ:MM, contoh 17:00.'])
+                    ->maxLength(5)
+                    ->live(onBlur: true)
+                    ->required(fn (Get $get): bool => static::isGlobal($get))
+                    ->default(fn (Get $get) => static::isGlobal($get) ? self::FALLBACKS['plan_cutoff_time'] : null)
+                    ->helperText(fn (Get $get): ?string => static::inheritHint($get, 'plan_cutoff_time') ?? 'Zona waktu aplikasi (WIB).'),
+                static::ruleChoice('report_include_registers', 'LEAD/NOO dihitung di laporan', ['1' => 'Ya', '0' => 'Tidak'],
+                    'Jika Tidak, laporan hanya menghitung outlet.'),
+                $percent('report_status_success_min', 'Status "Tercapai" mulai', 1, 100)
+                    ->hintIcon('heroicon-o-information-circle', 'Persen plan visit minimal untuk status Tercapai. Di bawah "Siap-siap" statusnya Perlu perhatian.')
+                    ->rules([static::notBelowRule('report_status_warning_min', 'Status "Tercapai" harus lebih tinggi dari "Siap-siap".', above: true)]),
+                $percent('report_status_warning_min', 'Status "Siap-siap" mulai', 0, 99)
+                    ->rules([static::notBelowRule('report_status_success_min', 'Status "Siap-siap" harus lebih rendah dari "Tercapai".', above: false)]),
+                $percent('report_porsi_success_min', 'Porsi plan hijau mulai', 1, 100)
+                    ->helperText(fn (Get $get): string => static::withNote(self::PORSI_NOTE, static::inheritHint($get, 'report_porsi_success_min')))
+                    ->rules([static::notBelowRule('report_porsi_warning_min', 'Porsi hijau harus lebih tinggi dari porsi kuning.', above: true)]),
+                $percent('report_porsi_warning_min', 'Porsi plan kuning mulai', 0, 99)
+                    ->helperText(fn (Get $get): string => static::withNote(self::PORSI_NOTE, static::inheritHint($get, 'report_porsi_warning_min')))
+                    ->rules([static::notBelowRule('report_porsi_success_min', 'Porsi kuning harus lebih rendah dari porsi hijau.', above: false)]),
+            ]);
+    }
+
+    /**
+     * A select whose first option on lower levels is "Ikuti level di atas" (NULL).
+     *
+     * @param  array<int|string, string>  $options
+     */
+    protected static function ruleChoice(string $field, string $label, array $options, ?string $note = null): Select
+    {
+        $options = array_combine(array_map('strval', array_keys($options)), $options);
+
+        return Select::make($field)
+            ->label($label)
+            ->options(fn (Get $get): array => static::ruleChoiceOptions($options, static::isGlobal($get)))
+            ->required()
+            ->native(false)
+            ->live()
+            ->formatStateUsing(fn ($state): string => match (true) {
+                $state === null, $state === self::INHERIT, $state === '' => self::INHERIT,
+                is_bool($state) => $state ? '1' : '0',
+                default => (string) $state,
+            })
+            ->default(fn (Get $get): string => static::isGlobal($get) ? (string) (is_bool(self::FALLBACKS[$field]) ? (int) self::FALLBACKS[$field] : self::FALLBACKS[$field]) : self::INHERIT)
+            ->helperText(fn (Get $get): ?string => static::withNote($note, static::inheritHint($get, $field)) ?: null);
+    }
+
+    /** "Note. Level di atas: …", either part may be missing. */
+    protected static function withNote(?string $note, ?string $hint): string
+    {
+        return trim(($note ?? '').' '.($hint ?? ''));
+    }
+
+    /**
+     * Options of a rule select; lower levels start with "Ikuti level di atas".
+     * A union, not a spread: a spread renumbers integer keys, so
+     * [1 => Ya, 0 => Tidak] would become [0 => Ya, 1 => Tidak].
+     *
+     * @param  array<int|string, string>  $options
+     * @return array<int|string, string>
+     */
+    public static function ruleChoiceOptions(array $options, bool $global): array
+    {
+        return $global ? $options : [self::INHERIT => 'Ikuti level di atas'] + $options;
+    }
+
+    /**
+     * The "warning" minimum must be strictly below the "success" one. An empty
+     * other field counts with the value it inherits.
+     */
+    protected static function notBelowRule(string $otherField, string $message, bool $above): \Closure
+    {
+        return fn (Get $get): \Closure => function (string $attribute, $value, \Closure $fail) use ($get, $otherField, $message, $above): void {
+            if (blank($value)) {
+                return;
+            }
+
+            $other = filled($get($otherField))
+                ? (int) $get($otherField)
+                : (int) (static::inheritedValue($get, $otherField) ?? self::FALLBACKS[$otherField]);
+
+            if ($above ? (int) $value <= $other : (int) $value >= $other) {
+                $fail($message);
+            }
+        };
     }
 
     /**
@@ -300,10 +418,23 @@ class SystemSettingResource extends Resource
                 : (bool) (int) $allow;
         }
 
-        foreach (['plan_visit_min_days', 'default_register_radius'] as $field) {
+        foreach (['plan_visit_min_days', 'default_register_radius', 'plan_cutoff_day',
+            'report_status_success_min', 'report_status_warning_min', 'report_porsi_success_min', 'report_porsi_warning_min'] as $field) {
             if (array_key_exists($field, $data)) {
-                $data[$field] = filled($data[$field]) ? (int) $data[$field] : null;
+                $data[$field] = filled($data[$field]) && $data[$field] !== self::INHERIT ? (int) $data[$field] : null;
             }
+        }
+
+        if (array_key_exists('report_include_registers', $data)) {
+            $include = $data['report_include_registers'];
+            $data['report_include_registers'] = ($include === self::INHERIT || $include === null || $include === '')
+                ? null
+                : (bool) (int) $include;
+        }
+
+        if (array_key_exists('plan_cutoff_time', $data)) {
+            $time = PlanVisitSettings::parseTime((string) $data['plan_cutoff_time']);
+            $data['plan_cutoff_time'] = $time ? sprintf('%02d:%02d', ...$time) : null;
         }
 
         return $data;
@@ -408,6 +539,11 @@ class SystemSettingResource extends Resource
             'allow_register_visit' => $value ? 'Diizinkan' : 'Tidak diizinkan',
             'plan_visit_min_days' => $value.' hari',
             'default_register_radius' => $value.' m',
+            'plan_cutoff_day' => PlanVisitWeeklyCutoff::DAY_LABELS[(int) $value] ?? (string) $value,
+            'plan_cutoff_time' => str_replace(':', '.', (string) $value),
+            'report_include_registers' => $value ? 'Ya' : 'Tidak',
+            'report_status_success_min', 'report_status_warning_min',
+            'report_porsi_success_min', 'report_porsi_warning_min' => $value.'%',
             default => (string) $value,
         };
     }
@@ -459,6 +595,11 @@ class SystemSettingResource extends Resource
                     ->label('Radius')
                     ->formatStateUsing(fn ($state): string => $state.' m')
                     ->placeholder('Ikuti level di atas'),
+                TextColumn::make('plan_cutoff')
+                    ->label('Batas buat plan mingguan')
+                    ->state(fn (SystemSetting $record): ?string => static::cutoffColumnState($record))
+                    ->placeholder('Ikuti level di atas')
+                    ->toggleable(),
                 TextColumn::make('register_attributes_count')
                     ->label('Atribut')
                     ->badge()
@@ -489,10 +630,67 @@ class SystemSettingResource extends Resource
      */
     public static function configureFormAction(\Filament\Actions\CreateAction|EditAction $action): \Filament\Actions\CreateAction|EditAction
     {
+        if ($action instanceof EditAction) {
+            $action->mutateRecordDataUsing(fn (array $data, SystemSetting $record): array => static::withGlobalDefaults($data, $record));
+        }
+
         return $action
             ->slideOver()
             ->modalWidth('md')
             ->mutateDataUsing(fn (array $data, ?SystemSetting $record = null): array => static::normalizeRuleData($data, $record));
+    }
+
+    /**
+     * Null (shown as "Ikuti level di atas") when a lower level sets neither part.
+     * Global has no level above it: it shows its value, "Rabu 17.00 (bawaan)"
+     * when it sets nothing itself.
+     */
+    public static function cutoffColumnState(SystemSetting $record): ?string
+    {
+        $setsNothing = $record->plan_cutoff_day === null && $record->plan_cutoff_time === null;
+
+        if ($record->scope_level === SystemSetting::SCOPE_GLOBAL) {
+            return static::cutoffSummary($record).($setsNothing ? ' (bawaan)' : '');
+        }
+
+        return $setsNothing ? null : static::cutoffSummary($record);
+    }
+
+    /** "Rabu 17.00", taking a value the row leaves empty from the level above. */
+    protected static function cutoffSummary(SystemSetting $record): string
+    {
+        $resolver = app(SystemSettingResolver::class);
+
+        return static::formatRuleValue('plan_cutoff_day', $resolver->effectiveForSetting($record, 'plan_cutoff_day')['value'] ?? self::FALLBACKS['plan_cutoff_day'])
+            .' '.static::formatRuleValue('plan_cutoff_time', $resolver->effectiveForSetting($record, 'plan_cutoff_time')['value'] ?? self::FALLBACKS['plan_cutoff_time']);
+    }
+
+    /**
+     * Record values as the edit form expects them.
+     *
+     * A Global row saved before a rule existed holds NULL for it; the form shows
+     * the system default instead, so an unrelated edit can be saved as is.
+     * Booleans become '1'/'0': the form treats a `false` state as empty and
+     * puts the field default ("Ikuti level di atas") in its place.
+     *
+     * @param  array<string, mixed>  $data
+     * @return array<string, mixed>
+     */
+    public static function withGlobalDefaults(array $data, SystemSetting $record): array
+    {
+        if ($record->scope_level === SystemSetting::SCOPE_GLOBAL) {
+            foreach (self::FALLBACKS as $field => $default) {
+                $data[$field] ??= $default;
+            }
+        }
+
+        foreach (['allow_register_visit', 'report_include_registers'] as $field) {
+            if (is_bool($data[$field] ?? null)) {
+                $data[$field] = $data[$field] ? '1' : '0';
+            }
+        }
+
+        return $data;
     }
 
     protected static function targetName(SystemSetting $record): string
@@ -509,7 +707,7 @@ class SystemSettingResource extends Resource
     protected static function deleteDescription(SystemSetting $record): string
     {
         if ($record->scope_level === SystemSetting::SCOPE_GLOBAL) {
-            return 'Aturan Global dan atributnya akan dihapus. Level tanpa aturan sendiri akan memakai bawaan sistem: visit LEAD/NOO tidak diizinkan, minimal 3 hari, radius 100 m.';
+            return 'Aturan Global dan atributnya akan dihapus. Level tanpa aturan sendiri akan memakai bawaan sistem: visit LEAD/NOO tidak diizinkan, minimal 3 hari, radius 100 m, batas buat plan mingguan Rabu 17.00, LEAD/NOO dihitung di laporan, status Tercapai >= 90% dan Siap-siap >= 70%, porsi plan hijau >= 70% dan kuning >= 50%.';
         }
 
         return 'Aturan '.SystemSettingResolver::scopeLabel($record).' dan atributnya akan dihapus. Level ini akan kembali mengikuti level di atasnya.';

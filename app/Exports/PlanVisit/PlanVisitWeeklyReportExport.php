@@ -33,6 +33,11 @@ class PlanVisitWeeklyReportExport implements FromArray, WithColumnFormatting, Wi
 
     private const DAY_COLUMNS = ['senin', 'selasa', 'rabu', 'kamis', 'jumat', 'sabtu'];
 
+    /** Fill of the "(%) PLAN VISIT" cell per colour token (Excel's good / neutral / bad tints). */
+    public const STATUS_FILLS = ['success' => 'C6EFCE', 'warning' => 'FFEB9C', 'danger' => 'FFC7CE'];
+
+    private const COLOR_NAMES = ['success' => 'hijau', 'warning' => 'kuning', 'danger' => 'merah'];
+
     /**
      * @param  array<string, mixed>  $report  result of PlanVisitWeeklyReport::forTeam()
      */
@@ -169,7 +174,46 @@ class PlanVisitWeeklyReportExport implements FromArray, WithColumnFormatting, Wi
             $sheet->getStyle("E2:Q{$lastRow}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
         }
 
+        // Each sales row is coloured by its own System Settings thresholds: the
+        // status fills "(%) PLAN VISIT", and a note there names the status and the
+        // porsi plan colour (the 17-column template has no porsi column).
+        // A provisional (Sementara) week is not coloured, as on the admin page.
+        foreach ($this->planStatusNote() === 'Final' ? array_values($this->report['rows'] ?? []) : [] as $index => $row) {
+            $cell = 'I'.($index + 2);
+            $color = $row['status']['color'] ?? null;
+
+            if (isset(self::STATUS_FILLS[$color])) {
+                $sheet->getStyle($cell)->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setRGB(self::STATUS_FILLS[$color]);
+            }
+
+            if ($note = $this->rowNote($row)) {
+                $sheet->getComment($cell)->setWidth('200pt')->setHeight('40pt')->getText()->createTextRun($note);
+            }
+        }
+
         return $sheet;
+    }
+
+    /**
+     * "Siap-siap. Porsi plan 78% (hijau)." for one sales row; null when the row
+     * has neither a status nor a porsi plan.
+     *
+     * @param  array<string, mixed>  $row
+     */
+    public function rowNote(array $row): ?string
+    {
+        $parts = [];
+
+        if (isset($row['status']['label'])) {
+            $parts[] = $row['status']['label'].'.';
+        }
+
+        if (($row['porsi_plan'] ?? null) !== null) {
+            $parts[] = 'Porsi plan '.$row['porsi_plan'].'%'
+                .(isset(self::COLOR_NAMES[$row['porsi_color'] ?? '']) ? ' ('.self::COLOR_NAMES[$row['porsi_color']].').' : '.');
+        }
+
+        return $parts === [] ? null : implode(' ', $parts);
     }
 
     public function planStatusNote(): string

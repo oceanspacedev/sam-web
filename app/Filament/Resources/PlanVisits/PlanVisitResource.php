@@ -398,11 +398,18 @@ class PlanVisitResource extends Resource
         throw ValidationException::withMessages([$field => $message]);
     }
 
+    /** The cut-off of the sales the plan is for (System Settings, per wilayah). */
     public static function assertWeeklyCreationAllowed(array $data): void
     {
-        if ($data['schedule_scope'] === 'weekly' && ! PlanVisitWeeklyCutoff::allowsWeek(Carbon::parse($data['period_start']), now())) {
+        if ($data['schedule_scope'] !== 'weekly') {
+            return;
+        }
+
+        $settings = app(SystemSettingResolver::class)->planVisitSettingsForUser(filled($data['user_id'] ?? null) ? (int) $data['user_id'] : null);
+
+        if (! PlanVisitWeeklyCutoff::allowsWeek(Carbon::parse($data['period_start']), now(), $settings)) {
             throw ValidationException::withMessages([
-                'period_start' => 'Plan mingguan sudah melewati batas '.PlanVisitWeeklyCutoff::label().'. Pilih minggu berikutnya.',
+                'period_start' => 'Plan mingguan sudah melewati batas '.PlanVisitWeeklyCutoff::label($settings).'. Pilih minggu berikutnya.',
             ]);
         }
     }

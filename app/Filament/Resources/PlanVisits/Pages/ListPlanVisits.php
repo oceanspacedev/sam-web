@@ -57,7 +57,8 @@ class ListPlanVisits extends ListRecords
                             'daily' => 'Daily',
                             'weekly' => 'Weekly',
                         ])
-                        ->helperText('Plan minggu berjalan dapat diupload maksimal '.PlanVisitImport::uploadCutoffLabel().'.')
+                        ->helperText('Plan minggu berjalan dapat diupload maksimal '.PlanVisitImport::uploadCutoffLabel()
+                            .' (aturan Global; tiap sales mengikuti batas wilayahnya di System Settings).')
                         ->required(),
                     FileUpload::make('file_daily')
                         ->label('File (.xlsx/.csv)')

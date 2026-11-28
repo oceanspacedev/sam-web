@@ -96,7 +96,7 @@ test('bulk refuses only the outlets already visited this week, with the reason',
         'type' => 'outlet',
         'id' => $this->outlet->id,
         'nama' => 'TOKO SATU',
-        'message' => 'TOKO SATU sudah dikunjungi Selasa 24 Nov. Plan untuk outlet ini bisa dibuat mulai minggu depan.',
+        'message' => 'sudah dikunjungi Selasa 24 Nov. Plan untuk outlet ini bisa dibuat mulai minggu depan.',
         'reason' => 'visited_this_week',
         'visit' => ['id' => $visit->id, 'tanggal_visit' => '2026-11-24', 'date_label' => 'Selasa 24 Nov'],
     ]]);

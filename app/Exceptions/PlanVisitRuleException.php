@@ -54,7 +54,8 @@ final class PlanVisitRuleException extends ValidationException
         $date = Carbon::parse($plan->period_start);
         $message = $plan->isWeekly()
             ? "{$name} sudah punya plan mingguan ".self::weekLabel($date).'.'
-            : "{$name} sudah punya plan ".self::dayLabel($date).'. 1 outlet hanya 1 plan per minggu — hapus plan itu dulu kalau mau ganti hari.';
+            : "{$name} sudah punya plan ".self::dayLabel($date).'. 1 outlet hanya 1 plan per minggu'
+                .($plan->canBeDeletedFromApp() ? ' — hapus plan itu dulu kalau mau ganti hari.' : '.');
 
         return self::forReason('plan_week_conflict', $message, ['existing_plan' => self::planData($plan)]);
     }

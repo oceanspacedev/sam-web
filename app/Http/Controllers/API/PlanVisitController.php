@@ -14,6 +14,7 @@ use App\Models\Outlet;
 use App\Models\PlanVisit;
 use App\Models\Register;
 use App\Models\User;
+use App\Services\RegisterAttributeService;
 use App\Services\SystemSettingResolver;
 use App\Support\PlanVisitWeeklyCutoff;
 use Carbon\Carbon;
@@ -408,6 +409,7 @@ class PlanVisitController extends Controller
 
         $periodStart = Carbon::parse($tanggalVisit)->startOfDay();
         $cutoff = $scheduleScope === 'weekly' ? $this->weeklyCutoff($user, $periodStart) : null;
+        $legacyApp = version_compare(trim($request->header(RegisterAttributeService::APP_VERSION_HEADER, '0.0.0')), '2.8.0', '<');
         $created = [];
         $failed = [];
         $cutoffBlocked = 0;
@@ -432,6 +434,15 @@ class PlanVisitController extends Controller
                     $created[] = $plan;
                 } else {
                     $cutoffBlocked++;
+
+                    if ($legacyApp) {
+                        $failed[] = [
+                            ...$item,
+                            'nama' => $target->nama_outlet,
+                            'message' => $cutoff['message'],
+                            'reason' => $cutoff['reason'],
+                        ];
+                    }
                 }
             } catch (BadRequestException|ResourceNotFoundException $exception) {
                 Log::channel('planvisit')->warning('Plan visit bulk add failed for target', [
@@ -441,12 +452,20 @@ class PlanVisitController extends Controller
                     'message' => $exception->getMessage(),
                 ]);
 
+                $details = $exception->getData();
+                $message = $exception->getMessage();
+                if ($legacyApp && in_array($details['reason'] ?? null, ['plan_week_conflict', 'visited_this_week'], true)) {
+                    $name = preg_replace('/\s+/', ' ', trim((string) $target?->nama_outlet));
+                    if ($name !== '' && str_starts_with($message, $name.' ')) {
+                        $message = substr($message, strlen($name) + 1);
+                    }
+                }
+
                 $failed[] = array_merge([
-                    'type' => $item['type'],
-                    'id' => $item['id'],
+                    ...$item,
                     'nama' => $target?->nama_outlet,
-                    'message' => $exception->getMessage(),
-                ], is_array($exception->getData()) ? $exception->getData() : []);
+                    'message' => $message,
+                ], is_array($details) ? $details : []);
             }
         }
 
@@ -463,6 +482,7 @@ class PlanVisitController extends Controller
 
         $requested = $targets->count();
         $createdCount = count($created);
+        $failedCount = count($failed) + ($legacyApp ? 0 : $cutoffBlocked);
 
         Log::channel('planvisit')->info('Plan visit bulk add finished', [
             'user_id' => $user->id,
@@ -470,7 +490,7 @@ class PlanVisitController extends Controller
             'schedule_scope' => $scheduleScope,
             'requested' => $requested,
             'created_count' => $createdCount,
-            'failed_count' => count($failed) + $cutoffBlocked,
+            'failed_count' => $failedCount,
         ]);
 
         return response()->json([
@@ -484,7 +504,7 @@ class PlanVisitController extends Controller
                 'schedule_scope' => $scheduleScope,
                 'requested' => $requested,
                 'created_count' => $createdCount,
-                'failed_count' => count($failed) + $cutoffBlocked,
+                'failed_count' => $failedCount,
                 'created' => PlanVisitCompactResource::collection($createdPlans)->resolve($request),
                 'failed' => $failed,
                 ...($cutoff ? ['weekly_cutoff' => [...$cutoff, 'blocked_count' => $cutoffBlocked]] : []),

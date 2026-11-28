@@ -206,7 +206,7 @@ test('bulk plan visit reports partial success with per-target failure messages',
             ['type' => 'register', 'id' => $approvedRegister->id],
             ['type' => 'register', 'id' => 99999999],
         ],
-    ]);
+    ], ['X-App-Version' => '2.8.0']);
 
     $response->assertOk()
         ->assertJsonPath('meta.code', 200)

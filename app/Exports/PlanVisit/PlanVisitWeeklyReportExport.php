@@ -39,9 +39,10 @@ class PlanVisitWeeklyReportExport implements FromArray, WithColumnFormatting, Wi
     private const COLOR_NAMES = ['success' => 'hijau', 'warning' => 'kuning', 'danger' => 'merah'];
 
     /**
-     * @param  array<string, mixed>  $report  result of PlanVisitWeeklyReport::forTeam()
+     * @param  array<string, mixed>  $report  result of PlanVisitWeeklyReport::forTeam(), or a period total
+     *                                        shaped like it (see PlanVisitPeriodReportExport)
      */
-    public function __construct(private array $report) {}
+    public function __construct(private array $report, private string $title = 'Sheet1') {}
 
     public static function fileName(int $year, int $week, bool $final = true): string
     {
@@ -50,7 +51,7 @@ class PlanVisitWeeklyReportExport implements FromArray, WithColumnFormatting, Wi
 
     public function title(): string
     {
-        return 'Sheet1';
+        return $this->title;
     }
 
     public function headings(): array

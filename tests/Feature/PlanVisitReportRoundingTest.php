@@ -105,13 +105,7 @@ test('the page and the exported workbook show the same percentages as the api', 
     $html = $page->html();
 
     /** The text of one sales' row in a section of the page. */
-    $rowText = function (string $key, string $username) use ($html): string {
-        $id = $this->sales[$username]->id;
-
-        expect(preg_match('/wire:key="'.$key.'-'.$id.'".*?<\/(?:div|tr)>\s*(?=<(?:div|tr|\/tbody|\/div|p|!--))/s', $html, $match))->toBe(1);
-
-        return trim(preg_replace('/\s+/', ' ', strip_tags($match[0])));
-    };
+    $rowText = fn (string $key, string $username): string => trim(preg_replace('/\s+/', ' ', strip_tags(lpvRowHtml($html, $key, $this->sales[$username]->id))));
 
     // Ranking: name, percentage.
     expect($rowText('lpv-rank', 'adi'))->toContain('38%')->not->toContain('39%')
@@ -126,16 +120,20 @@ test('the page and the exported workbook show the same percentages as the api', 
     expect($rowText('lpv-detail', 'adi'))->toContain('38%')->toContain('69%')->not->toContain('39%')
         ->and($rowText('lpv-detail', 'dewi'))->toContain('89%')->not->toContain('90%');
 
-    expect($html)->toMatch('/bg-gray-50[^>]*title="Siap-siap">89%</');
+    // A provisional week keeps every % plan visit badge gray.
+    // (Filament draws gray, its default badge colour, without an fi-color class.)
+    expect(lpvPercentBadge(lpvRowHtml($html, 'lpv-detail', $this->sales['dewi']->id), '89%'))->toContain('fi-badge')->not->toContain('fi-color');
 
     Carbon::setTestNow('2026-12-14 00:00:00');
     $page = Livewire::test(LaporanPlanVisit::class)->set('week', 50);
     $html = $page->html();
     $page->assertSee('Tidak Tervisit')->assertDontSee('Belum Tervisit');
 
-    // Once final, Dewi's 89% carries the amber "Siap-siap" badge.
-    expect($html)->toMatch('/bg-warning-50[^>]*title="Siap-siap">89%</')
-        ->and($html)->not->toMatch('/title="Siap-siap">90%</');
+    // Once final, Dewi's 89% carries the amber "Siap-siap" badge, in the table and in the ranking.
+    $dewiId = $this->sales['dewi']->id;
+    expect(lpvPercentBadge(lpvRowHtml($html, 'lpv-detail', $dewiId), '89%'))->toContain('fi-color-warning')
+        ->and(lpvPercentBadge(lpvRowHtml($html, 'lpv-rank', $dewiId), '89%'))->toContain('fi-color-warning')
+        ->and(lpvRowHtml($html, 'lpv-detail', $dewiId))->not->toContain('90%');
 
     $page->call('exportExcel')->assertFileDownloaded('laporan-live-visit-2026-W50.xlsx');
 
@@ -171,16 +169,37 @@ test('porsi plan badges use the porsi thresholds and a sales without a plan gets
         ->assertSee('ADI SALES extracall 9 tapi plan cuma tervisit 5')
         ->html();
 
-    $porsiBadge = function (string $username) use ($html): string {
-        expect(preg_match('/wire:key="lpv-porsi-'.$this->sales[$username]->id.'".*?<\/tr>/s', $html, $match))->toBe(1);
+    $porsiBadge = fn (string $username, string $percent): string => lpvPercentBadge(lpvRowHtml($html, 'lpv-porsi', $this->sales[$username]->id), $percent);
 
-        return $match[0];
+    expect($porsiBadge('budi', '83%'))->toContain('fi-color-success')
+        ->and($porsiBadge('siti', '75%'))->toContain('fi-color-success')
+        // Adi: 5 / (5 + 9) = 36% is red.
+        ->and($porsiBadge('adi', '36%'))->toContain('fi-color-danger')
+        // Eko has no planned visit: 0 / 3 = 0%.
+        ->and($porsiBadge('eko', '0%'))->toContain('fi-color-danger');
+});
+
+/**
+ * The HTML of one sales' row: 'lpv-rank' (ranking list item), 'lpv-porsi'
+ * (Plan vs Extracall row) or 'lpv-detail' (Filament table row of Detail per Sales).
+ */
+function lpvRowHtml(string $html, string $section, int $userId): string
+{
+    $pattern = match ($section) {
+        'lpv-rank' => '/wire:key="lpv-rank-'.$userId.'".*?<\/li>/s',
+        'lpv-porsi' => '/wire:key="lpv-porsi-'.$userId.'".*?<\/tr>/s',
+        'lpv-detail' => '/wire:key="[^"]*\.table\.records\.'.$userId.'".*?<\/tr>/s',
     };
 
-    expect($porsiBadge('budi'))->toContain('83%')->toContain('bg-success-50')
-        ->and($porsiBadge('siti'))->toContain('75%')->toContain('bg-success-50')
-        // Adi: 5 / (5 + 9) = 36% is red.
-        ->and($porsiBadge('adi'))->toContain('36%')->toContain('bg-danger-50')
-        // Eko has no planned visit: 0 / 3 = 0%.
-        ->and($porsiBadge('eko'))->toContain('0%')->toContain('bg-danger-50');
-});
+    expect(preg_match($pattern, $html, $match))->toBe(1);
+
+    return $match[0];
+}
+
+/** The opening tag of the badge (Filament badge or table badge column) that shows $percent. */
+function lpvPercentBadge(string $rowHtml, string $percent): string
+{
+    expect(preg_match('/<(?:span|div)[^>]*fi-badge[^>]*>(?:(?!<\/(?:span|div)>).)*?'.preg_quote($percent, '/').'/s', $rowHtml, $match))->toBe(1);
+
+    return $match[0];
+}

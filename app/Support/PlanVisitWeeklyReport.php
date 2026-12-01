@@ -66,12 +66,17 @@ class PlanVisitWeeklyReport
      * Report of every sales the viewer may see (organizational scope), one row
      * per sales that has a plan or a visit in the week.
      *
+     * $onlyUserIds narrows the scope further (e.g. the team of one ASM, or
+     * hand-picked sales); it never widens it: ids outside the viewer's scope
+     * are dropped. null means no such filter, [] means nobody.
+     *
+     * @param  array<int>|null  $onlyUserIds
      * @return array<string, mixed>
      */
-    public function forTeam(User $viewer, PlanVisitReportWeek $week, ?int $clusterId = null, ?int $userId = null): array
+    public function forTeam(User $viewer, PlanVisitReportWeek $week, ?int $clusterId = null, ?int $userId = null, ?array $onlyUserIds = null): array
     {
         $resolver = $this->settings();
-        $scope = $this->scopedUserIds($viewer, $clusterId, $userId);
+        $scope = $this->scopedUserIds($viewer, $clusterId, $userId, $onlyUserIds);
         $viewerSettings = $resolver->planVisitSettingsForUser($viewer);
 
         // Sales with the same LEAD/NOO rule share one query. Without any rule
@@ -138,14 +143,7 @@ class PlanVisitWeeklyReport
                     'kunjungan_per_hari' => $perDayByKey,
                 ];
             })
-            ->sort(function (array $a, array $b): int {
-                // Highest % plan visit first; sales without a plan (null) last.
-                $byPercent = ($b['persen_plan_visit'] ?? -1) <=> ($a['persen_plan_visit'] ?? -1);
-
-                return $byPercent !== 0
-                    ? $byPercent
-                    : strcasecmp((string) $a['user']['nama_lengkap'], (string) $b['user']['nama_lengkap']);
-            })
+            ->sort(self::rankRows(...))
             ->values();
 
         return [
@@ -164,6 +162,129 @@ class PlanVisitWeeklyReport
             ],
             'rows' => $rows->all(),
         ];
+    }
+
+    /**
+     * Team report over a run of weeks: every week is counted on its own, exactly
+     * as forTeam() counts it (unique dealers per sales per week, a plan only
+     * counts as visited by a visit in the same week), and the weeks are added up.
+     * A dealer planned in two weeks is two plans.
+     *
+     * Each row keeps its weekly numbers in `per_minggu`; `weeks` holds the full
+     * weekly reports (the Excel export writes one sheet per week from them).
+     *
+     * @param  array<int>|null  $onlyUserIds  see forTeam()
+     * @return array<string, mixed>
+     */
+    public function forTeamPeriod(User $viewer, PlanVisitReportPeriod $period, ?int $clusterId = null, ?array $onlyUserIds = null): array
+    {
+        $weekReports = array_map(
+            fn (PlanVisitReportWeek $week): array => $this->forTeam($viewer, $week, $clusterId, null, $onlyUserIds),
+            $period->weeks(),
+        );
+
+        /** @var array<int, array<string, mixed>> $merged */
+        $merged = [];
+
+        foreach ($weekReports as $index => $report) {
+            foreach ($report['rows'] as $row) {
+                $id = (int) $row['user']['id'];
+                $merged[$id] ??= [
+                    'user' => $row['user'],
+                    'atasan' => $row['atasan'],
+                    'clusters' => $row['clusters'],
+                    'total_plan' => 0,
+                    'plan_tervisit' => 0,
+                    'extracall' => 0,
+                    'kunjungan_per_hari' => array_fill_keys(array_keys($row['kunjungan_per_hari']), 0),
+                    'per_minggu' => array_fill(0, count($weekReports), null),
+                ];
+
+                // The latest week wins for who the sales is and reports to.
+                $merged[$id]['user'] = $row['user'];
+                $merged[$id]['atasan'] = $row['atasan'];
+                $merged[$id]['clusters'] = $row['clusters'];
+                $merged[$id]['total_plan'] += (int) $row['total_plan'];
+                $merged[$id]['plan_tervisit'] += (int) $row['plan_tervisit'];
+                $merged[$id]['extracall'] += (int) $row['extracall'];
+
+                foreach ($row['kunjungan_per_hari'] as $day => $count) {
+                    $merged[$id]['kunjungan_per_hari'][$day] = ($merged[$id]['kunjungan_per_hari'][$day] ?? 0) + (int) $count;
+                }
+
+                $merged[$id]['per_minggu'][$index] = [
+                    'week' => $report['week']['week'],
+                    'year' => $report['week']['year'],
+                    'total_plan' => (int) $row['total_plan'],
+                    'plan_tervisit' => (int) $row['plan_tervisit'],
+                    'extracall' => (int) $row['extracall'],
+                    'persen_plan_visit' => $row['persen_plan_visit'],
+                    'status' => $row['status'],
+                ];
+            }
+        }
+
+        // Status and porsi colour of the summed numbers, by each sales' own rules.
+        $settingsOf = $this->settingsLookup(array_keys($merged));
+
+        $rows = collect($merged)
+            ->map(fn (array $row, int $id): array => [
+                ...$row,
+                ...self::metrics($row['total_plan'], $row['plan_tervisit'], $row['extracall'], $settingsOf($id)),
+                'kunjungan_per_hari' => $row['kunjungan_per_hari'],
+                'per_minggu' => $row['per_minggu'],
+            ])
+            ->sort(self::rankRows(...))
+            ->values();
+
+        return [
+            'period' => $period->toArray(),
+            'timezone' => (string) config('app.timezone'),
+            'current_week' => $weekReports[0]['current_week'],
+            'as_of' => Carbon::now()->toIso8601String(),
+            'filters' => ['cluster_id' => $clusterId, 'user_ids' => $onlyUserIds],
+            'summary' => [
+                'sales_count' => $rows->count(),
+                ...self::metrics(
+                    (int) $rows->sum('total_plan'),
+                    (int) $rows->sum('plan_tervisit'),
+                    (int) $rows->sum('extracall'),
+                    $this->settings()->planVisitSettingsForUser($viewer),
+                ),
+            ],
+            'rows' => $rows->all(),
+            'weeks' => $weekReports,
+        ];
+    }
+
+    /**
+     * Highest % plan visit first; sales without a plan (null) last; then by name.
+     *
+     * @param  array<string, mixed>  $a
+     * @param  array<string, mixed>  $b
+     */
+    private static function rankRows(array $a, array $b): int
+    {
+        $byPercent = ($b['persen_plan_visit'] ?? -1) <=> ($a['persen_plan_visit'] ?? -1);
+
+        return $byPercent !== 0
+            ? $byPercent
+            : strcasecmp((string) $a['user']['nama_lengkap'], (string) $b['user']['nama_lengkap']);
+    }
+
+    /**
+     * @param  array<int>  $userIds
+     * @return \Closure(int): PlanVisitSettings
+     */
+    private function settingsLookup(array $userIds): \Closure
+    {
+        $resolver = $this->settings();
+        $global = $resolver->planVisitSettingsGlobal();
+        $byUser = $userIds !== [] && $resolver->hasPlanVisitOverrides()
+            ? $resolver->planVisitSettingsForUsers($userIds)
+            : [];
+
+        return fn (int $id): PlanVisitSettings => $byUser[$id] ?? $global;
     }
 
     /**
@@ -431,8 +552,11 @@ class PlanVisitWeeklyReport
     /**
      * Ids of the users whose numbers the viewer may see: the viewer's
      * organizational scope, narrowed by the optional cluster and user filters.
+     * Filters only ever narrow the scope.
+     *
+     * @param  array<int>|null  $onlyUserIds
      */
-    private function scopedUserIds(User $viewer, ?int $clusterId, ?int $userId): EloquentBuilder
+    private function scopedUserIds(User $viewer, ?int $clusterId, ?int $userId, ?array $onlyUserIds = null): EloquentBuilder
     {
         // Sales that were deleted later keep their past weeks.
         $query = User::withTrashed()->select('users.id');
@@ -445,6 +569,12 @@ class PlanVisitWeeklyReport
 
         if ($userId) {
             $query->where('users.id', $userId);
+        }
+
+        if ($onlyUserIds !== null) {
+            $onlyUserIds === []
+                ? $query->whereRaw('1 = 0')
+                : $query->whereIn('users.id', array_map('intval', $onlyUserIds));
         }
 
         return $query;

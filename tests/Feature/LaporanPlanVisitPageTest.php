@@ -97,18 +97,19 @@ test('week and cluster filters change the report and bad values fall back', func
 
     $this->actingAs($this->reportAdmin());
 
+    // Rows are checked in the table: both names are also options of the Sales filter.
     Livewire::test(LaporanPlanVisit::class)
-        ->assertSee('FIRST SALES')
-        ->assertSee('SECOND SALES')
+        ->assertCanSeeTableRecords([(string) $first->id, (string) $second->id])
         ->set('clusterId', $otherOrg['cluster_id'])
         ->call('applyFilters')
-        ->assertDontSee('FIRST SALES')
-        ->assertSee('SECOND SALES')
+        ->assertCanNotSeeTableRecords([(string) $first->id])
+        ->assertCanSeeTableRecords([(string) $second->id])
         ->set('clusterId', null)
         ->set('week', 49)
         ->call('applyFilters')
         ->assertSee('Minggu 49 · 30 Nov – 6 Des 2026 · 1 sales')
-        ->assertDontSee('SECOND SALES')
+        ->assertCanSeeTableRecords([(string) $first->id])
+        ->assertCanNotSeeTableRecords([(string) $second->id])
         ->set('week', 51)
         ->call('applyFilters')
         ->assertSee('Belum ada plan atau kunjungan');
@@ -130,9 +131,16 @@ test('export downloads the weekly excel file and needs the export permission', f
         ->call('exportExcel')
         ->assertFileDownloaded('laporan-live-visit-2026-W50-sementara.xlsx');
 
+    // The "Export Excel" header action.
+    Livewire::test(LaporanPlanVisit::class)
+        ->assertActionVisible('export')
+        ->callAction('export')
+        ->assertFileDownloaded('laporan-live-visit-2026-W50-sementara.xlsx');
+
     $this->actingAs($this->reportAdmin('all', null, ['ViewAny:PlanVisit', 'View:LaporanPlanVisit']));
 
     Livewire::test(LaporanPlanVisit::class)
+        ->assertActionHidden('export')
         ->assertDontSee('Export Excel')
         ->call('exportExcel')
         ->assertForbidden();
@@ -200,4 +208,33 @@ test('the export of a scoped viewer holds only the sales inside its scope', func
         ->and($sheet->getCell('H2')->getValue())->toBe(0)
         ->and($sheet->getCell('I2')->getFormattedValue())->toBe('50%')
         ->and($sheet->getCell('M2')->getValue())->toBe(1);
+});
+
+test('the week buttons move one ISO week and the table filters narrow the rows', function (): void {
+    $org = $this->reportHierarchy();
+    $sales = $this->reportSales($org);
+    $this->planFor($sales, $this->reportOutlet($org), '2026-12-07', 'weekly');
+
+    $this->actingAs($this->reportAdmin());
+
+    Livewire::test(LaporanPlanVisit::class)
+        ->assertSet('week', 50)
+        ->assertActionHidden('currentWeek')
+        ->callAction('previousWeek')
+        ->assertSet('week', 49)
+        ->assertSet('year', 2026)
+        ->assertSee('Kunjungan Minggu 49')
+        ->assertActionVisible('currentWeek')
+        ->callAction('nextWeek')
+        ->callAction('nextWeek')
+        ->assertSet('week', 51)
+        ->callAction('currentWeek')
+        ->assertSet('week', 50)
+        ->assertCanSeeTableRecords([(string) $sales->id])
+        ->filterTable('off_plan', true)
+        ->assertCanNotSeeTableRecords([(string) $sales->id])
+        ->resetTableFilters()
+        ->searchTable('tidak-ada-sales-ini')
+        ->assertCanNotSeeTableRecords([(string) $sales->id])
+        ->assertSee('Tidak ada sales yang cocok');
 });

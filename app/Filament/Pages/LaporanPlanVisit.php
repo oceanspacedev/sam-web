@@ -203,6 +203,7 @@ class LaporanPlanVisit extends Page implements HasTable
             Action::make('export')
                 ->label('Export Excel')
                 ->icon('heroicon-o-document-arrow-down')
+                ->color('success')
                 ->visible(fn (): bool => $this->canExport())
                 ->action(fn (): BinaryFileResponse => $this->exportExcel()),
         ];
@@ -236,8 +237,12 @@ class LaporanPlanVisit extends Page implements HasTable
             ->columns([
                 TextColumn::make('nama_lengkap')
                     ->label('Nama Sales')
-                    ->description(fn (array $record): string => implode(' · ', array_filter([$record['username'], $record['cluster']])))
+                    // A sales can hold many clusters: show the first and a count; the full list is the tooltip
+                    // (and the hideable Cluster column), so one long list cannot stretch the table.
+                    ->description(fn (array $record): string => implode(' · ', array_filter([$record['username'], self::shortClusterList($record['cluster_names'])])))
+                    ->tooltip(fn (array $record): ?string => count($record['cluster_names']) > 1 ? implode(', ', $record['cluster_names']) : null)
                     ->weight(FontWeight::Bold)
+                    ->wrap()
                     ->searchable()
                     ->sortable(),
                 TextColumn::make('atasan')
@@ -496,22 +501,31 @@ class LaporanPlanVisit extends Page implements HasTable
 
     protected function offPlanSection(): Section
     {
-        return Section::make(fn (): string => 'Perlu dicek ('.count($this->offPlanHints()).' sales)')
-            ->description('Extracall melebihi plan tervisit: indikasi jalan di luar plan. Di tabel Detail per Sales, filter "Hanya indikasi di luar plan" menampilkan angka lengkapnya.')
+        return Section::make('Perlu dicek')
+            ->description('Extracall lebih banyak dari plan tervisit: indikasi jalan di luar plan.')
             ->icon('heroicon-o-exclamation-triangle')
             ->iconColor('warning')
+            ->afterHeader([
+                Action::make('showOffPlanInTable')
+                    ->label('Lihat di tabel')
+                    ->icon('heroicon-m-arrow-down')
+                    ->iconPosition(IconPosition::After)
+                    ->link()
+                    ->action(function (): void {
+                        $this->tableFilters['off_plan']['isActive'] = true;
+                        $this->resetPage();
+                        $this->js("document.querySelector('.fi-ta')?.scrollIntoView({ behavior: 'smooth' })");
+                    }),
+            ])
             ->compact()
             ->collapsible()
             ->persistCollapsed()
             ->id('lpv-off-plan')
-            ->visible(fn (): bool => $this->offPlanHints() !== [])
-            ->columns(['default' => 1, 'lg' => 2, '2xl' => 3])
-            ->schema(fn (): array => array_map(
-                fn (string $hint): Text => Text::make($hint)
-                    ->icon('heroicon-m-light-bulb')
-                    ->color('gray'),
-                $this->offPlanHints(),
-            ));
+            ->visible(fn (): bool => $this->offPlanRows() !== [])
+            ->schema([
+                View::make('filament.pages.laporan-plan-visit.off-plan')
+                    ->viewData(fn (): array => ['rows' => $this->offPlanRows()]),
+            ]);
     }
 
     protected function planVsExtracallSection(): Section
@@ -529,25 +543,29 @@ class LaporanPlanVisit extends Page implements HasTable
     }
 
     /**
-     * Sales that visited more unplanned dealers than planned ones.
+     * Sales that visited more unplanned dealers than planned ones, the largest
+     * gap first. `hint` is the one-line reading, shown as the card's tooltip.
      *
-     * @return array<string>
+     * @return array<int, array{id: int, name: string, plan_tervisit: int, extracall: int, total_plan: int, gap: int, hint: string}>
      */
-    protected function offPlanHints(): array
+    protected function offPlanRows(): array
     {
-        $hints = [];
-
-        foreach ($this->report()['rows'] as $row) {
-            if ($row['extracall'] <= $row['plan_tervisit']) {
-                continue;
-            }
-
-            $hints[] = $row['total_plan'] === 0
-                ? $row['user']['nama_lengkap'].' extracall '.$row['extracall'].' tanpa plan → indikasi jalan di luar plan.'
-                : $row['user']['nama_lengkap'].' extracall '.$row['extracall'].' tapi plan cuma tervisit '.$row['plan_tervisit'].' → indikasi jalan di luar plan.';
-        }
-
-        return $hints;
+        return collect($this->report()['rows'])
+            ->filter(fn (array $row): bool => $row['extracall'] > $row['plan_tervisit'])
+            ->map(fn (array $row): array => [
+                'id' => (int) $row['user']['id'],
+                'name' => (string) $row['user']['nama_lengkap'],
+                'plan_tervisit' => (int) $row['plan_tervisit'],
+                'extracall' => (int) $row['extracall'],
+                'total_plan' => (int) $row['total_plan'],
+                'gap' => (int) $row['extracall'] - (int) $row['plan_tervisit'],
+                'hint' => $row['total_plan'] === 0
+                    ? $row['user']['nama_lengkap'].' extracall '.$row['extracall'].' tanpa plan → indikasi jalan di luar plan.'
+                    : $row['user']['nama_lengkap'].' extracall '.$row['extracall'].' tapi plan cuma tervisit '.$row['plan_tervisit'].' → indikasi jalan di luar plan.',
+            ])
+            ->sortBy([['gap', 'desc'], ['name', 'asc']])
+            ->values()
+            ->all();
     }
 
     /**
@@ -612,6 +630,7 @@ class LaporanPlanVisit extends Page implements HasTable
                 'username' => (string) $row['user']['username'],
                 'atasan' => $row['atasan']['nama_lengkap'] ?? null,
                 'cluster' => implode(', ', array_column($row['clusters'], 'name')) ?: null,
+                'cluster_names' => array_column($row['clusters'], 'name'),
                 'total_plan' => (int) $row['total_plan'],
                 'plan_tervisit' => (int) $row['plan_tervisit'],
                 'plan_tidak_tervisit' => (int) $row['plan_tidak_tervisit'],
@@ -657,6 +676,20 @@ class LaporanPlanVisit extends Page implements HasTable
     protected function unvisitedLabel(): string
     {
         return $this->period()->isLocked() ? 'Tidak Tervisit' : 'Belum Tervisit';
+    }
+
+    /**
+     * "JABAR2" or "JABAR2 +6 lainnya".
+     *
+     * @param  array<string>  $names
+     */
+    protected static function shortClusterList(array $names): ?string
+    {
+        if ($names === []) {
+            return null;
+        }
+
+        return $names[0].(count($names) > 1 ? ' +'.(count($names) - 1).' lainnya' : '');
     }
 
     /** Zero denominator -> "–". The value is already rounded once by PlanVisitWeeklyReport::percent(). */

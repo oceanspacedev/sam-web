@@ -196,8 +196,10 @@ class MoveDivisionToBadanUsaha extends Command
                 'pivot_removed' => $plan['pivot_remove_rows'],
             ];
 
-            if (! Storage::disk('local')->put($path, json_encode($manifest, JSON_PRETTY_PRINT))
-                || ! Storage::disk('local')->exists($path)) {
+            $disk = Storage::disk($this->manifestDisk());
+
+            if (! $disk->put($path, json_encode($manifest, JSON_PRETTY_PRINT))
+                || ! $disk->exists($path)) {
                 throw new RuntimeException("Gagal menulis manifest rollback ke {$path}. Transaksi dibatalkan.");
             }
 
@@ -208,7 +210,7 @@ class MoveDivisionToBadanUsaha extends Command
 
         $this->info('Selesai. Baris diubah: '.collect($plan['rows'])->map(fn ($g) => collect($g)->flatten()->count())->sum()
             .', pivot ditambah: '.count($plan['pivot_add']).', pivot dihapus: '.count($plan['pivot_remove_rows']).'.');
-        $this->line('Manifest rollback: '.Storage::disk('local')->path($path));
+        $this->line('Manifest rollback: '.$this->manifestDisk().':'.$path);
         $this->line('Jalankan "php artisan queue:restart" bila ada worker yang berjalan.');
 
         return self::SUCCESS;
@@ -381,13 +383,17 @@ class MoveDivisionToBadanUsaha extends Command
 
     private function rollback(string $path): int
     {
-        if (! Storage::disk('local')->exists($path)) {
+        $disk = collect([$this->manifestDisk(), 'local'])
+            ->unique()
+            ->first(fn (string $name): bool => Storage::disk($name)->exists($path));
+
+        if ($disk === null) {
             $this->error("Manifest tidak ditemukan: {$path}");
 
             return self::FAILURE;
         }
 
-        $m = json_decode(Storage::disk('local')->get($path), true);
+        $m = json_decode(Storage::disk($disk)->get($path), true);
         $divisionId = (int) $m['division_id'];
         $fromId = (int) $m['from_badanusaha_id'];
         $toId = (int) $m['to_badanusaha_id'];
@@ -530,5 +536,13 @@ class MoveDivisionToBadanUsaha extends Command
         return is_numeric($value)
             ? $query->whereKey((int) $value)->first()
             : $query->where('code', $value)->first();
+    }
+
+    /**
+     * Manifests live on the default disk (S3 in production) so a rollback still works after a server move.
+     */
+    private function manifestDisk(): string
+    {
+        return (string) config('filesystems.default', 'local');
     }
 }

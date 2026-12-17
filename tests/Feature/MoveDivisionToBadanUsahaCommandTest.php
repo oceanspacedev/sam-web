@@ -17,6 +17,8 @@ uses(RefreshDatabase::class);
 
 beforeEach(function (): void {
     Storage::fake('local');
+    Storage::fake('s3');
+    config()->set('filesystems.default', 's3');
 
     $this->from = BadanUsaha::factory()->create(['code' => 'CV.TOP', 'name' => 'CV.TOP']);
     $this->to = BadanUsaha::factory()->create(['code' => 'PT.SMI', 'name' => 'PT.SMI']);
@@ -106,7 +108,7 @@ it('changes nothing on dry run', function (): void {
 
     expect($this->oraimo->fresh()->badanusaha_id)->toBe($this->from->id)
         ->and(DB::table('user_badan_usaha')->where('badanusaha_id', $this->to->id)->count())->toBe(0)
-        ->and(Storage::disk('local')->allFiles('org-moves'))->toBe([]);
+        ->and(Storage::disk('s3')->allFiles('org-moves'))->toBe([]);
 });
 
 it('moves the division, its data and its users to the target badan usaha', function (): void {
@@ -159,7 +161,7 @@ it('rolls back using the manifest', function (): void {
     $this->artisan('org:move-division', ['division' => 'ORAIMO', 'badanusaha' => 'PT.SMI', '--force' => true])
         ->assertSuccessful();
 
-    $manifest = Storage::disk('local')->allFiles('org-moves')[0];
+    $manifest = Storage::disk('s3')->allFiles('org-moves')[0];
 
     $this->artisan('org:move-division', ['--rollback' => $manifest, '--force' => true])->assertSuccessful();
 
@@ -184,7 +186,7 @@ it('rollback also returns rows and users created after the move', function (): v
     $lateUser->badanUsahas()->sync([$this->to->id]);
     $lateUser->clusters()->sync([$this->oraimoCluster->id]);
 
-    $manifest = Storage::disk('local')->allFiles('org-moves')[0];
+    $manifest = Storage::disk('s3')->allFiles('org-moves')[0];
     $this->artisan('org:move-division', ['--rollback' => $manifest, '--force' => true])->assertSuccessful();
 
     expect($lateRegister->fresh()->badanusaha_id)->toBe($this->from->id)
@@ -194,7 +196,7 @@ it('rollback also returns rows and users created after the move', function (): v
 it('refuses rollback when the division is no longer on the target badan usaha', function (): void {
     $this->artisan('org:move-division', ['division' => 'ORAIMO', 'badanusaha' => 'PT.SMI', '--force' => true])
         ->assertSuccessful();
-    $manifest = Storage::disk('local')->allFiles('org-moves')[0];
+    $manifest = Storage::disk('s3')->allFiles('org-moves')[0];
 
     DB::table('divisions')->where('id', $this->oraimo->id)->update(['badanusaha_id' => $this->other->id]);
 
@@ -208,7 +210,7 @@ it('refuses when the target has a soft-deleted division with the same code', fun
     $this->artisan('org:move-division', ['division' => $this->oraimo->id, 'badanusaha' => 'PT.SMI', '--force' => true])
         ->assertFailed();
 
-    expect(Storage::disk('local')->allFiles('org-moves'))->toBe([]);
+    expect(Storage::disk('s3')->allFiles('org-moves'))->toBe([]);
 });
 
 it('refuses when the target already has an active division with the same code', function (): void {
@@ -230,4 +232,17 @@ it('derives badanusaha from the division when restoring an outlet archive', func
     ]);
 
     expect($values['badanusaha_id'])->toBe($this->to->id);
+});
+
+it('rolls back from a manifest written to the legacy local disk', function (): void {
+    $this->artisan('org:move-division', ['division' => 'ORAIMO', 'badanusaha' => 'PT.SMI', '--force' => true])
+        ->assertSuccessful();
+
+    $manifest = Storage::disk('s3')->allFiles('org-moves')[0];
+    Storage::disk('local')->put($manifest, Storage::disk('s3')->get($manifest));
+    Storage::disk('s3')->delete($manifest);
+
+    $this->artisan('org:move-division', ['--rollback' => $manifest, '--force' => true])->assertSuccessful();
+
+    expect($this->oraimo->fresh()->badanusaha_id)->toBe($this->from->id);
 });

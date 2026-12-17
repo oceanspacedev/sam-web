@@ -39,6 +39,7 @@ class AdminPanelProvider extends PanelProvider
             ->viteTheme('resources/css/app.css')
             ->login(Login::class)
             ->passwordReset(null)
+            ->registration(null)
             ->profile(EditProfile::class)
             ->databaseNotifications()
             ->databaseNotificationsPolling('60s')

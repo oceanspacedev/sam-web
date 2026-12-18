@@ -2708,12 +2708,12 @@
             "source": {
                 "type": "git",
                 "url": "https://github.com/kungfufafa/mekaya-theme.git",
-                "reference": "6f87276a5a0a492ffef8626226ece1401f58f087"
+                "reference": "5029216e7eb9ab8c0d1f41b9028a130582211ac6"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/kungfufafa/mekaya-theme/zipball/6f87276a5a0a492ffef8626226ece1401f58f087",
-                "reference": "6f87276a5a0a492ffef8626226ece1401f58f087",
+                "url": "https://api.github.com/repos/kungfufafa/mekaya-theme/zipball/5029216e7eb9ab8c0d1f41b9028a130582211ac6",
+                "reference": "5029216e7eb9ab8c0d1f41b9028a130582211ac6",
                 "shasum": ""
             },
             "require": {
@@ -2748,7 +2748,7 @@
                 }
             ],
             "description": "Mekaya — a custom Filament v4/v5 admin panel appshell (sidebar, topbar, theme, Blade components).",
-            "time": "2026-12-17T19:21:53+00:00"
+            "time": "2026-12-18T01:11:15+00:00"
         },
         {
             "name": "lab404/laravel-impersonate",

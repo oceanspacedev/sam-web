@@ -37,6 +37,7 @@
     "require-dev": {
         "fakerphp/faker": "^1.9.1",
         "fruitcake/laravel-debugbar": "^4.4",
+        "laravel/pail": "^1.2.5",
         "laravel/pint": "^1.24",
         "laravel/tinker": "^3.0",
         "mockery/mockery": "^1.4.2",
@@ -72,6 +73,10 @@
         ],
         "pint": [
             "@php vendor/bin/pint"
+        ],
+        "dev": [
+            "Composer\\Config::disableProcessTimeout",
+            "@php artisan dev"
         ],
         "test": [
             "@php artisan config:clear --ansi @no_additional_args",

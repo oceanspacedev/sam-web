@@ -6,9 +6,11 @@ use App\Services\WhatsAppGateway;
 use App\Services\WhatsAppMessageBuilder;
 use App\Services\WhatsAppNotificationService;
 use GuzzleHttp\Client;
+use GuzzleHttp\Exception\ConnectException;
 use GuzzleHttp\Handler\MockHandler;
 use GuzzleHttp\HandlerStack;
 use GuzzleHttp\Middleware;
+use GuzzleHttp\Psr7\Request;
 use GuzzleHttp\Psr7\Response;
 use Illuminate\Support\Carbon;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -40,6 +42,7 @@ class WhatsAppGatewayTest extends TestCase
         $this->assertSame('POST', $request->getMethod());
         $this->assertSame('https://waghub.mekayastudio.com/api/v1/messages', (string) $request->getUri());
         $this->assertSame('Bearer wag-secret', $request->getHeaderLine('Authorization'));
+        $this->assertSame('application/json', $request->getHeaderLine('Accept'));
         $this->assertStringStartsWith('sam-', $request->getHeaderLine('Idempotency-Key'));
         $this->assertSame([
             'recipient' => ['type' => 'phone', 'value' => '6281234567890'],
@@ -49,6 +52,35 @@ class WhatsAppGatewayTest extends TestCase
             'route_key' => 'default',
             'client_reference' => 'sam',
         ], json_decode((string) $request->getBody(), true));
+    }
+
+    public function test_each_message_has_its_own_idempotency_key_and_the_configured_timeouts(): void
+    {
+        config()->set('services.whatsapp_gateway.timeout', 7);
+        config()->set('services.whatsapp_gateway.connect_timeout', 3);
+
+        $history = [];
+        $gateway = new WhatsAppGateway($this->clientWithResponses([new Response(201), new Response(201)], $history));
+
+        $gateway->send('081234567890', 'Halo');
+        $gateway->send('081234567890', 'Halo');
+
+        $this->assertNotSame(
+            $history[0]['request']->getHeaderLine('Idempotency-Key'),
+            $history[1]['request']->getHeaderLine('Idempotency-Key'),
+        );
+        $this->assertSame(7.0, $history[0]['options']['timeout']);
+        $this->assertSame(3.0, $history[0]['options']['connect_timeout']);
+    }
+
+    public function test_a_connection_failure_is_reported_as_not_sent(): void
+    {
+        $history = [];
+        $gateway = new WhatsAppGateway($this->clientWithResponses([
+            new ConnectException('Connection refused', new Request('POST', 'https://waghub.mekayastudio.com/api/v1/messages')),
+        ], $history));
+
+        $this->assertFalse($gateway->send('081234567890', 'Halo'));
     }
 
     public function test_an_otp_is_sent_with_the_otp_purpose_and_its_expiry(): void

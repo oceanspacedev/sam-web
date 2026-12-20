@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use Carbon\CarbonInterface;
 use RuntimeException;
 
 class WhatsAppNotificationService
@@ -11,13 +12,13 @@ class WhatsAppNotificationService
         private readonly WhatsAppMessageBuilder $messages,
     ) {}
 
-    public function sendOtp(string $target, string $otp): void
+    public function sendOtp(string $target, string $otp, CarbonInterface $expiresAt): void
     {
         if (app()->environment('testing')) {
             return;
         }
 
-        if (! $this->gateway->send($target, $this->messages->otpMessage($otp))) {
+        if (! $this->gateway->send($target, $this->messages->otpMessage($otp), WhatsAppGateway::PURPOSE_OTP, $expiresAt)) {
             throw new RuntimeException('Gagal mengirim OTP WhatsApp.');
         }
     }

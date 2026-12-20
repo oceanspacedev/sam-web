@@ -296,18 +296,20 @@ test('bulk plan visit restores a soft-deleted plan for the same target and date'
         ->and(PlanVisit::query()->whereKey($old->id)->exists())->toBeTrue();
 });
 
-test('bulk plan visit rejects more than 30 targets', function () {
+test('bulk plan visit does not cap the number of targets', function () {
     $hierarchy = bulkPlanHierarchy();
     $user = bulkPlanUser($hierarchy);
-
-    $targets = collect(range(1, 31))->map(fn (int $i) => ['type' => 'outlet', 'id' => $i])->all();
+    $outlets = collect(range(1, 31))->map(fn (int $i) => bulkPlanOutlet($hierarchy, sprintf('BLK-N%02d', $i)));
 
     $this->actingAs($user, 'sanctum')->postJson('/api/planvisit/bulk', [
         'tanggal_visit' => bulkPlanDate(),
-        'targets' => $targets,
-    ])->assertStatus(422)->assertJsonValidationErrors(['targets']);
+        'targets' => $outlets->map(fn (Outlet $outlet) => ['type' => 'outlet', 'id' => $outlet->id])->all(),
+    ])->assertOk()
+        ->assertJsonPath('data.requested', 31)
+        ->assertJsonPath('data.created_count', 31)
+        ->assertJsonPath('data.failed_count', 0);
 
-    expect(PlanVisit::query()->count())->toBe(0);
+    expect(PlanVisit::query()->where('user_id', $user->id)->count())->toBe(31);
 });
 
 test('bulk plan visit validates the payload shape', function (array $payload, string $errorKey) {

@@ -1,6 +1,6 @@
 # SAM (Sales Assistant Mobile)
 
- SAM adalah backend API + admin panel untuk tim sales lapangan dalam mengelola outlet, kunjungan, dan proses konversi LEAD/NOO menjadi outlet resmi. Pengguna utama: sales lapangan (mobile), team leader/area manager (monitoring), dan admin HO (Filament admin). Teknologi utama: Laravel 12 (PHP 8.2), Sanctum untuk auth token, MySQL sebagai database utama, Redis untuk antrean & rate-limit (cache opsional – default driver saat ini `file`), Octane untuk runtime server, Filament 4 untuk admin panel, media storage via Filesystem (NAS/SFTP untuk archive fallback), Excel export, dan push notification eksternal via OneSignal (HTTP API).
+ SAM adalah backend API + admin panel untuk tim sales lapangan dalam mengelola outlet, kunjungan, dan proses konversi LEAD/NOO menjadi outlet resmi. Pengguna utama: sales lapangan (mobile), team leader/area manager (monitoring), dan admin HO (Filament admin). Teknologi utama: Laravel 13 (PHP 8.3+), Sanctum untuk auth token, MySQL sebagai database utama, Redis untuk antrean & rate-limit (cache opsional – default driver saat ini `database`), Octane untuk runtime server, Filament 4 untuk admin panel, media storage via Filesystem (NAS/SFTP untuk archive fallback), Excel export, dan push notification eksternal via OneSignal (HTTP API).
 
 ## Arsitektur high-level
 
@@ -31,7 +31,7 @@ flowchart LR
 - **Nginx**: Terminate TLS, routing ke PHP-FPM/Octane.
 - **Laravel**: Menyediakan API publik (auth, register outlet, visit) dan admin panel. Menangani validasi, bisnis logic, dan akses data.
 - **MySQL**: Sumber data utama untuk user, register/NOO, outlet, plan/visit, RBAC.
-- **Redis + Horizon**: Rate-limit dan antrean (media processing, push notif OneSignal); cache hanya jika `CACHE_DRIVER=redis`.
+- **Redis + Horizon**: Rate-limit dan antrean (media processing, push notif OneSignal); cache hanya jika `CACHE_STORE=redis`.
 - **NAS/SFTP**: Penyimpanan archive fallback untuk file foto/video register/visit ketika file sudah tidak ada di local storage.
 - **OneSignal**: Pengiriman push notification eksternal melalui helper `SendNotif`/`SendNotificationJob`.
 

@@ -121,7 +121,7 @@ class OutletHierarchySheet implements FromCollection, ShouldAutoSize, WithEvents
         return $this->userId ? User::with('role')->find($this->userId) : null;
     }
 
-    public function styles(Worksheet $sheet)
+    public function styles(Worksheet $sheet): ?array
     {
         $sheet->getStyle('A1:D1')->getFill()
             ->setFillType(Fill::FILL_SOLID)
@@ -131,7 +131,7 @@ class OutletHierarchySheet implements FromCollection, ShouldAutoSize, WithEvents
             ->setBold(true)
             ->getColor()->setRGB('FFFFFF');
 
-        return $sheet;
+        return null;
     }
 
     public function registerEvents(): array

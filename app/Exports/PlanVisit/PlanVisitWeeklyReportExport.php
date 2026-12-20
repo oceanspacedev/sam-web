@@ -134,7 +134,7 @@ class PlanVisitWeeklyReportExport implements FromArray, WithColumnFormatting, Wi
         ];
     }
 
-    public function styles(Worksheet $sheet)
+    public function styles(Worksheet $sheet): ?array
     {
         $lastRow = max(1, count($this->report['rows'] ?? []) + 1);
 
@@ -192,7 +192,7 @@ class PlanVisitWeeklyReportExport implements FromArray, WithColumnFormatting, Wi
             }
         }
 
-        return $sheet;
+        return null;
     }
 
     /**

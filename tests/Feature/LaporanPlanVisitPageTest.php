@@ -51,7 +51,7 @@ test('the renamed report uses the existing role grant and shows the new label in
         ->assertOk()
         ->assertSee('Laporan Live Visit');
 
-    expect($response->getContent())->toMatch('/<title>\s*Laporan Live Visit - /');
+    expect($response->getContent())->toMatch('/<title>\s*Laporan Live Visit\s+-\s+\S/');
     expect($viewer->role->permissions()->sole()->id)->toBe($grant->id);
 });
 

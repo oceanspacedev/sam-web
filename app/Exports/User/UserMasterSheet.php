@@ -89,7 +89,7 @@ class UserMasterSheet implements FromCollection, ShouldAutoSize, WithHeadings, W
         });
     }
 
-    public function styles(Worksheet $sheet)
+    public function styles(Worksheet $sheet): ?array
     {
         $sheet->getStyle('A1:F1')->getFill()
             ->setFillType(Fill::FILL_SOLID)
@@ -99,6 +99,6 @@ class UserMasterSheet implements FromCollection, ShouldAutoSize, WithHeadings, W
             ->setBold(true)
             ->getColor()->setRGB('FFFFFF');
 
-        return $sheet;
+        return null;
     }
 }

@@ -2,11 +2,12 @@
 
 namespace App\Exports\Outlet;
 
+use Maatwebsite\Excel\Concerns\Export;
 use Maatwebsite\Excel\Concerns\Exportable;
 use Maatwebsite\Excel\Concerns\ShouldAutoSize;
 use Maatwebsite\Excel\Concerns\WithMultipleSheets;
 
-class OutletTemplateExport implements ShouldAutoSize, WithMultipleSheets
+class OutletTemplateExport implements Export, ShouldAutoSize, WithMultipleSheets
 {
     use Exportable;
 

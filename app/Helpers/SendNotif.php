@@ -11,13 +11,7 @@ class SendNotif
             return;
         }
 
-        // Get OneSignal APP_ID from config (fallback to env for backward compatibility)
-        $appId = config('services.onesignal.app_id') ?: env('ONESIGNAL_APP_ID');
-
-        // If still not configured, try to get from hardcoded value for legacy support
-        if (! $appId) {
-            $appId = '787d6428-2b70-463d-a858-eec955e1a922';
-        }
+        $appId = config('services.onesignal.app_id');
 
         $content = [
             'en' => $content,

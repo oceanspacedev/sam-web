@@ -2,10 +2,11 @@
 
 namespace App\Exports\PlanVisit;
 
+use Maatwebsite\Excel\Concerns\Export;
 use Maatwebsite\Excel\Concerns\Exportable;
 use Maatwebsite\Excel\Concerns\WithMultipleSheets;
 
-class PlanVisitImportErrorsExport implements WithMultipleSheets
+class PlanVisitImportErrorsExport implements Export, WithMultipleSheets
 {
     use Exportable;
 

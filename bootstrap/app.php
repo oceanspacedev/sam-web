@@ -32,7 +32,7 @@ return Application::configure(basePath: dirname(__DIR__))
             \Illuminate\Foundation\Http\Middleware\ConvertEmptyStringsToNull::class,
         ]);
 
-        // Trust all proxies (deployed behind a load balancer / FrankenPHP).
+        // Trust all proxies (deployed behind a load balancer).
         $middleware->trustProxies(
             at: '*',
             headers: Request::HEADER_X_FORWARDED_FOR

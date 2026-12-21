@@ -6,6 +6,7 @@ use App\Http\Middleware\RateLimitUploads;
 use App\Models\OutletObservation;
 use App\Models\OutletRequest;
 use App\Services\OutletRequests\OutletRequestAuthority;
+use App\Services\OutletRequests\OutletRequestEngine;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -78,6 +79,32 @@ test('a NOO is never reapplied from history', function () {
     $noo->forceFill(['status' => OutletRequestStatus::Rejected, 'open_key' => null])->save();
 
     expect(app(OutletRequestAuthority::class)->actions($this->sales, $noo->fresh())['can_reapply'])->toBeFalse();
+});
+
+test('a retry racing the same linked closure gets the winning request id', function () {
+    $note = visitNote($this, $this->sales, $this->pointJkt);
+    $engine = app(OutletRequestEngine::class);
+    $input = [
+        'type' => 'CLOSE_DETAIL', 'outlet_id' => $this->outlet->id, 'outlet_detail_id' => $this->pointJkt->id,
+        'client_request_id' => (string) Str::uuid(), 'observation_id' => $note,
+        'reason' => 'Renovasi', 'payload' => ['closure_type' => 'TEMPORARY'],
+    ];
+
+    // The other submission finishes between the initial retry lookup and the note lock.
+    $startOther = true;
+    $winner = null;
+    OutletObservation::retrieved(function () use (&$startOther, &$winner, $engine, $input) {
+        if ($startOther) {
+            $startOther = false;
+            $winner = $engine->submit($this->sales, $input);
+        }
+    });
+
+    $retry = $engine->submit($this->sales, $input);
+
+    expect($retry->id)->toBe($winner->id)
+        ->and($retry->wasRecentlyCreated)->toBeFalse()
+        ->and(OutletRequest::query()->where('observation_id', $note)->sole()->id)->toBe($winner->id);
 });
 
 test('a closure follows up a visit note only for the noted point or the whole outlet, once, and the note closes nothing', function () {

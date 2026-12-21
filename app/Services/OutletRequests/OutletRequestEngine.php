@@ -119,6 +119,8 @@ class OutletRequestEngine
             });
         } catch (UniqueConstraintViolationException) {
             return $this->retried($actor, $input['client_request_id']) ?? throw OutletRequestRuleException::because('conflict', 'Pengajuan sedang diproses, coba lagi.', status: 409);
+        } catch (OutletRequestRuleException $refusal) {
+            return $this->retried($actor, $input['client_request_id']) ?? throw $refusal;
         }
     }
 

@@ -2,8 +2,13 @@
 
 use App\Enums\OperationalStatus;
 use App\Http\Middleware\RateLimitUploads;
+use App\Http\Resources\Outlet\OutletCompactResource;
+use App\Http\Resources\Outlet\OutletResource;
+use App\Http\Resources\PlanVisit\PlanVisitCompactResource;
+use App\Models\Outlet;
 use App\Models\OutletChangeArchive;
 use App\Models\OutletRequest;
+use App\Models\PlanVisit;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Tests\Concerns\BuildsOutletLifecycle;
@@ -50,6 +55,25 @@ test('outlet show presents only accessible points, statuses and the request type
         ->assertJsonPath('data.allowed_request_types', [
             'ADD_DETAIL', 'MOVE_DETAIL', 'UPDATE_DETAIL', 'CLOSE_DETAIL', 'CLOSE_OUTLET', 'UPDATE_PROFILE', 'UPDATE_LIMIT',
         ]);
+});
+
+test('an unfiltered eager load cannot expose another region in outlet or plan responses', function () {
+    $outlet = $this->outlet->load('details');
+    $request = request()->setUserResolver(fn () => $this->bandungSales);
+    $plan = (new PlanVisit(['visitable_type' => Outlet::class, 'visitable_id' => $outlet->id]))
+        ->setRelation('visitable', $outlet);
+
+    $full = (new OutletResource($outlet))->preferringPoint($this->primary->id)->resolve($request);
+    $compact = (new OutletCompactResource($outlet))->resolve($request);
+    $planned = (new PlanVisitCompactResource($plan))->resolve($request);
+    foreach ([$full, $compact, $planned['visitable']] as $data) {
+        expect($data['latlong'])->toBe($this->branch->latlong)
+            ->and($data['details']->collection->pluck('id')->all())->toBe([$this->branch->id]);
+    }
+
+    expect($planned['outlet']['alamat_outlet'])->toBe('Jl. Bandung')
+        ->and($outlet->pointFor($this->supervisor, $this->primary->id)?->id)->toBe($this->primary->id)
+        ->and($outlet->details)->toHaveCount(2);
 });
 
 test('closed points stay listed for management and reopening is offered only where it applies', function () {

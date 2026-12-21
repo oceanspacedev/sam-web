@@ -41,7 +41,7 @@ class OutletCompactResource extends JsonResource
             'divisi' => $this->whenLoaded('divisi', fn () => OrganizationalName::resource($this->divisi)),
             'region' => $this->whenLoaded('region', fn () => OrganizationalName::resource($point?->region)),
             'cluster' => $this->whenLoaded('cluster', fn () => OrganizationalName::resource($point?->cluster)),
-            'details' => OutletDetailCompactResource::collection($this->whenLoaded('details')),
+            'details' => $this->whenLoaded('details', fn () => OutletDetailCompactResource::collection($this->resource->detailsFor($request->user()))),
         ];
     }
 }

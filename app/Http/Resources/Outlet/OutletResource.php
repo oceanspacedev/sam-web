@@ -84,7 +84,7 @@ class OutletResource extends JsonResource
             'divisi' => $this->whenLoaded('divisi', function () {
                 return OrganizationalName::resource($this->divisi);
             }),
-            'details' => OutletDetailResource::collection($this->whenLoaded('details')),
+            'details' => $this->whenLoaded('details', fn () => OutletDetailResource::collection($this->resource->detailsFor($request->user()))),
             'allowed_request_types' => $this->when($this->allowedRequestTypes !== null, fn () => $this->allowedRequestTypes),
 
             // SDUI: Actions based on user permissions

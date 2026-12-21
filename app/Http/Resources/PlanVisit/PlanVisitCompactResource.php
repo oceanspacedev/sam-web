@@ -87,7 +87,7 @@ class PlanVisitCompactResource extends JsonResource
             'can_delete' => $this->canBeDeletedFromApp(),
             'review_reason' => $this->review_reason,
             'can_check_in' => $this->review_reason === null,
-            'visitable' => $this->whenLoaded('visitable', function () use ($systemSettings, $targetType, $targetTypeLabel, $registerType, $targetBadgeLabel, $place, $isRegisterVisit) {
+            'visitable' => $this->whenLoaded('visitable', function () use ($systemSettings, $targetType, $targetTypeLabel, $registerType, $targetBadgeLabel, $place, $isRegisterVisit, $request) {
                 return [
                     'id' => $this->visitable?->id,
                     'kode_outlet' => $this->visitable?->kode_outlet,
@@ -111,7 +111,7 @@ class PlanVisitCompactResource extends JsonResource
                     'operational_status' => $isRegisterVisit ? null : $this->visitable?->operational_status?->value,
                     'details' => $this->when(
                         ! $isRegisterVisit && (bool) $this->visitable?->relationLoaded('details'),
-                        fn () => OutletDetailCompactResource::collection($this->visitable->details),
+                        fn () => OutletDetailCompactResource::collection($this->visitable->detailsFor($request->user())),
                     ),
                 ];
             }),

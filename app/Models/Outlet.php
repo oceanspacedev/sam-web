@@ -11,6 +11,7 @@ use App\Traits\HasOrganizationalScope;
 use Closure;
 use DateTimeInterface;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -344,15 +345,23 @@ class Outlet extends Model
             ->with(['region', 'cluster']);
     }
 
-    public function pointFor(?User $viewer, ?int $preferredId = null): OutletDetail|self|null
+    /** @return Collection<int, OutletDetail> */
+    public function detailsFor(?User $viewer): Collection
     {
-        if (! $this->relationLoaded('details') && ! $viewer) {
-            return $this;
+        if (! $viewer) {
+            return new Collection;
         }
 
-        $points = $this->relationLoaded('details')
-            ? $this->details
-            : $this->details()->visibleTo($viewer)->with(['region', 'cluster'])->get();
+        if (! $this->relationLoaded('details')) {
+            return $this->details()->visibleTo($viewer)->with(['region', 'cluster'])->get();
+        }
+
+        return $this->details->filter(fn (OutletDetail $detail): bool => $detail->isVisibleTo($viewer))->values();
+    }
+
+    public function pointFor(?User $viewer, ?int $preferredId = null): ?OutletDetail
+    {
+        $points = $this->detailsFor($viewer);
 
         return ($preferredId ? $points->firstWhere('id', $preferredId) : null) ?? $points->first();
     }

@@ -25,7 +25,13 @@ class OutletRequestApplier
         private SystemSettingResolver $settings,
     ) {}
 
-    /** @return array<string, mixed> stored as the request's result */
+    /**
+     * Writes the approved request. For a change of an existing customer,
+     * $request->outlet holds the master and every point as the engine read
+     * them with FOR UPDATE at final approval; operations work on those rows.
+     *
+     * @return array<string, mixed> stored as the request's result
+     */
     public function apply(OutletRequest $request, User $actor): array
     {
         $payload = $request->payload ?? [];
@@ -146,7 +152,7 @@ class OutletRequestApplier
         $this->writer->updateMaster($outlet, $closure, $actor, $request);
 
         $closed = [];
-        foreach ($outlet->details()->get() as $detail) {
+        foreach ($outlet->details as $detail) {
             if ($detail->operational_status === OperationalStatus::Closed || $detail->operational_status === $closure['operational_status']) {
                 continue;
             }
@@ -169,7 +175,7 @@ class OutletRequestApplier
             $this->writer->updateMaster($outlet, $active, $actor, $request);
         }
 
-        foreach ($outlet->details()->whereIn('id', $detailIds)->get() as $detail) {
+        foreach ($outlet->details->whereIn('id', array_map('intval', $detailIds)) as $detail) {
             $this->writer->updateDetail($detail, $active, $actor, $request);
         }
 
@@ -189,7 +195,7 @@ class OutletRequestApplier
 
         if ($mode === LimitMode::PerDetail) {
             foreach ($payload['detail_limits'] ?? [] as $detailId => $limit) {
-                $detail = $outlet->details()->whereKey((int) $detailId)->first();
+                $detail = $outlet->details->firstWhere('id', (int) $detailId);
                 $detail && $this->writer->updateDetail($detail, ['limit' => (int) $limit], $actor, $request);
             }
         }

@@ -164,14 +164,17 @@ class OutletRequestProposal
         }
     }
 
-    /** Counts every active point of the customer, not only those the requester can see. */
+    /**
+     * Counts every active point of the customer, not only those the requester
+     * can see, from $outlet->details: at final approval those are the rows the
+     * engine read with FOR UPDATE, never an older snapshot.
+     */
     public function isLastActiveDetail(Outlet $outlet, OutletDetail $detail): bool
     {
-        return ! OutletDetail::query()
-            ->where('outlet_id', $outlet->id)
-            ->whereKeyNot($detail->id)
-            ->active()
-            ->exists();
+        return $outlet->details
+            ->where('id', '!=', $detail->id)
+            ->where('operational_status', OperationalStatus::Active)
+            ->isEmpty();
     }
 
     /** @return array<string, list<mixed>> */

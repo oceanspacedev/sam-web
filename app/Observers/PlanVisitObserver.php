@@ -57,7 +57,7 @@ class PlanVisitObserver
 
         // One active plan per target per ISO week: checked whenever a plan
         // lands in a week (moved, re-targeted, re-assigned or restored).
-        if ($restoring || $plan->isDirty(self::PERIOD_KEY)) {
+        if ($restoring || $plan->isDirty(PlanVisit::PERIOD_KEY)) {
             $plan->assertPlacementAllowed(checkVisits: $restoring || $changesWeek);
         }
 
@@ -65,7 +65,7 @@ class PlanVisitObserver
             $plan->assertTargetVisitable();
         }
 
-        if ($plan->isDirty(self::PERIOD_KEY)) {
+        if ($plan->isDirty(PlanVisit::PERIOD_KEY)) {
             $this->assertUniquePeriodKey($plan);
 
             // A realization belongs to the old user/target/period. Keeping it
@@ -85,7 +85,7 @@ class PlanVisitObserver
     {
         $previousVisitId = $plan->getOriginal('realized_visit_id');
 
-        if (! $previousVisitId || $plan->realized_visit_id || ! $plan->wasChanged(self::PERIOD_KEY)) {
+        if (! $previousVisitId || $plan->realized_visit_id || ! $plan->wasChanged(PlanVisit::PERIOD_KEY)) {
             return;
         }
 
@@ -109,12 +109,10 @@ class PlanVisitObserver
         Visit::withoutEvents(fn () => $visit->forceFill(['tipe_visit' => 'EXTRACALL'])->save());
     }
 
-    private const PERIOD_KEY = ['user_id', 'visitable_type', 'visitable_id', 'schedule_scope', 'period_start'];
-
     /** Whether the plan moves to another (sales, target, ISO week). */
     protected function changesWeek(PlanVisit $plan): bool
     {
-        if (! $plan->exists || ! $plan->isDirty(self::PERIOD_KEY)) {
+        if (! $plan->exists || ! $plan->isDirty(PlanVisit::PERIOD_KEY)) {
             return false;
         }
 

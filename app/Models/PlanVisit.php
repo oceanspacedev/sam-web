@@ -10,7 +10,9 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\MorphTo;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Facades\DB;
 
 class PlanVisit extends Model
 {
@@ -46,6 +48,9 @@ class PlanVisit extends Model
 
     /** Columns that record who made a plan; kept when an existing active plan is updated. */
     public const ORIGIN_COLUMNS = ['created_by', 'source'];
+
+    /** Columns that place a plan: one sales, one target, one period. */
+    public const PERIOD_KEY = ['user_id', 'visitable_type', 'visitable_id', 'schedule_scope', 'period_start'];
 
     /**
      * Get the attributes that should be cast.
@@ -200,7 +205,8 @@ class PlanVisit extends Model
     ): bool {
         return static::queryForPeriodKey($userId, $visitableType, $visitableId, $scheduleScope, $periodStart)
             ->when($exceptId, fn (Builder $query) => $query->where('id', '!=', $exceptId))
-            ->exists();
+            ->sharedLock()
+            ->first(['id']) !== null;
     }
 
     /**
@@ -279,6 +285,7 @@ class PlanVisit extends Model
             ->orderByRaw('case when realized_at is null then 1 else 0 end')
             ->orderBy('period_start')
             ->orderBy('id')
+            ->sharedLock()
             ->first();
 
         if ($existing) {
@@ -294,6 +301,7 @@ class PlanVisit extends Model
             ->whereDate('tanggal_visit', '<=', $sunday->toDateString())
             ->orderBy('tanggal_visit')
             ->orderBy('id')
+            ->sharedLock()
             ->first();
 
         if ($visit) {
@@ -306,17 +314,20 @@ class PlanVisit extends Model
      */
     public static function createOrRestoreForPeriod(array $attributes): static
     {
-        $existing = static::findForPeriodAttributes($attributes);
+        return DB::transaction(function () use ($attributes): static {
+            static::lockOwners([$attributes['user_id'] ?? null]);
+            $existing = static::findForPeriodAttributes($attributes);
 
-        if ($existing && ! $existing->trashed()) {
-            throw PlanVisitRuleException::forExisting($existing);
-        }
+            if ($existing && ! $existing->trashed()) {
+                throw PlanVisitRuleException::forExisting($existing);
+            }
 
-        if ($existing) {
-            return $existing->restoreForReuse($attributes);
-        }
+            if ($existing) {
+                return $existing->restoreForReuse($attributes);
+            }
 
-        return static::create($attributes);
+            return static::create($attributes);
+        });
     }
 
     /**
@@ -326,20 +337,64 @@ class PlanVisit extends Model
      */
     public static function updateOrCreateForPeriod(array $attributes): array
     {
-        $existing = static::findForPeriodAttributes($attributes);
+        return DB::transaction(function () use ($attributes): array {
+            static::lockOwners([$attributes['user_id'] ?? null]);
+            $existing = static::findForPeriodAttributes($attributes);
 
-        if ($existing) {
-            if ($existing->trashed()) {
-                $existing->restoreForReuse($attributes);
-            } else {
-                // The plan already exists: whoever made it first stays its creator.
-                $existing->update(Arr::except($attributes, self::ORIGIN_COLUMNS));
+            if ($existing) {
+                if ($existing->trashed()) {
+                    $existing->restoreForReuse($attributes);
+                } else {
+                    // The plan already exists: whoever made it first stays its creator.
+                    $existing->update(Arr::except($attributes, self::ORIGIN_COLUMNS));
+                }
+
+                return [$existing->fresh() ?? $existing, false];
             }
 
-            return [$existing->fresh() ?? $existing, false];
+            return [static::create($attributes), true];
+        });
+    }
+
+    /**
+     * A write that places a plan (new, moved, re-assigned, re-targeted or
+     * restored) runs in a transaction that first locks the row of each sales
+     * it touches, and the placement rules then read current rows. So the web,
+     * the import, the app and register conversion cannot both place the same
+     * target in one ISO week for one sales, even at the same moment. Other
+     * writes (review flags, realization) take no lock.
+     */
+    public function save(array $options = []): bool
+    {
+        if ($this->exists && ! $this->isDirty([...self::PERIOD_KEY, 'deleted_at'])) {
+            return parent::save($options);
         }
 
-        return [static::create($attributes), true];
+        return DB::transaction(function () use ($options): bool {
+            static::lockOwners([$this->user_id, $this->exists ? $this->getOriginal('user_id') : null]);
+
+            try {
+                return parent::save($options);
+            } catch (UniqueConstraintViolationException $duplicate) {
+                $holder = static::findForPeriodAttributes($this->getAttributes());
+
+                throw $holder ? PlanVisitRuleException::forExisting($holder) : $duplicate;
+            }
+        });
+    }
+
+    /**
+     * Serialises plan placement per sales: locks their user rows, in id order.
+     *
+     * @param  list<int|string|null>  $userIds
+     */
+    public static function lockOwners(array $userIds): void
+    {
+        $ids = collect($userIds)->filter()->map(fn ($id): int => (int) $id)->unique()->sort()->values()->all();
+
+        if ($ids !== []) {
+            User::withTrashed()->whereKey($ids)->orderBy('id')->lockForUpdate()->pluck('id');
+        }
     }
 
     private static function findForPeriodAttributes(array $attributes): ?static
@@ -357,6 +412,7 @@ class PlanVisit extends Model
         return static::queryForPeriodKey($userId, $visitableType, $visitableId, $scheduleScope, $periodStart)
             ->orderByRaw('deleted_at is not null')
             ->orderBy('id')
+            ->sharedLock()
             ->first();
     }
 

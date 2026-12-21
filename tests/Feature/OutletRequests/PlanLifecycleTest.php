@@ -11,6 +11,7 @@ use App\Services\OutletRequests\OutletWriter;
 use App\Services\OutletRequests\PlanFollowUp;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Tests\Concerns\BuildsOutletLifecycle;
 
@@ -193,4 +194,60 @@ test('team coverage counts a customer once however many visited it, apart from a
         ->and($report['summary']['plan_tervisit'])->toBe(1)
         ->and($salesRow['unique_outlets'])->toBe(1)
         ->and($salesRow['total_activities'])->toBe(1);
+});
+
+test('a weekly web plan and a daily import plan for one sales and master in one week: the second is refused', function () {
+    $weekly = ['user_id' => $this->sales->id, 'visitable_type' => Outlet::class, 'visitable_id' => $this->outlet->id, 'tanggal_visit' => '2026-12-28', ...PlanVisit::schedulePayload('2026-12-28', 'weekly')];
+    $daily = [...$weekly, 'tanggal_visit' => '2026-12-30', ...PlanVisit::schedulePayload('2026-12-30', 'daily')];
+
+    PlanVisit::createOrRestoreForPeriod($weekly);
+
+    expect(fn () => PlanVisit::updateOrCreateForPeriod($daily))
+        ->toThrow(fn (PlanVisitRuleException $refused) => expect($refused->reason())->toBe('plan_week_conflict'));
+
+    // The other order, through restore: a soft-deleted daily plan cannot come back into the taken week.
+    PlanVisit::query()->delete();
+    $restored = PlanVisit::createOrRestoreForPeriod($daily);
+    $restored->delete();
+    PlanVisit::createOrRestoreForPeriod($weekly);
+
+    expect(fn () => PlanVisit::updateOrCreateForPeriod($daily))->toThrow(PlanVisitRuleException::class)
+        ->and(PlanVisit::query()->count())->toBe(1);
+});
+
+test('placing a plan locks its sales inside a transaction and reads conflicts as current rows', function () {
+    $queries = [];
+    DB::listen(function ($query) use (&$queries): void {
+        $queries[] = [DB::transactionLevel(), $query->sql];
+    });
+    $baseline = DB::transactionLevel();
+
+    lifecyclePlan($this->sales, Outlet::class, $this->outlet->id, 'weekly', '2026-12-28');
+
+    $ownerLock = collect($queries)->search(fn (array $query): bool => str_contains($query[1], 'from "users"') && $query[0] > $baseline);
+    $insert = collect($queries)->search(fn (array $query): bool => str_starts_with($query[1], 'insert into "plan_visits"'));
+
+    expect($ownerLock)->not->toBeFalse()
+        ->and($insert)->toBeGreaterThan($ownerLock)
+        ->and($queries[$insert][0])->toBeGreaterThan($baseline);
+
+    // A review flag is not a placement: no lock, no transaction of its own.
+    $queries = [];
+    PlanVisit::query()->sole()->forceFill(['review_reason' => 'cek'])->save();
+    expect(collect($queries)->contains(fn (array $query): bool => str_contains($query[1], 'from "users"')))->toBeFalse();
+});
+
+test('a duplicate period key that slips past the rules is reported as the plan holding it, not a server error', function () {
+    $plan = lifecyclePlan($this->sales, Outlet::class, $this->outlet->id, 'daily', '2026-12-28');
+
+    expect(fn () => PlanVisit::withoutEvents(fn () => PlanVisit::query()->create([
+        'user_id' => $this->sales->id,
+        'visitable_type' => Outlet::class,
+        'visitable_id' => $this->outlet->id,
+        'tanggal_visit' => '2026-12-28',
+        ...PlanVisit::schedulePayload('2026-12-28', 'daily'),
+    ])))->toThrow(fn (PlanVisitRuleException $refused) => expect($refused->reason())->toBe('plan_week_conflict')
+        ->and($refused->errors())->not->toBeEmpty());
+
+    expect(PlanVisit::query()->pluck('id')->all())->toBe([$plan->id]);
 });

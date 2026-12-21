@@ -26,7 +26,8 @@ class PlanFollowUp
 
     public function syncOutlet(Outlet $outlet): void
     {
-        $details = OutletDetail::query()->where('outlet_id', $outlet->id)->active()->get();
+        // A locking read: the latest committed points, not the transaction's snapshot.
+        $details = OutletDetail::query()->where('outlet_id', $outlet->id)->active()->lockForUpdate()->get();
 
         $this->openPlans(Outlet::class, $outlet->id)
             ->with('user.role')

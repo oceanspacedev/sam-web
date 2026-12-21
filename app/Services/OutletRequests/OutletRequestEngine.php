@@ -575,18 +575,31 @@ class OutletRequestEngine
      * Final approval writes only onto the data the approver reviewed. When a
      * target changed since, the request takes the new data as its "before",
      * stays on the same step, and the approver is asked to look again.
+     *
+     * The master and every point are read with FOR UPDATE, master first, and
+     * everything after (versions, target rules, scope, the applier) uses
+     * these rows. A plain read under REPEATABLE READ returns the transaction's
+     * snapshot, which can still show a point that another approval closed and
+     * committed meanwhile: two "close point" approvals on the last two active
+     * points would both pass the last-active-point rule.
      */
     private function refreshIfStale(OutletRequest $request, User $actor): ?OutletRequestRuleException
     {
-        $outlet = Outlet::withTrashed()->with('details')->whereKey($request->outlet_id)->lockForUpdate()->firstOrFail();
-        $detail = $request->outlet_detail_id ? OutletDetail::query()->whereKey($request->outlet_detail_id)->lockForUpdate()->first() : null;
-        OutletDetail::query()->where('outlet_id', $outlet->id)->lockForUpdate()->get();
+        $outlet = Outlet::withTrashed()->whereKey($request->outlet_id)->lockForUpdate()->firstOrFail();
+        $points = OutletDetail::query()->where('outlet_id', $outlet->id)->orderBy('id')->lockForUpdate()->get()
+            ->each(fn (OutletDetail $point) => $point->setRelation('outlet', $outlet));
+        $outlet->setRelation('details', $points);
+        $detail = $request->outlet_detail_id ? $points->firstWhere('id', (int) $request->outlet_detail_id) : null;
 
         $current = $this->targetState($request->type, $outlet, $detail, $request->payload ?? []);
 
         if ($current['target_versions'] == ($request->target_versions ?? [])) {
             $request->setRelation('outlet', $outlet)->setRelation('detail', $detail);
             $this->proposal->assertTargetAllows($request->type, $outlet, $detail, $request->payload ?? []);
+
+            if (! $this->authority->covers($actor, $this->authority->scopesOfRequest($request))) {
+                throw new ForbiddenException('Sasaran pengajuan kini mencakup titik atau wilayah di luar akses Anda.');
+            }
 
             return null;
         }

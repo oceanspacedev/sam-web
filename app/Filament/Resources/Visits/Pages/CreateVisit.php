@@ -11,6 +11,7 @@ class CreateVisit extends CreateRecord
 
     protected function mutateFormDataBeforeCreate(array $data): array
     {
+        VisitResource::assertTargetAvailable($data);
         VisitResource::assertPlannedIsBackedByPlan($data);
 
         return $data;

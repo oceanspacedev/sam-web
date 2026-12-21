@@ -78,10 +78,7 @@ class VisitTargetSelectOptions
                 'cluster_id',
                 'status',
             ])
-            ->where(function (Builder $builder): void {
-                $builder->whereNull('status')->orWhere('status', '!=', 'APPROVED');
-            })
-            ->whereDoesntHave('outlet');
+            ->openProspect();
 
         self::applyOrganizationalScope($query, $scopeUser, 'registers');
 

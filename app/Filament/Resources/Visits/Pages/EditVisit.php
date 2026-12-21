@@ -19,6 +19,7 @@ class EditVisit extends EditRecord
 
     protected function mutateFormDataBeforeSave(array $data): array
     {
+        VisitResource::assertTargetAvailable($data, $this->getRecord());
         VisitResource::assertPlannedIsBackedByPlan($data, $this->getRecord());
 
         return $data;

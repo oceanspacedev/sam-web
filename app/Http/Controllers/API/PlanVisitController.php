@@ -460,14 +460,8 @@ class PlanVisitController extends Controller
                 throw new ResourceNotFoundException('Register tidak ditemukan');
             }
 
-            $registerStatus = strtoupper((string) $target->status);
-
-            if ($registerStatus === 'APPROVED') {
-                throw new BadRequestException('Register sudah menjadi outlet, gunakan target outlet');
-            }
-
-            if ($registerStatus === 'REJECTED') {
-                throw new BadRequestException('Register sudah REJECTED dan tidak dapat dijadikan target plan visit');
+            if ($refusal = $target->prospectRefusal()) {
+                throw new BadRequestException($refusal);
             }
 
             if (! $this->systemSettings->allowsRegisterVisitForModel($target)) {

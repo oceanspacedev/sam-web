@@ -250,10 +250,25 @@ class PlanVisit extends Model
      * A plan stays on the master, and only for a master that can be visited:
      * the outlet is active and has an active point. Plans whose sales lose
      * every accessible point are flagged for review instead (PlanFollowUp).
+     * A prospect is planned only while it is still an open prospect.
      */
     public function assertTargetVisitable(): void
     {
-        if ($this->trashed() || $this->visitable_type !== Outlet::class || ! $this->visitable_id) {
+        if ($this->trashed() || ! $this->visitable_id) {
+            return;
+        }
+
+        if ($this->visitable_type === Register::class) {
+            $refusal = Register::query()->find($this->visitable_id)?->prospectRefusal();
+
+            if ($refusal !== null) {
+                throw PlanVisitRuleException::prospectUnavailable($refusal);
+            }
+
+            return;
+        }
+
+        if ($this->visitable_type !== Outlet::class) {
             return;
         }
 

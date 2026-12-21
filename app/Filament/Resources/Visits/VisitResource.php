@@ -101,6 +101,33 @@ class VisitResource extends Resource
         ]);
     }
 
+    /**
+     * A new or changed target is checked on the server: a register only while
+     * it is an open prospect its settings allow visiting.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    public static function assertTargetAvailable(array $data, ?Visit $record = null): void
+    {
+        $type = (string) ($data['visitable_type'] ?? $record?->visitable_type);
+        $targetId = (int) ($data['visitable_id'] ?? $record?->visitable_id);
+
+        if ($type !== Register::class || ($record && $record->visitable_type === $type && (int) $record->visitable_id === $targetId)) {
+            return;
+        }
+
+        $register = Register::query()->find($targetId);
+        $refusal = match (true) {
+            $register === null => 'Register tidak ditemukan.',
+            ! app(SystemSettingResolver::class)->allowsRegisterVisitForModel($register) => 'Setting sistem tidak mengizinkan visit ke LEAD/NOO untuk target ini.',
+            default => $register->prospectRefusal(),
+        };
+
+        if ($refusal !== null) {
+            throw ValidationException::withMessages(['data.visitable_id' => $refusal]);
+        }
+    }
+
     public static function form(Schema $schema): Schema
     {
         return $schema

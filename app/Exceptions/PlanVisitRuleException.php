@@ -70,6 +70,12 @@ final class PlanVisitRuleException extends ValidationException
         );
     }
 
+    /** The register became, or was matched to, a customer, or was rejected. */
+    public static function prospectUnavailable(string $message): self
+    {
+        return self::forReason('prospect_unavailable', $message, []);
+    }
+
     public static function forVisit(Visit $visit): self
     {
         return self::visited(self::targetName($visit), Carbon::parse($visit->tanggal_visit), $visit->id);

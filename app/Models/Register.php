@@ -191,6 +191,30 @@ class Register extends Model
         return $this->matched_outlet_id ?? $this->outlet?->id;
     }
 
+    /**
+     * Registers that can still be a prospect target (search, plan, visit): not
+     * approved, not rejected, and not yet a customer or matched to one. The
+     * others stay readable as history.
+     */
+    public function scopeOpenProspect(Builder $query): Builder
+    {
+        return $query
+            ->where(fn (Builder $status) => $status->whereNull('status')->orWhereNotIn('status', ['APPROVED', 'REJECTED']))
+            ->whereNull('matched_outlet_id')
+            ->whereDoesntHave('outlet');
+    }
+
+    /** Why this register can no longer be planned or visited as a prospect, or null while it can. */
+    public function prospectRefusal(): ?string
+    {
+        return match (true) {
+            strtoupper((string) $this->status) === 'APPROVED' || $this->outlet()->exists() => 'Register sudah menjadi outlet, gunakan target outlet',
+            strtoupper((string) $this->status) === 'REJECTED' => 'Register sudah REJECTED dan tidak dapat dijadikan target',
+            $this->matched_outlet_id !== null => 'Register sudah dicocokkan dengan outlet terdaftar dan tidak lagi menjadi target prospek',
+            default => null,
+        };
+    }
+
     public function visits(): MorphMany
     {
         return $this->morphMany(Visit::class, 'visitable');

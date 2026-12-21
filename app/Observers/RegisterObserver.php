@@ -10,7 +10,8 @@ use App\Services\OutletRequests\OutletRequestEngine;
  * A register's decision status is written by OutletRequestEngine only (it
  * saves registers without events). Any other path that tries to confirm,
  * approve or reject a NOO, or to create a customer from it, is refused, and a
- * NOO that comes into being on any path opens its request.
+ * NOO that comes into being on any path opens its request. A NOO matched to
+ * an existing customer is history: it cannot become a LEAD or a NOO again.
  */
 class RegisterObserver
 {
@@ -22,6 +23,13 @@ class RegisterObserver
             throw OutletRequestRuleException::because(
                 'decision_via_request',
                 'Status NOO diubah melalui pengajuan outlet (konfirmasi, setujui, atau tolak).',
+            );
+        }
+
+        if ($register->isDirty('type') && $register->getOriginal('matched_outlet_id') !== null) {
+            throw OutletRequestRuleException::because(
+                'register_matched',
+                'Register ini sudah dicocokkan dengan outlet terdaftar. Lanjutkan melalui pengajuan pada outlet tersebut.',
             );
         }
     }

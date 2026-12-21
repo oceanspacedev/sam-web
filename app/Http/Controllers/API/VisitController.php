@@ -431,15 +431,8 @@ class VisitController extends Controller
                     throw new BadRequestException('Setting sistem tidak mengizinkan visit ke LEAD/NOO untuk target ini');
                 }
 
-                $registerStatus = strtoupper((string) $target->status);
-
-                // Approved register must be visited via Outlet target.
-                if ($registerStatus === 'APPROVED') {
-                    throw new BadRequestException('Register sudah menjadi outlet, gunakan target outlet');
-                }
-
-                if ($registerStatus === 'REJECTED') {
-                    throw new BadRequestException('Register sudah REJECTED dan tidak dapat dijadikan target visit');
+                if ($refusal = $target->prospectRefusal()) {
+                    throw new BadRequestException($refusal);
                 }
             }
 
@@ -657,11 +650,7 @@ class VisitController extends Controller
             });
 
         $registersQuery = Register::visibleTo($user)
-            // Avoid duplicate target when register has already become an outlet.
-            ->where(function ($q) {
-                $q->whereNull('status')->orWhereNotIn('status', ['APPROVED', 'REJECTED']);
-            })
-            ->whereDoesntHave('outlet')
+            ->openProspect()
             ->with(['badanusaha:id,name', 'divisi:id,name', 'region:id,name', 'cluster:id,name'])
             ->when($search !== '', function ($query) use ($search): void {
                 $query->where(function ($q) use ($search): void {

@@ -57,8 +57,9 @@ class OutletRequestProposal
         $validated = Validator::make($payload, $rules, $this->messages())->validate();
         $proposal = Arr::only($validated, array_keys($rules));
 
+        $proposal = [...$proposal, ...Arr::only($media, $type->mediaFields())];
+
         if ($type->carriesDetailData()) {
-            $proposal = [...$proposal, ...Arr::only($media, OutletRequestType::MEDIA_FIELDS)];
             $this->assertRegionInDivision($outlet, $proposal);
         }
 
@@ -73,7 +74,7 @@ class OutletRequestProposal
             $placement = Arr::only($proposal, ['region_id', 'cluster_id']);
             $proposal = array_filter(
                 $proposal,
-                fn ($value, string $field) => in_array($field, OutletRequestType::MEDIA_FIELDS, true) || $this->differs($current->getAttribute($field), $value),
+                fn ($value, string $field) => in_array($field, $type->mediaFields(), true) || $this->differs($current->getAttribute($field), $value),
                 ARRAY_FILTER_USE_BOTH,
             );
 

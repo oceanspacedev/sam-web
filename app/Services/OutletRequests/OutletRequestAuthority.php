@@ -4,6 +4,7 @@ namespace App\Services\OutletRequests;
 
 use App\Enums\OutletRequestStatus;
 use App\Enums\OutletRequestType;
+use App\Exceptions\Api\OutletRequestRuleException;
 use App\Models\ApprovalRequestStep;
 use App\Models\Outlet;
 use App\Models\OutletDetail;
@@ -27,6 +28,8 @@ class OutletRequestAuthority
     public const MONITOR = 'ViewAny:OutletRequest';
 
     public const REJECT_NOO = 'Reject:Register';
+
+    public function __construct(private OutletRequestProposal $proposal) {}
 
     /** @param  list<array{0: ?int, 1: ?int, 2: ?int, 3: ?int}>  $scopes */
     public function covers(User $user, array $scopes): bool
@@ -115,6 +118,65 @@ class OutletRequestAuthority
         $scopes = $this->scopesOf($type, $outlet, $detail, $payload);
 
         return $user->can(self::SUBMIT) && (($draft && $scopes === []) || $this->covers($user, $scopes));
+    }
+
+    /**
+     * Request types the user could submit on this outlet now: the capability,
+     * scope over the target, and a target state the type can start from.
+     * A point-level type needs one accessible point it applies to.
+     *
+     * @return list<string>
+     */
+    public function allowedTypes(User $user, Outlet $outlet): array
+    {
+        if (! $user->can(self::SUBMIT)) {
+            return [];
+        }
+
+        // Whole-outlet scope needs every point, not only the ones a caller loaded.
+        $outlet = Outlet::withTrashed()->with('details')->findOrFail($outlet->id);
+        $reachable = $outlet->details->filter(fn (OutletDetail $detail): bool => $this->covers($user, [self::scopeOf($detail)]));
+
+        if ($reachable->isEmpty()) {
+            return [];
+        }
+
+        $types = [];
+
+        foreach (OutletRequestType::outletTypes() as $type) {
+            $targets = $type->targetsDetail() ? $reachable : [null];
+
+            foreach ($targets as $detail) {
+                if ($this->couldSubmit($user, $type, $outlet, $detail)) {
+                    $types[] = $type->value;
+                    break;
+                }
+            }
+        }
+
+        return $types;
+    }
+
+    private function couldSubmit(User $user, OutletRequestType $type, Outlet $outlet, ?OutletDetail $detail): bool
+    {
+        $scopes = $this->scopesOf($type, $outlet, $detail, []);
+
+        if ($scopes !== [] && ! $this->covers($user, $scopes)) {
+            return false;
+        }
+
+        // A permanent closure is the most permissive probe: a temporarily closed target may still close for good.
+        $probe = in_array($type, [OutletRequestType::CloseDetail, OutletRequestType::CloseOutlet], true)
+            ? ['closure_type' => 'PERMANENT']
+            : [];
+
+        try {
+            $this->proposal->assertTargetAllows($type, $outlet, $detail, $probe);
+        } catch (OutletRequestRuleException) {
+            return false;
+        }
+
+        return true;
     }
 
     /** The step this user may take $action on now, or null. */

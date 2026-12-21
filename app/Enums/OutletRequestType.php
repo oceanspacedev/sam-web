@@ -23,6 +23,12 @@ enum OutletRequestType: string
 
     public const PROFILE_FIELDS = ['nama_outlet', 'nama_pemilik_outlet', 'nomer_tlp_outlet'];
 
+    /** The owner's identity document a profile change may stage. */
+    public const PROFILE_MEDIA_FIELDS = ['poto_ktp'];
+
+    /** Every staged file a payload may hold, kept apart from caller-sent fields. */
+    public const FILE_FIELDS = [...self::MEDIA_FIELDS, ...self::PROFILE_MEDIA_FIELDS];
+
     public function label(): string
     {
         return match ($this) {
@@ -55,6 +61,16 @@ enum OutletRequestType: string
     public function carriesDetailData(): bool
     {
         return in_array($this, [self::AddDetail, self::MoveDetail, self::UpdateDetail], true);
+    }
+
+    /** @return list<string> files this type may stage */
+    public function mediaFields(): array
+    {
+        return match (true) {
+            $this->carriesDetailData() => self::MEDIA_FIELDS,
+            $this === self::UpdateProfile => self::PROFILE_MEDIA_FIELDS,
+            default => [],
+        };
     }
 
     /** Types a NOO can be redirected to once AR finds the customer already exists. */

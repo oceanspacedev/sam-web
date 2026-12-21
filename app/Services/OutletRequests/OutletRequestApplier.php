@@ -46,7 +46,7 @@ class OutletRequestApplier
             OutletRequestType::ReopenOutlet => $this->reopen($request, $outlet, $payload['detail_ids'] ?? [], $actor, reopenMaster: true),
             OutletRequestType::UpdateProfile => [
                 'outlet_id' => $outlet->id,
-                'archive_id' => $this->writer->updateMaster($outlet, Arr::only($payload, OutletRequestType::PROFILE_FIELDS), $actor, $request)?->id,
+                'archive_id' => $this->writer->updateMaster($outlet, Arr::only($payload, [...OutletRequestType::PROFILE_FIELDS, ...OutletRequestType::PROFILE_MEDIA_FIELDS]), $actor, $request)?->id,
             ],
             OutletRequestType::UpdateLimit => $this->updateLimit($request, $outlet, $payload, $actor),
         };

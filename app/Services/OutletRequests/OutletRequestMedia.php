@@ -27,34 +27,50 @@ class OutletRequestMedia
      */
     public function stage(Request $request): array
     {
+        $files = [];
+
+        foreach ([...self::PHOTO_FIELDS, 'video'] as $field) {
+            if (($file = $request->file($field)) instanceof UploadedFile) {
+                $files[$field] = $file;
+            }
+        }
+
+        return $this->stageFiles($files, EvidenceFiles::from($request->file('evidence')));
+    }
+
+    /**
+     * Stores files for a request before it is saved; nothing is stored when one fails.
+     *
+     * @param  array<string, UploadedFile>  $files  by outlet column
+     * @param  list<UploadedFile>  $evidence
+     * @return array{media: array<string, string>, evidence: list<string>}
+     */
+    public function stageFiles(array $files, array $evidence = []): array
+    {
         $stored = [];
 
         try {
             $media = [];
 
-            foreach (self::PHOTO_FIELDS as $field) {
-                if ($file = $request->file($field)) {
-                    $media[$field] = $stored[] = $this->files->uploadImageOptimized($file, 'outlet-photo', [
+            foreach ($files as $field => $file) {
+                $media[$field] = $stored[] = $field === 'video'
+                    ? $this->files->uploadVideoOptimized($file, 'outlet-video', ['directory' => self::DIRECTORY])
+                    : $this->files->uploadImageOptimized($file, 'outlet-photo', [
                         'directory' => self::DIRECTORY,
                         'allowed_mimes' => ['jpg', 'jpeg', 'png'],
                     ]);
-                }
             }
 
-            if (($video = $request->file('video')) instanceof UploadedFile) {
-                $media['video'] = $stored[] = $this->files->uploadVideoOptimized($video, 'outlet-video', ['directory' => self::DIRECTORY]);
-            }
+            $paths = [];
 
-            $evidence = [];
-
-            foreach (EvidenceFiles::from($request->file('evidence')) as $file) {
-                $evidence[] = $stored[] = $this->files->uploadImageOptimized($file, 'document', [
+            foreach ($evidence as $file) {
+                $paths[] = $stored[] = $this->files->uploadImageOptimized($file, 'document', [
                     'directory' => self::DIRECTORY,
                     'allowed_mimes' => ['jpg', 'jpeg', 'png', 'pdf'],
                 ]);
             }
 
-            return ['media' => $media, 'evidence' => $evidence];
+            return ['media' => $media, 'evidence' => $paths];
         } catch (Throwable $e) {
             $this->discard($stored);
 

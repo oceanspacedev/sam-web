@@ -77,8 +77,8 @@ class OutletRequestEngine
         $payload = $input['payload'] ?? [];
 
         if ($source) {
-            $payload = [...Arr::except($source->payload ?? [], Type::MEDIA_FIELDS), ...$payload];
-            $media = [...Arr::only($source->payload ?? [], Type::MEDIA_FIELDS), ...$media];
+            $payload = [...Arr::except($source->payload ?? [], Type::FILE_FIELDS), ...$payload];
+            $media = [...Arr::only($source->payload ?? [], Type::FILE_FIELDS), ...$media];
             $evidence = $evidence ?: ($source->evidence ?? []);
         }
 
@@ -298,8 +298,8 @@ class OutletRequestEngine
                 $request->type,
                 $outlet,
                 $detail,
-                [...Arr::except($current, Type::MEDIA_FIELDS), ...($input['payload'] ?? [])],
-                [...Arr::only($current, Type::MEDIA_FIELDS), ...$media],
+                [...Arr::except($current, Type::FILE_FIELDS), ...($input['payload'] ?? [])],
+                [...Arr::only($current, Type::FILE_FIELDS), ...$media],
                 $draft,
             );
             $this->assertSubmittable($actor, $request->type, $outlet, $detail, $proposal, $draft);
@@ -486,8 +486,8 @@ class OutletRequestEngine
             $type,
             $outlet,
             $detail,
-            [...Arr::except($fromRegister, Type::MEDIA_FIELDS), ...Arr::except($decision['payload'] ?? [], Type::MEDIA_FIELDS)],
-            Arr::only($fromRegister, Type::MEDIA_FIELDS),
+            [...Arr::except($fromRegister, Type::FILE_FIELDS), ...Arr::except($decision['payload'] ?? [], Type::FILE_FIELDS)],
+            Arr::only($fromRegister, Type::FILE_FIELDS),
             false,
         );
         $this->proposal->assertTargetAllows($type, $outlet, $detail, $proposal);
@@ -741,7 +741,10 @@ class OutletRequestEngine
             Type::AddDetail => ['name' => $register->nama_outlet, ...$point],
             Type::MoveDetail, Type::UpdateDetail => $point,
             Type::ReopenOutlet => ['detail_ids' => array_filter([$detail?->id])],
-            Type::UpdateProfile => $register->only(Type::PROFILE_FIELDS),
+            Type::UpdateProfile => [
+                ...$register->only(Type::PROFILE_FIELDS),
+                ...array_filter($register->only(Type::PROFILE_MEDIA_FIELDS), fn ($path) => filled($path) && $path !== '-'),
+            ],
             default => [],
         };
     }
@@ -783,7 +786,7 @@ class OutletRequestEngine
 
         $before = match (true) {
             $detail !== null => [...$identity, 'detail' => ['id' => $detail->id, ...$detail->archiveSnapshot()]],
-            $type === Type::UpdateProfile => [...$identity, ...$outlet->only(Type::PROFILE_FIELDS)],
+            $type === Type::UpdateProfile => [...$identity, ...$outlet->only([...Type::PROFILE_FIELDS, ...Type::PROFILE_MEDIA_FIELDS])],
             $type === Type::UpdateLimit => [...$identity, 'limit' => $outlet->limit, 'details' => $outlet->details->map->only(['id', 'name', 'limit'])->all()],
             $type->targetsWholeOutlet() => [...$identity, 'details' => $outlet->details->map(fn (OutletDetail $point) => [
                 'id' => $point->id, 'name' => $point->name, 'operational_status' => $point->operational_status?->value,

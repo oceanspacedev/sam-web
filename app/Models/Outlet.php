@@ -8,6 +8,7 @@ use App\Services\RegisterAttributeService;
 use App\Support\OrganizationalEffectiveGrants;
 use App\Traits\CleansUpMedia;
 use App\Traits\HasOrganizationalScope;
+use Closure;
 use DateTimeInterface;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -339,6 +340,25 @@ class Outlet extends Model
         }
 
         return $query->whereHas('details', fn (Builder $details) => $details->visibleTo($user));
+    }
+
+    /**
+     * Loads `details` with only the points this user can access, active ones
+     * only for visiting. Resources then present these points and take the
+     * compatibility fields from the first of them.
+     */
+    public function scopeWithAccessibleDetails(Builder $query, User $user, bool $activeOnly = false): Builder
+    {
+        return $query->with(['details' => self::accessibleDetails($user, $activeOnly)]);
+    }
+
+    /** The `details` eager-load constraint of {@see scopeWithAccessibleDetails()}, for nested loads. */
+    public static function accessibleDetails(User $user, bool $activeOnly = false): Closure
+    {
+        return fn (HasMany $details) => $details
+            ->visibleTo($user)
+            ->when($activeOnly, fn (Builder $points) => $points->active())
+            ->with(['region', 'cluster']);
     }
 
     public function isVisibleTo(User $user): bool

@@ -5,6 +5,7 @@ namespace App\Http\Resources\Outlet;
 use App\Support\OrganizationalName;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
+use Illuminate\Support\Carbon;
 
 /**
  * Full Outlet resource with all fields including media files.
@@ -26,12 +27,15 @@ use Illuminate\Http\Resources\Json\JsonResource;
  * @property int $limit
  * @property int $radius
  * @property string $latlong
- * @property \Illuminate\Support\Carbon|null $last_reset_at
+ * @property Carbon|null $last_reset_at
  * @property int $reset_count_yearly
  * @property string $status_outlet
  */
 class OutletResource extends JsonResource
 {
+    /** @var list<string>|null */
+    private ?array $allowedRequestTypes = null;
+
     /**
      * Transform the resource into an array.
      *
@@ -39,42 +43,54 @@ class OutletResource extends JsonResource
      */
     public function toArray(Request $request): array
     {
+        // With `details` loaded (accessible points only), physical fields come from
+        // the first of them, so a sales never sees a point outside their scope.
+        $point = $this->relationLoaded('details') ? $this->details->first() : $this->resource;
+
         return [
             'id' => $this->id,
             'kode_outlet' => $this->kode_outlet,
             'nama_outlet' => $this->nama_outlet,
-            'alamat_outlet' => str_replace(["\r", "\n"], ' ', $this->alamat_outlet),
+            'alamat_outlet' => $point?->alamat_outlet === null ? null : str_replace(["\r", "\n"], ' ', $point->alamat_outlet),
             'nama_pemilik_outlet' => $this->nama_pemilik_outlet,
             'nomer_tlp_outlet' => $this->nomer_tlp_outlet,
-            'distric' => $this->distric,
-            'poto_shop_sign' => $this->poto_shop_sign,
-            'poto_depan' => $this->poto_depan,
-            'poto_kiri' => $this->poto_kiri,
-            'poto_kanan' => $this->poto_kanan,
+            'distric' => $point?->distric,
+            'poto_shop_sign' => $point?->poto_shop_sign,
+            'poto_depan' => $point?->poto_depan,
+            'poto_kiri' => $point?->poto_kiri,
+            'poto_kanan' => $point?->poto_kanan,
             'poto_ktp' => $this->poto_ktp,
-            'video' => $this->video,
+            'video' => $point?->video,
             'limit' => $this->limit,
-            'radius' => $this->radius,
-            'latlong' => $this->latlong,
+            'radius' => $point?->radius,
+            'latlong' => $point?->latlong,
             'last_reset_at' => $this->last_reset_at,
             'reset_count_yearly' => $this->reset_count_yearly,
             'status_outlet' => $this->status_outlet,
+            'operational_status' => $this->operational_status?->value,
+            'limit_mode' => $this->limit_mode?->value,
             'badanusaha' => $this->whenLoaded('badanusaha', function () {
                 return OrganizationalName::resource($this->badanusaha);
             }),
-            'region' => $this->whenLoaded('region', function () {
-                return OrganizationalName::resource($this->region);
-            }),
-            'cluster' => $this->whenLoaded('cluster', function () {
-                return OrganizationalName::resource($this->cluster);
-            }),
+            'region' => $this->whenLoaded('region', fn () => OrganizationalName::resource($point?->region)),
+            'cluster' => $this->whenLoaded('cluster', fn () => OrganizationalName::resource($point?->cluster)),
             'divisi' => $this->whenLoaded('divisi', function () {
                 return OrganizationalName::resource($this->divisi);
             }),
+            'details' => OutletDetailResource::collection($this->whenLoaded('details')),
+            'allowed_request_types' => $this->when($this->allowedRequestTypes !== null, fn () => $this->allowedRequestTypes),
 
             // SDUI: Actions based on user permissions
             'actions' => $this->getActions($request),
         ];
+    }
+
+    /** @param  list<string>  $types */
+    public function withAllowedRequestTypes(array $types): static
+    {
+        $this->allowedRequestTypes = $types;
+
+        return $this;
     }
 
     /**

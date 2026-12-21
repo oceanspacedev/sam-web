@@ -18,8 +18,6 @@ class ResubmitOutletRequestRequest extends FormRequest
     {
         return [
             ...$this->inputRules(),
-            // A NOO correction may replace the identity photo of its register.
-            'poto_ktp' => ['nullable', 'file', 'image', 'mimes:jpg,jpeg,png', 'max:10240'],
         ];
     }
 }

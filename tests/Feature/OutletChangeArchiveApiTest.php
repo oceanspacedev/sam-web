@@ -5,6 +5,7 @@ use App\Models\Cluster;
 use App\Models\Division;
 use App\Models\Outlet;
 use App\Models\OutletChangeArchive;
+use App\Models\OutletRequest;
 use App\Models\Permission;
 use App\Models\Region;
 use App\Models\Role;
@@ -214,13 +215,17 @@ test('outlet change archives endpoint returns paginated history', function (): v
         ->assertJsonPath('data.0.actor.id', $user->id);
 });
 
-test('manual outlet update creates change archive', function (): void {
+test('legacy outlet update becomes requests and changes nothing before approval', function (): void {
+    // Replaces "manual outlet update creates change archive": the old endpoint
+    // wrote the outlet directly and reactivated it to MAINTAIN.
     $user = outletArchiveUser();
+    $user->role->givePermissionTo(Permission::firstOrCreate(['name' => 'Create:OutletRequest', 'guard_name' => 'web']));
+    app(PermissionRegistrar::class)->forgetCachedPermissions();
     $hierarchy = outletArchiveHierarchy();
     $outlet = Outlet::factory()->create($hierarchy + [
         'alamat_outlet' => 'Alamat sebelum edit',
         'nama_pemilik_outlet' => 'Pemilik sebelum edit',
-        'status_outlet' => 'MAINTAIN',
+        'status_outlet' => 'UNMAINTAIN',
     ]);
 
     $response = $this->actingAs($user, 'sanctum')
@@ -230,15 +235,21 @@ test('manual outlet update creates change archive', function (): void {
         ]);
 
     $response
-        ->assertOk()
-        ->assertJsonPath('meta.status', 'success');
+        ->assertStatus(202)
+        ->assertJsonPath('meta.status', 'success')
+        ->assertJsonPath('data.alamat_outlet', 'Alamat sebelum edit')
+        ->assertJsonCount(2, 'meta.outlet_request_ids');
 
-    $archive = OutletChangeArchive::query()->firstOrFail();
+    $requests = OutletRequest::query()->orderBy('id')->get();
+    expect($requests->pluck('type')->map->value->all())->toBe(['UPDATE_DETAIL', 'UPDATE_PROFILE'])
+        ->and($requests[0]->payload)->toBe(['alamat_outlet' => 'Alamat setelah edit'])
+        ->and($requests[0]->outlet_detail_id)->toBe($outlet->details()->value('id'))
+        ->and($requests[1]->payload)->toBe(['nama_pemilik_outlet' => 'PEMILIK BARU'])
+        ->and($requests->every(fn (OutletRequest $request) => $request->status->value === 'PENDING'))->toBeTrue()
+        ->and(OutletChangeArchive::query()->count())->toBe(0);
 
-    expect($archive->action)->toBe(OutletChangeArchive::ACTION_UPDATE)
-        ->and($archive->old_values['alamat_outlet'])->toBe('Alamat sebelum edit')
-        ->and($archive->new_values['alamat_outlet'])->toBe('Alamat setelah edit')
-        ->and($archive->old_values['nama_pemilik_outlet'])->toBe('Pemilik sebelum edit')
-        ->and($archive->new_values['nama_pemilik_outlet'])->toBe('PEMILIK BARU')
-        ->and($archive->changed_fields)->toContain('alamat_outlet', 'nama_pemilik_outlet');
+    $outlet->refresh();
+    expect($outlet->alamat_outlet)->toBe('Alamat sebelum edit')
+        ->and($outlet->nama_pemilik_outlet)->toBe('Pemilik sebelum edit')
+        ->and($outlet->status_outlet)->toBe('UNMAINTAIN');
 });

@@ -35,6 +35,8 @@ trait ValidatesOutletRequestInput
             'poto_depan' => $image,
             'poto_kiri' => $image,
             'poto_kanan' => $image,
+            // The owner's identity: a profile change or a NOO correction.
+            'poto_ktp' => $image,
             'video' => ['nullable', 'file', new VideoMimeOrSignature, 'max:51200'],
             'evidence' => ['nullable', new EvidenceFiles],
         ];

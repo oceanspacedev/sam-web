@@ -26,17 +26,22 @@ class OutletCompactResource extends JsonResource
      */
     public function toArray(Request $request): array
     {
+        $point = $this->relationLoaded('details') ? $this->details->first() : $this->resource;
+
         return [
             'id' => $this->id,
             'kode_outlet' => $this->kode_outlet,
             'nama_outlet' => $this->nama_outlet,
             'status_outlet' => $this->status_outlet,
-            'latlong' => $this->latlong,
-            'radius' => $this->radius,
+            'operational_status' => $this->operational_status?->value,
+            'limit_mode' => $this->limit_mode?->value,
+            'latlong' => $point?->latlong,
+            'radius' => $point?->radius,
             'badanusaha' => $this->whenLoaded('badanusaha', fn () => OrganizationalName::resource($this->badanusaha)),
             'divisi' => $this->whenLoaded('divisi', fn () => OrganizationalName::resource($this->divisi)),
-            'region' => $this->whenLoaded('region', fn () => OrganizationalName::resource($this->region)),
-            'cluster' => $this->whenLoaded('cluster', fn () => OrganizationalName::resource($this->cluster)),
+            'region' => $this->whenLoaded('region', fn () => OrganizationalName::resource($point?->region)),
+            'cluster' => $this->whenLoaded('cluster', fn () => OrganizationalName::resource($point?->cluster)),
+            'details' => OutletDetailCompactResource::collection($this->whenLoaded('details')),
         ];
     }
 }

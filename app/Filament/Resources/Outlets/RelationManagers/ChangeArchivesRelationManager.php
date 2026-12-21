@@ -2,7 +2,7 @@
 
 namespace App\Filament\Resources\Outlets\RelationManagers;
 
-use App\Models\Outlet;
+use App\Filament\Resources\Outlets\OutletMaintenanceActions;
 use App\Models\OutletChangeArchive;
 use App\Support\OutletChangeArchivePresenter;
 use Filament\Actions\Action;
@@ -11,14 +11,11 @@ use Filament\Forms\Components\Repeater\TableColumn;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
 use Filament\Infolists\Components\TextEntry;
-use Filament\Notifications\Notification;
 use Filament\Resources\RelationManagers\RelationManager;
 use Filament\Support\Enums\Width;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
-use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Gate;
+use Illuminate\Database\Eloquent\Builder;
 
 class ChangeArchivesRelationManager extends RelationManager
 {
@@ -30,6 +27,7 @@ class ChangeArchivesRelationManager extends RelationManager
     {
         return $table
             ->recordTitleAttribute('id')
+            ->modifyQueryUsing(fn (Builder $query) => OutletMaintenanceActions::visibleArchives($query, $this->getOwnerRecord()))
             ->columns([
                 TextColumn::make('created_at')
                     ->label('Waktu')
@@ -76,56 +74,7 @@ class ChangeArchivesRelationManager extends RelationManager
                     ])
                     ->disabledForm()
                     ->schema(self::detailSchema()),
-                Action::make('restore')
-                    ->label('Restore')
-                    ->icon('heroicon-o-arrow-uturn-left')
-                    ->color('warning')
-                    ->requiresConfirmation()
-                    ->modalHeading('Restore data outlet dari arsip?')
-                    ->modalDescription('Data outlet akan dikembalikan ke nilai lama yang tersimpan di arsip ini.')
-                    ->visible(fn (OutletChangeArchive $record): bool => blank($record->restored_at)
-                        && (Gate::allows('Reset:Outlet') || Gate::allows('Update:Outlet')))
-                    ->action(function (OutletChangeArchive $record): void {
-                        $owner = $this->getOwnerRecord();
-
-                        DB::transaction(function () use ($owner, $record): void {
-                            $outlet = Outlet::query()
-                                ->whereKey($owner->getKey())
-                                ->lockForUpdate()
-                                ->firstOrFail();
-
-                            $archive = OutletChangeArchive::query()
-                                ->whereKey($record->getKey())
-                                ->where('outlet_id', $outlet->id)
-                                ->lockForUpdate()
-                                ->firstOrFail();
-
-                            $beforeArchive = $outlet->changeArchiveSnapshot();
-                            $outlet->forceFill(Outlet::restorableValues($archive->old_values ?? []));
-                            $outlet->save();
-                            $outlet->refresh();
-
-                            $outlet->recordChangeArchive(
-                                OutletChangeArchive::ACTION_RESTORE,
-                                Auth::user(),
-                                $beforeArchive,
-                                $outlet->changeArchiveSnapshot(),
-                                null,
-                                $archive
-                            );
-
-                            $archive->forceFill([
-                                'restored_by_user_id' => Auth::id(),
-                                'restored_at' => now(),
-                            ])->save();
-                        });
-
-                        Notification::make()
-                            ->title('Berhasil')
-                            ->body('Data outlet berhasil direstore dari arsip.')
-                            ->success()
-                            ->send();
-                    }),
+                OutletMaintenanceActions::restore(fn () => $this->getOwnerRecord()),
             ]);
     }
 

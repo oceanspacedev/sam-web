@@ -2,11 +2,11 @@
 
 namespace App\Filament\Resources\Users\RelationManagers;
 
+use App\Filament\Resources\Outlets\OutletMaintenanceActions;
 use App\Models\Outlet;
 use App\Support\FilamentTableEagerLoad;
 use App\Support\OrganizationalHierarchyOptions;
 use App\Support\StorageDisk;
-use Filament\Actions\BulkAction;
 use Filament\Actions\BulkActionGroup;
 use Filament\Actions\DeleteBulkAction;
 use Filament\Actions\EditAction;
@@ -21,7 +21,6 @@ use Filament\Tables\Filters\Filter;
 use Filament\Tables\Filters\TrashedFilter;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\HtmlString;
 
@@ -193,40 +192,15 @@ class OutletsRelationManager extends RelationManager
             ->toolbarActions([
                 BulkActionGroup::make([
                     DeleteBulkAction::make()
-                        ->authorize('deleteAny'),
+                        ->authorize('deleteAny')
+                        ->authorizeIndividualRecords('delete'),
                     ForceDeleteBulkAction::make()
-                        ->authorize('forceDeleteAny'),
+                        ->authorize('forceDeleteAny')
+                        ->authorizeIndividualRecords('forceDelete'),
                     RestoreBulkAction::make()
-                        ->authorize('restoreAny'),
-                    BulkAction::make('reset')
-                        ->label('Reset Data Outlet')
-                        ->icon('heroicon-o-building-storefront')
-                        ->action(function (Collection $records) {
-                            /** @var Outlet $record */
-                            foreach ($records as $record) {
-                                $record->refresh();
-                                $beforeArchive = $record->changeArchiveSnapshot();
-                                $record->update([
-                                    'nama_pemilik_outlet' => null,
-                                    'nomer_tlp_outlet' => null,
-                                    'alamat_outlet' => '-',
-                                    'latlong' => null,
-                                    'poto_shop_sign' => null,
-                                    'poto_depan' => null,
-                                    'poto_kiri' => null,
-                                    'poto_kanan' => null,
-                                    'video' => null,
-                                ]);
-                                $record->refresh();
-                                $record->recordChangeArchive(
-                                    \App\Models\OutletChangeArchive::ACTION_RESET_DATA,
-                                    auth()->user(),
-                                    $beforeArchive,
-                                    $record->changeArchiveSnapshot()
-                                );
-                            }
-                        })
-                        ->authorize(fn () => Gate::allows('Reset:Outlet')),
+                        ->authorize('restoreAny')
+                        ->authorizeIndividualRecords('restore'),
+                    OutletMaintenanceActions::bulkReset(locationOnly: false),
                 ]),
             ]);
     }

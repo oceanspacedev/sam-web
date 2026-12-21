@@ -319,7 +319,9 @@ test('a requester does not see the data of a customer in another region their NO
         ->assertJsonPath('data.status', 'REDIRECTED')
         ->assertJsonPath('data.outlet_id', null)
         ->assertJsonPath('data.kode_outlet', null)
-        ->assertJsonPath('data.result', ['replacement_request_id' => $replacement->id, 'new_customer' => false])
+        ->assertJsonCount(2, 'data.result')
+        ->assertJsonPath('data.result.replacement_request_id', $replacement->id)
+        ->assertJsonPath('data.result.new_customer', false)
         ->assertJsonPath('data.replacement_request_id', $replacement->id);
 
     $this->actingAs($this->sales, 'sanctum')->getJson("/api/outlet-requests/{$replacement->id}")

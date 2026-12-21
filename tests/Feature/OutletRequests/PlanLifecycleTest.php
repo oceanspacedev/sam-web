@@ -218,7 +218,7 @@ test('a weekly web plan and a daily import plan for one sales and master in one 
 test('placing a plan locks its sales inside a transaction and reads conflicts as current rows', function () {
     $queries = [];
     DB::listen(function ($query) use (&$queries): void {
-        $queries[] = [DB::transactionLevel(), $query->sql];
+        $queries[] = [DB::transactionLevel(), str_replace('`', '"', $query->sql)];
     });
     $baseline = DB::transactionLevel();
 

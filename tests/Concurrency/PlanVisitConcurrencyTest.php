@@ -25,7 +25,7 @@ beforeEach(function (): void {
 
     $org = $this->reportHierarchy();
     $this->sales = $this->reportSales($org);
-    $this->outlet = $this->reportOutlet($org);
+    $this->outlet = $this->reportOutlet($org, ['latlong' => '-6.2000,106.8166', 'radius' => 100]);
 });
 
 afterEach(function (): void {

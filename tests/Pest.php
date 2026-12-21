@@ -1,5 +1,9 @@
 <?php
 
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\TestCase;
+
 /*
 |--------------------------------------------------------------------------
 | Test Case
@@ -11,8 +15,8 @@
 |
 */
 
-pest()->extend(Tests\TestCase::class)
-    ->use(Illuminate\Foundation\Testing\RefreshDatabase::class)
+pest()->extend(TestCase::class)
+    ->use(RefreshDatabase::class)
     ->in('Feature', 'Unit');
 
 /*
@@ -44,4 +48,20 @@ expect()->extend('toBeOne', function () {
 function something()
 {
     // ..
+}
+
+/**
+ * A sales who submits NOOs. Requesters never decide their own request, so
+ * approval tests use a requester other than the deciding user.
+ */
+function nooRequesterId(): int
+{
+    static $id = null;
+
+    // One requester per test: the database is rebuilt between tests.
+    if ($id === null || ! User::query()->whereKey($id)->exists()) {
+        $id = User::factory()->create()->id;
+    }
+
+    return $id;
 }

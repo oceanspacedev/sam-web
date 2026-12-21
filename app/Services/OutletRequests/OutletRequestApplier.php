@@ -1,0 +1,220 @@
+<?php
+
+namespace App\Services\OutletRequests;
+
+use App\Enums\LimitMode;
+use App\Enums\OperationalStatus;
+use App\Enums\OutletRequestType;
+use App\Models\Outlet;
+use App\Models\OutletDetail;
+use App\Models\OutletRequest;
+use App\Models\Register;
+use App\Models\User;
+use App\Services\SystemSettingResolver;
+use Illuminate\Support\Arr;
+
+/**
+ * What the final approval writes, per type. Runs inside the engine's
+ * transaction, after the target rows were locked and re-checked.
+ */
+class OutletRequestApplier
+{
+    public function __construct(
+        private OutletWriter $writer,
+        private PlanFollowUp $plans,
+        private SystemSettingResolver $settings,
+    ) {}
+
+    /** @return array<string, mixed> stored as the request's result */
+    public function apply(OutletRequest $request, User $actor): array
+    {
+        $payload = $request->payload ?? [];
+        $outlet = $request->outlet;
+        $detail = $request->detail;
+
+        return match ($request->type) {
+            OutletRequestType::Noo => $this->createCustomer($request, $actor),
+            OutletRequestType::AddDetail => $this->addDetail($request, $outlet, $payload, $actor),
+            OutletRequestType::MoveDetail, OutletRequestType::UpdateDetail => [
+                'outlet_id' => $outlet->id,
+                'outlet_detail_id' => $detail->id,
+                'archive_id' => $this->writer->updateDetail($detail, $this->pointAttributes($payload), $actor, $request)?->id,
+            ],
+            OutletRequestType::CloseDetail => $this->closeDetail($request, $outlet, $detail, $payload, $actor),
+            OutletRequestType::CloseOutlet => $this->closeOutlet($request, $outlet, $payload, $actor),
+            OutletRequestType::ReopenDetail => $this->reopen($request, $outlet, [$detail->id], $actor, reopenMaster: false),
+            OutletRequestType::ReopenOutlet => $this->reopen($request, $outlet, $payload['detail_ids'] ?? [], $actor, reopenMaster: true),
+            OutletRequestType::UpdateProfile => [
+                'outlet_id' => $outlet->id,
+                'archive_id' => $this->writer->updateMaster($outlet, Arr::only($payload, OutletRequestType::PROFILE_FIELDS), $actor, $request)?->id,
+            ],
+            OutletRequestType::UpdateLimit => $this->updateLimit($request, $outlet, $payload, $actor),
+        };
+    }
+
+    private function createCustomer(OutletRequest $request, User $actor): array
+    {
+        /** @var Register $register */
+        $register = Register::query()->whereKey($request->register_id)->lockForUpdate()->firstOrFail();
+        $payload = $request->payload ?? [];
+        $register->forceFill(['kode_outlet' => $payload['kode_outlet'], 'limit' => $payload['limit'] ?? $register->limit]);
+
+        $master = [
+            'register_id' => $register->id,
+            'kode_outlet' => $register->kode_outlet,
+            'nama_outlet' => $register->nama_outlet,
+            'nama_pemilik_outlet' => $register->nama_pemilik_outlet,
+            'nomer_tlp_outlet' => $register->nomer_tlp_outlet,
+            'badanusaha_id' => $register->badanusaha_id,
+            'divisi_id' => $register->divisi_id,
+            'region_id' => $register->region_id,
+            'cluster_id' => $register->cluster_id,
+            'distric' => $register->distric,
+            'alamat_outlet' => $register->alamat_outlet,
+            'latlong' => $register->latlong,
+            'radius' => $this->defaultRadius($register->badanusaha_id, $register->divisi_id, $register->region_id, $register->cluster_id),
+            'poto_shop_sign' => $register->poto_shop_sign,
+            'poto_depan' => $register->poto_depan,
+            'poto_kiri' => $register->poto_kiri,
+            'poto_kanan' => $register->poto_kanan,
+            'poto_ktp' => $register->poto_ktp,
+            'video' => $register->video,
+            'status_outlet' => 'MAINTAIN',
+            'operational_status' => OperationalStatus::Active,
+            'limit_mode' => LimitMode::Shared,
+            'limit' => $register->limit,
+            'custom_attributes' => $register->custom_attributes,
+        ];
+
+        // An outlet already created from this register (older approval paths) is updated, never duplicated.
+        $outlet = Outlet::withTrashed()->where('register_id', $register->id)->lockForUpdate()->first();
+
+        if ($outlet) {
+            $this->writer->updateMaster($outlet, Arr::except($master, ['register_id']), $actor, $request);
+        } else {
+            $outlet = $this->writer->createMaster($master, [
+                'name' => $register->nama_outlet,
+                'source_register_id' => $register->id,
+                'source_request_id' => $request->id,
+            ]);
+        }
+
+        Register::withoutEvents(fn () => $register->forceFill([
+            'status' => 'APPROVED',
+            'approved_by_id' => $actor->id,
+            'approved_at' => now(),
+            'keterangan' => null,
+        ])->save());
+
+        $this->plans->convertRegisterPlans($register, $outlet);
+
+        return [
+            'outlet_id' => $outlet->id,
+            'outlet_detail_id' => (int) OutletDetail::query()->where('outlet_id', $outlet->id)->min('id'),
+            'kode_outlet' => $outlet->kode_outlet,
+            'new_customer' => true,
+        ];
+    }
+
+    private function addDetail(OutletRequest $request, Outlet $outlet, array $payload, User $actor): array
+    {
+        $detail = $this->writer->addDetail($outlet, [
+            ...$this->pointAttributes($payload),
+            'radius' => $payload['radius'] ?? $this->defaultRadius($outlet->badanusaha_id, $outlet->divisi_id, $payload['region_id'] ?? null, $payload['cluster_id'] ?? null),
+            'limit' => $outlet->limit_mode === LimitMode::PerDetail ? ($payload['limit'] ?? null) : null,
+            'operational_status' => OperationalStatus::Active,
+            'source_register_id' => $request->register_id,
+            'source_request_id' => $request->id,
+        ], $actor, $request);
+
+        $this->plans->syncOutlet($outlet);
+
+        return ['outlet_id' => $outlet->id, 'outlet_detail_id' => $detail->id, 'new_customer' => false];
+    }
+
+    private function closeDetail(OutletRequest $request, Outlet $outlet, OutletDetail $detail, array $payload, User $actor): array
+    {
+        $archive = $this->writer->updateDetail($detail, $this->closure($request, $payload), $actor, $request);
+        $this->plans->syncOutlet($outlet);
+
+        return ['outlet_id' => $outlet->id, 'outlet_detail_id' => $detail->id, 'archive_id' => $archive?->id];
+    }
+
+    private function closeOutlet(OutletRequest $request, Outlet $outlet, array $payload, User $actor): array
+    {
+        $closure = $this->closure($request, $payload);
+        $this->writer->updateMaster($outlet, $closure, $actor, $request);
+
+        $closed = [];
+        foreach ($outlet->details()->get() as $detail) {
+            if ($detail->operational_status === OperationalStatus::Closed || $detail->operational_status === $closure['operational_status']) {
+                continue;
+            }
+
+            $this->writer->updateDetail($detail, $closure, $actor, $request);
+            $closed[] = $detail->id;
+        }
+
+        $this->plans->syncOutlet($outlet);
+
+        return ['outlet_id' => $outlet->id, 'closed_detail_ids' => $closed];
+    }
+
+    /** Only the chosen points open; other closed points stay closed. */
+    private function reopen(OutletRequest $request, Outlet $outlet, array $detailIds, User $actor, bool $reopenMaster): array
+    {
+        $active = ['operational_status' => OperationalStatus::Active, 'status_reason' => null, 'reopen_on' => null, 'status_changed_at' => now()];
+
+        if ($reopenMaster) {
+            $this->writer->updateMaster($outlet, $active, $actor, $request);
+        }
+
+        foreach ($outlet->details()->whereIn('id', $detailIds)->get() as $detail) {
+            $this->writer->updateDetail($detail, $active, $actor, $request);
+        }
+
+        $this->plans->syncOutlet($outlet);
+
+        return ['outlet_id' => $outlet->id, 'reopened_detail_ids' => array_values(array_map('intval', $detailIds))];
+    }
+
+    /** A new or closed point never takes or spreads the limit by itself. */
+    private function updateLimit(OutletRequest $request, Outlet $outlet, array $payload, User $actor): array
+    {
+        $mode = LimitMode::from($payload['limit_mode']);
+        $this->writer->updateMaster($outlet, [
+            'limit_mode' => $mode,
+            'limit' => $mode === LimitMode::Shared ? (int) $payload['limit'] : null,
+        ], $actor, $request);
+
+        if ($mode === LimitMode::PerDetail) {
+            foreach ($payload['detail_limits'] ?? [] as $detailId => $limit) {
+                $detail = $outlet->details()->whereKey((int) $detailId)->first();
+                $detail && $this->writer->updateDetail($detail, ['limit' => (int) $limit], $actor, $request);
+            }
+        }
+
+        return ['outlet_id' => $outlet->id, 'limit_mode' => $mode->value];
+    }
+
+    private function closure(OutletRequest $request, array $payload): array
+    {
+        return [
+            'operational_status' => OperationalStatus::fromClosure($payload['closure_type']),
+            'status_reason' => $request->reason,
+            'reopen_on' => $payload['reopen_on'] ?? null,
+            'status_changed_at' => now(),
+        ];
+    }
+
+    /** @return array<string, mixed> */
+    private function pointAttributes(array $payload): array
+    {
+        return Arr::only($payload, [...OutletRequestType::DETAIL_FIELDS, ...OutletRequestType::MEDIA_FIELDS]);
+    }
+
+    private function defaultRadius(?int $badanUsahaId, ?int $divisiId, ?int $regionId, ?int $clusterId): int
+    {
+        return $this->settings->defaultRegisterRadiusForIds($badanUsahaId, $divisiId, $regionId, $clusterId, 100);
+    }
+}

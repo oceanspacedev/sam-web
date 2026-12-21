@@ -1,0 +1,80 @@
+<?php
+
+namespace App\Http\Resources\OutletRequest;
+
+use App\Models\ApprovalRequestStep;
+use App\Models\OutletRequest;
+use App\Models\OutletRequestEvent;
+use App\Services\OutletRequests\OutletRequestAuthority;
+use Illuminate\Http\Request;
+use Illuminate\Http\Resources\Json\JsonResource;
+use Illuminate\Support\Arr;
+
+/**
+ * A request as the wire contract describes it. Action flags come from the
+ * server's authority for the viewer. A viewer outside the target's scope
+ * (a requester whose NOO was matched to another region's customer) sees the
+ * request and its decisions, not that customer's data.
+ *
+ * @mixin OutletRequest
+ */
+class OutletRequestResource extends JsonResource
+{
+    public function toArray(Request $request): array
+    {
+        $viewer = $request->user();
+        $authority = app(OutletRequestAuthority::class);
+        $seesTarget = $viewer && $authority->canSeeTarget($viewer, $this->resource);
+        $active = $this->activeStep();
+
+        return [
+            'id' => $this->id,
+            'type' => $this->type->value,
+            'type_label' => $this->type->label(),
+            'status' => $this->status->value,
+            'status_label' => $this->status->label(),
+            'outlet_id' => $seesTarget ? $this->outlet_id : null,
+            'outlet_detail_id' => $seesTarget ? $this->outlet_detail_id : null,
+            'register_id' => $this->register_id,
+            'parent_request_id' => $this->parent_request_id,
+            'replacement_request_id' => $this->replacement?->id,
+            'observation_id' => $this->observation_id,
+            'nama_outlet' => $seesTarget ? $this->subjectName() : $this->register?->nama_outlet,
+            'kode_outlet' => $seesTarget ? $this->subjectCode() : null,
+            'reason' => $this->reason,
+            'payload' => $this->payload ?? (object) [],
+            'before' => $seesTarget ? $this->before : null,
+            'evidence' => $this->evidence ?? [],
+            'result' => $seesTarget ? $this->result : Arr::only($this->result ?? [], ['replacement_request_id', 'new_customer']),
+            'revision' => $this->revision,
+            'created_at' => $this->created_at,
+            'submitted_at' => $this->submitted_at,
+            'closed_at' => $this->closed_at,
+            'requested_by' => [
+                'id' => $this->requested_by_id,
+                'name' => $this->requestedBy?->nama_lengkap,
+            ],
+            'current_role' => $active?->role_name,
+            'current_step_id' => $active?->id,
+            'current_step_label' => $active ? 'Menunggu '.$active->role_name : null,
+            'steps' => $this->currentSteps()->map(fn (ApprovalRequestStep $step): array => [
+                'id' => $step->id,
+                'position' => $step->position,
+                'role' => $step->role_name,
+                'status' => $step->status->value,
+                'actor_name' => $step->actor_name,
+                'reason' => $step->reason,
+                'decided_at' => $step->decided_at,
+            ])->all(),
+            'history' => $this->whenLoaded('events', fn () => $this->events->map(fn (OutletRequestEvent $event): array => [
+                'event' => $event->event,
+                'from_status' => $event->from_status,
+                'to_status' => $event->to_status,
+                'actor_name' => $event->actor_name,
+                'reason' => $event->reason,
+                'created_at' => $event->created_at,
+            ])->all()),
+            'actions' => $viewer ? $authority->actions($viewer, $this->resource) : [],
+        ];
+    }
+}

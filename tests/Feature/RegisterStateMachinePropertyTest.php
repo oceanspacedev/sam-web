@@ -10,8 +10,16 @@
  * generated valid inputs to verify that invariants hold across all valid executions.
  */
 
+use App\Http\Middleware\RateLimitUploads;
+use App\Models\BadanUsaha;
+use App\Models\Cluster;
+use App\Models\Division;
+use App\Models\Permission;
+use App\Models\Region;
 use App\Models\Register;
+use App\Models\Role;
 use App\Models\User;
+use Carbon\Carbon;
 use Illuminate\Support\Facades\Storage;
 use Tests\Concerns\SeedsMasterData;
 
@@ -22,7 +30,7 @@ beforeEach(function () {
     Storage::fake('s3');
 
     // Disable rate limiting middleware that requires Redis
-    $this->withoutMiddleware(\App\Http\Middleware\RateLimitUploads::class);
+    $this->withoutMiddleware(RateLimitUploads::class);
 });
 
 /**
@@ -32,13 +40,13 @@ function createStateMachineUserWithHierarchy(array $permissions = []): array
 {
     $suffix = uniqid();
 
-    $bu = \App\Models\BadanUsaha::create(['name' => 'BU-'.$suffix]);
-    $div = \App\Models\Division::create(['name' => 'DIV-'.$suffix, 'badanusaha_id' => $bu->id]);
-    $reg = \App\Models\Region::create(['name' => 'REG-'.$suffix, 'badanusaha_id' => $bu->id, 'divisi_id' => $div->id]);
-    $clus = \App\Models\Cluster::create(['name' => 'CLUS-'.$suffix, 'badanusaha_id' => $bu->id, 'divisi_id' => $div->id, 'region_id' => $reg->id]);
+    $bu = BadanUsaha::create(['name' => 'BU-'.$suffix]);
+    $div = Division::create(['name' => 'DIV-'.$suffix, 'badanusaha_id' => $bu->id]);
+    $reg = Region::create(['name' => 'REG-'.$suffix, 'badanusaha_id' => $bu->id, 'divisi_id' => $div->id]);
+    $clus = Cluster::create(['name' => 'CLUS-'.$suffix, 'badanusaha_id' => $bu->id, 'divisi_id' => $div->id, 'region_id' => $reg->id]);
 
     // Create role with 'web' guard (default for Spatie Permission)
-    $role = \App\Models\Role::create([
+    $role = Role::create([
         'name' => 'Admin-'.$suffix,
         'guard_name' => 'web',
         'can_access_web' => true,
@@ -47,7 +55,7 @@ function createStateMachineUserWithHierarchy(array $permissions = []): array
 
     // Create and assign permissions
     foreach ($permissions as $permName) {
-        $permission = \App\Models\Permission::firstOrCreate(
+        $permission = Permission::firstOrCreate(
             ['name' => $permName, 'guard_name' => 'web'],
             ['name' => $permName, 'guard_name' => 'web']
         );
@@ -283,7 +291,7 @@ test('Property 23: State Machine Enforcement - PENDING to CONFIRMED is allowed',
         $hierarchy = $setup['hierarchy'];
 
         // Create a pending NOO register
-        $register = createPendingNooForStateMachine($hierarchy, $user->id);
+        $register = createPendingNooForStateMachine($hierarchy, nooRequesterId());
 
         // Verify initial state
         expect($register->status)->toBe('PENDING');
@@ -317,7 +325,7 @@ test('Property 23: State Machine Enforcement - PENDING to REJECTED is allowed', 
         $hierarchy = $setup['hierarchy'];
 
         // Create a pending NOO register
-        $register = createPendingNooForStateMachine($hierarchy, $user->id);
+        $register = createPendingNooForStateMachine($hierarchy, nooRequesterId());
 
         // Verify initial state
         expect($register->status)->toBe('PENDING');
@@ -350,7 +358,7 @@ test('Property 23: State Machine Enforcement - CONFIRMED to APPROVED is allowed'
         $hierarchy = $setup['hierarchy'];
 
         // Create a confirmed register
-        $register = createConfirmedForStateMachine($hierarchy, $user->id, $user->id);
+        $register = createConfirmedForStateMachine($hierarchy, nooRequesterId(), $user->id);
 
         // Verify initial state
         expect($register->status)->toBe('CONFIRMED');
@@ -382,7 +390,7 @@ test('Property 23: State Machine Enforcement - CONFIRMED to REJECTED is allowed'
         $hierarchy = $setup['hierarchy'];
 
         // Create a confirmed register
-        $register = createConfirmedForStateMachine($hierarchy, $user->id, $user->id);
+        $register = createConfirmedForStateMachine($hierarchy, nooRequesterId(), $user->id);
 
         // Verify initial state
         expect($register->status)->toBe('CONFIRMED');
@@ -415,7 +423,7 @@ test('Property 23: State Machine Enforcement - APPROVED to CONFIRMED is blocked'
         $hierarchy = $setup['hierarchy'];
 
         // Create an approved register
-        $register = createApprovedForStateMachine($hierarchy, $user->id, $user->id, $user->id);
+        $register = createApprovedForStateMachine($hierarchy, nooRequesterId(), $user->id, $user->id);
 
         // Verify initial state
         expect($register->status)->toBe('APPROVED');
@@ -449,7 +457,7 @@ test('Property 23: State Machine Enforcement - APPROVED to REJECTED is blocked',
         $hierarchy = $setup['hierarchy'];
 
         // Create an approved register
-        $register = createApprovedForStateMachine($hierarchy, $user->id, $user->id, $user->id);
+        $register = createApprovedForStateMachine($hierarchy, nooRequesterId(), $user->id, $user->id);
 
         // Verify initial state
         expect($register->status)->toBe('APPROVED');
@@ -482,7 +490,7 @@ test('Property 23: State Machine Enforcement - REJECTED to CONFIRMED is blocked'
         $hierarchy = $setup['hierarchy'];
 
         // Create a rejected register
-        $register = createRejectedForStateMachine($hierarchy, $user->id, $user->id);
+        $register = createRejectedForStateMachine($hierarchy, nooRequesterId(), $user->id);
 
         // Verify initial state
         expect($register->status)->toBe('REJECTED');
@@ -516,7 +524,7 @@ test('Property 23: State Machine Enforcement - REJECTED to APPROVED is blocked',
         $hierarchy = $setup['hierarchy'];
 
         // Create a rejected register
-        $register = createRejectedForStateMachine($hierarchy, $user->id, $user->id);
+        $register = createRejectedForStateMachine($hierarchy, nooRequesterId(), $user->id);
 
         // Verify initial state
         expect($register->status)->toBe('REJECTED');
@@ -548,7 +556,7 @@ test('Property 23: State Machine Enforcement - REJECTED to REJECTED is blocked',
         $hierarchy = $setup['hierarchy'];
 
         // Create a rejected register
-        $register = createRejectedForStateMachine($hierarchy, $user->id, $user->id);
+        $register = createRejectedForStateMachine($hierarchy, nooRequesterId(), $user->id);
         $originalKeterangan = $register->keterangan;
 
         // Verify initial state
@@ -583,7 +591,7 @@ test('Property 23: State Machine Enforcement - PENDING to APPROVED is blocked', 
         $hierarchy = $setup['hierarchy'];
 
         // Create a pending NOO register
-        $register = createPendingNooForStateMachine($hierarchy, $user->id);
+        $register = createPendingNooForStateMachine($hierarchy, nooRequesterId());
 
         // Verify initial state
         expect($register->status)->toBe('PENDING');
@@ -626,7 +634,7 @@ test('Property 24: Audit Trail Completeness - confirmation sets audit fields', f
         $hierarchy = $setup['hierarchy'];
 
         // Create a pending NOO register
-        $register = createPendingNooForStateMachine($hierarchy, $user->id);
+        $register = createPendingNooForStateMachine($hierarchy, nooRequesterId());
 
         // Verify initial audit fields are null
         expect($register->confirmed_by_id)->toBeNull()
@@ -651,8 +659,8 @@ test('Property 24: Audit Trail Completeness - confirmation sets audit fields', f
             ->and($register->confirmed_at)->not->toBeNull('confirmed_at should be set');
 
         // Verify timestamp is a valid datetime string
-        $confirmedAt = \Carbon\Carbon::parse($register->confirmed_at);
-        expect($confirmedAt)->toBeInstanceOf(\Carbon\Carbon::class, 'confirmed_at should be a valid timestamp');
+        $confirmedAt = Carbon::parse($register->confirmed_at);
+        expect($confirmedAt)->toBeInstanceOf(Carbon::class, 'confirmed_at should be a valid timestamp');
     }
 });
 
@@ -668,7 +676,7 @@ test('Property 24: Audit Trail Completeness - approval sets audit fields', funct
         $hierarchy = $setup['hierarchy'];
 
         // Create a confirmed register
-        $register = createConfirmedForStateMachine($hierarchy, $user->id, $user->id);
+        $register = createConfirmedForStateMachine($hierarchy, nooRequesterId(), $user->id);
 
         // Verify initial approval audit fields are null
         expect($register->approved_by_id)->toBeNull()
@@ -691,8 +699,8 @@ test('Property 24: Audit Trail Completeness - approval sets audit fields', funct
             ->and($register->approved_at)->not->toBeNull('approved_at should be set');
 
         // Verify timestamp is a valid datetime string
-        $approvedAt = \Carbon\Carbon::parse($register->approved_at);
-        expect($approvedAt)->toBeInstanceOf(\Carbon\Carbon::class, 'approved_at should be a valid timestamp');
+        $approvedAt = Carbon::parse($register->approved_at);
+        expect($approvedAt)->toBeInstanceOf(Carbon::class, 'approved_at should be a valid timestamp');
     }
 });
 
@@ -711,9 +719,9 @@ test('Property 24: Audit Trail Completeness - rejection sets audit fields', func
         $initialStatus = fake()->randomElement(['PENDING', 'CONFIRMED']);
 
         if ($initialStatus === 'PENDING') {
-            $register = createPendingNooForStateMachine($hierarchy, $user->id);
+            $register = createPendingNooForStateMachine($hierarchy, nooRequesterId());
         } else {
-            $register = createConfirmedForStateMachine($hierarchy, $user->id, $user->id);
+            $register = createConfirmedForStateMachine($hierarchy, nooRequesterId(), $user->id);
         }
 
         // Verify initial rejection audit fields are null
@@ -741,8 +749,8 @@ test('Property 24: Audit Trail Completeness - rejection sets audit fields', func
             ->and($register->keterangan)->toBe($rejectionReason, 'keterangan should contain rejection reason');
 
         // Verify timestamp is a valid datetime string
-        $rejectedAt = \Carbon\Carbon::parse($register->rejected_at);
-        expect($rejectedAt)->toBeInstanceOf(\Carbon\Carbon::class, 'rejected_at should be a valid timestamp');
+        $rejectedAt = Carbon::parse($register->rejected_at);
+        expect($rejectedAt)->toBeInstanceOf(Carbon::class, 'rejected_at should be a valid timestamp');
     }
 });
 
@@ -758,7 +766,7 @@ test('Property 24: Audit Trail Completeness - full workflow preserves all audit 
         $hierarchy = $setup['hierarchy'];
 
         // Create a pending NOO register
-        $register = createPendingNooForStateMachine($hierarchy, $user->id);
+        $register = createPendingNooForStateMachine($hierarchy, nooRequesterId());
 
         // Step 1: Confirm
         $kodeOutlet = 'OUT-'.strtoupper(fake()->unique()->bothify('??###'));
@@ -801,8 +809,8 @@ test('Property 24: Audit Trail Completeness - full workflow preserves all audit 
             ->and($register->approved_at)->not->toBeNull('approved_at should be set');
 
         // Verify timestamp is a valid datetime string
-        $approvedAt = \Carbon\Carbon::parse($register->approved_at);
-        expect($approvedAt)->toBeInstanceOf(\Carbon\Carbon::class, 'approved_at should be a valid timestamp');
+        $approvedAt = Carbon::parse($register->approved_at);
+        expect($approvedAt)->toBeInstanceOf(Carbon::class, 'approved_at should be a valid timestamp');
 
         // Rejection audit fields should remain null (not rejected)
         expect($register->rejected_by_id)->toBeNull('rejected_by_id should remain null')

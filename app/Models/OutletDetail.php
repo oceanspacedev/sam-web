@@ -1,0 +1,175 @@
+<?php
+
+namespace App\Models;
+
+use App\Enums\OperationalStatus;
+use App\Traits\HasOrganizationalScope;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+
+/**
+ * One physical point (gerai) of a customer master. Region and cluster are the
+ * point's own; badan usaha and divisi mirror the master so access scope can be
+ * applied to points directly.
+ */
+class OutletDetail extends Model
+{
+    use HasFactory;
+    use HasOrganizationalScope;
+
+    protected $guarded = ['id'];
+
+    protected $attributes = [
+        'operational_status' => 'ACTIVE',
+        'version' => 1,
+    ];
+
+    public const MEDIA_FIELDS = ['poto_shop_sign', 'poto_depan', 'poto_kiri', 'poto_kanan', 'video'];
+
+    /** Columns copied onto the master's legacy columns when this point is the master's primary point. */
+    public const MASTER_MIRROR_FIELDS = [
+        'region_id', 'cluster_id', 'distric', 'alamat_outlet', 'latlong', 'radius',
+        'poto_shop_sign', 'poto_depan', 'poto_kiri', 'poto_kanan', 'video',
+    ];
+
+    public const ARCHIVE_FIELDS = [
+        'name', 'operational_status', 'region_id', 'cluster_id', 'distric', 'alamat_outlet', 'latlong', 'radius',
+        'poto_shop_sign', 'poto_depan', 'poto_kiri', 'poto_kanan', 'video', 'limit', 'status_reason', 'reopen_on',
+    ];
+
+    protected function casts(): array
+    {
+        return [
+            'operational_status' => OperationalStatus::class,
+            'radius' => 'integer',
+            'limit' => 'integer',
+            'version' => 'integer',
+            'reopen_on' => 'date',
+            'status_changed_at' => 'datetime',
+        ];
+    }
+
+    protected static function booted(): void
+    {
+        static::updating(function (self $detail): void {
+            if (array_diff(array_keys($detail->getDirty()), ['version', 'updated_at']) !== []) {
+                $detail->version = (int) $detail->getOriginal('version') + 1;
+            }
+        });
+    }
+
+    public function outlet(): BelongsTo
+    {
+        return $this->belongsTo(Outlet::class)->withTrashed();
+    }
+
+    public function region(): BelongsTo
+    {
+        return $this->belongsTo(Region::class)->withTrashed();
+    }
+
+    public function cluster(): BelongsTo
+    {
+        return $this->belongsTo(Cluster::class)->withTrashed();
+    }
+
+    public function sourceRegister(): BelongsTo
+    {
+        return $this->belongsTo(Register::class, 'source_register_id')->withTrashed();
+    }
+
+    public function visits(): HasMany
+    {
+        return $this->hasMany(Visit::class);
+    }
+
+    public function scopeActive(Builder $query): Builder
+    {
+        return $query->where('operational_status', OperationalStatus::Active->value);
+    }
+
+    public function isActive(): bool
+    {
+        return $this->operational_status === OperationalStatus::Active;
+    }
+
+    /** @return array{0: float, 1: float}|null */
+    public function coordinates(): ?array
+    {
+        return self::parseLatlong($this->latlong);
+    }
+
+    /** @return array{0: float, 1: float}|null */
+    public static function parseLatlong(?string $latlong): ?array
+    {
+        $parts = explode(',', (string) $latlong);
+
+        if (count($parts) !== 2 || ! is_numeric(trim($parts[0])) || ! is_numeric(trim($parts[1]))) {
+            return null;
+        }
+
+        $lat = (float) trim($parts[0]);
+        $lng = (float) trim($parts[1]);
+
+        if ($lat < -90 || $lat > 90 || $lng < -180 || $lng > 180) {
+            return null;
+        }
+
+        return [$lat, $lng];
+    }
+
+    /** Great-circle distance in meters between two points. */
+    public static function distanceMeters(array $from, array $to): float
+    {
+        [$lat1, $lng1] = $from;
+        [$lat2, $lng2] = $to;
+        $dLat = deg2rad($lat2 - $lat1);
+        $dLng = deg2rad($lng2 - $lng1);
+        $a = sin($dLat / 2) ** 2 + cos(deg2rad($lat1)) * cos(deg2rad($lat2)) * sin($dLng / 2) ** 2;
+
+        return 6371000 * 2 * atan2(sqrt($a), sqrt(max(0, 1 - $a)));
+    }
+
+    public function effectiveRadius(): int
+    {
+        return $this->radius && $this->radius > 0 ? (int) $this->radius : 100;
+    }
+
+    /** What a visit stores about the point it was made at. */
+    public function snapshot(): array
+    {
+        return [
+            'id' => $this->id,
+            'name' => $this->name,
+            'alamat_outlet' => $this->alamat_outlet,
+            'latlong' => $this->latlong,
+            'distric' => $this->distric,
+            'radius' => $this->effectiveRadius(),
+            'region_id' => $this->region_id,
+            'cluster_id' => $this->cluster_id,
+            'region' => $this->region ? ['id' => $this->region->id, 'name' => $this->region->name] : null,
+            'cluster' => $this->cluster ? ['id' => $this->cluster->id, 'name' => $this->cluster->name] : null,
+            'operational_status' => $this->operational_status?->value,
+        ];
+    }
+
+    /** @return array<string, mixed> */
+    public function archiveSnapshot(): array
+    {
+        $snapshot = [];
+
+        foreach (self::ARCHIVE_FIELDS as $field) {
+            $value = $this->getAttribute($field);
+            $snapshot[$field] = match (true) {
+                $value instanceof OperationalStatus => $value->value,
+                $value instanceof \DateTimeInterface => $value->format('Y-m-d'),
+                default => $value,
+            };
+        }
+
+        return $snapshot;
+    }
+}

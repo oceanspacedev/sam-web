@@ -3,7 +3,6 @@
 namespace App\Http\Requests\API;
 
 use App\Models\Register;
-use App\Services\RegisterApprovalService;
 use Illuminate\Foundation\Http\FormRequest;
 
 class ApproveNooRequest extends FormRequest
@@ -31,15 +30,8 @@ class ApproveNooRequest extends FormRequest
         return [
             'id' => ['required', 'integer', 'exists:registers,id'],
             'status' => ['required', 'string', 'in:APPROVED'],
-            'duplicate_resolution' => [
-                'sometimes',
-                'string',
-                'in:'.implode(',', [
-                    RegisterApprovalService::DUPLICATE_BRANCH,
-                    RegisterApprovalService::DUPLICATE_OVERRIDE,
-                    RegisterApprovalService::DUPLICATE_REJECT,
-                ]),
-            ],
+            // Accepted from older apps and ignored: a used code is always refused.
+            'duplicate_resolution' => ['sometimes', 'string', 'in:branch,override,reject'],
         ];
     }
 

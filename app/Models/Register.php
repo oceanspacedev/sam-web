@@ -10,6 +10,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\Relations\MorphMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
@@ -76,7 +77,7 @@ class Register extends Model
      * Override visibleTo scope for Register model.
      * Filter by created_by_id and tm_id instead of organizational hierarchy.
      */
-    public function scopeVisibleTo(Builder $query, \App\Models\User $user): Builder
+    public function scopeVisibleTo(Builder $query, User $user): Builder
     {
         // Check if user has a role
         if (! $user->role) {
@@ -165,6 +166,29 @@ class Register extends Model
     public function outlet(): HasOne
     {
         return $this->hasOne(Outlet::class)->withTrashed();
+    }
+
+    public function outletRequests(): HasMany
+    {
+        return $this->hasMany(OutletRequest::class)->orderBy('id');
+    }
+
+    /** The newest request about this register (NOO or the request it was redirected to). */
+    public function latestOutletRequest(): HasOne
+    {
+        return $this->hasOne(OutletRequest::class)->latestOfMany();
+    }
+
+    /** Existing master this register was matched to (redirected or duplicate). */
+    public function matchedOutlet(): BelongsTo
+    {
+        return $this->belongsTo(Outlet::class, 'matched_outlet_id')->withTrashed();
+    }
+
+    /** Master this prospect became or was matched to, if any. */
+    public function linkedOutletId(): ?int
+    {
+        return $this->matched_outlet_id ?? $this->outlet?->id;
     }
 
     public function visits(): MorphMany

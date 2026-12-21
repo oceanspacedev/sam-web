@@ -20,6 +20,9 @@ class OutletChangeArchive extends Model
 
     public const ACTION_APPROVAL_OVERRIDE = 'approval_override';
 
+    /** A change applied by the final approval of an outlet request. */
+    public const ACTION_REQUEST = 'request';
+
     protected $guarded = [
         'id',
     ];
@@ -33,6 +36,16 @@ class OutletChangeArchive extends Model
             'request_meta' => 'array',
             'restored_at' => 'datetime',
         ];
+    }
+
+    public function detail(): BelongsTo
+    {
+        return $this->belongsTo(OutletDetail::class, 'outlet_detail_id');
+    }
+
+    public function outletRequest(): BelongsTo
+    {
+        return $this->belongsTo(OutletRequest::class);
     }
 
     public function outlet(): BelongsTo

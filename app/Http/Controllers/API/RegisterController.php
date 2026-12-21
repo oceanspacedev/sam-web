@@ -27,7 +27,7 @@ use App\Models\Register;
 use App\Models\User;
 use App\Rules\VideoMimeOrSignature;
 use App\Services\FileUploadService;
-use App\Services\RegisterApprovalService;
+use App\Services\OutletRequests\OutletRequestEngine;
 use App\Services\RegisterAttributeService;
 use App\Support\OrganizationalName;
 use App\Support\StorageDisk;
@@ -35,6 +35,7 @@ use Exception;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
@@ -47,7 +48,7 @@ class RegisterController extends Controller
 
     public function __construct(
         protected FileUploadService $fileUpload,
-        protected RegisterApprovalService $registerApproval,
+        protected OutletRequestEngine $outletRequests,
         protected RegisterAttributeService $registerAttributes,
     ) {}
 
@@ -258,7 +259,8 @@ class RegisterController extends Controller
             $lead['type'] = 'NOO';
             $previousAttributeImages = $this->registerAttributes->imagePaths($lead->custom_attributes);
             $lead['custom_attributes'] = $customAttributes;
-            $upgraded = $lead->update();
+            // Saving the NOO opens its request (RegisterObserver), in this transaction.
+            $upgraded = DB::transaction(fn (): bool => $lead->update());
 
             // Images replaced during the upgrade are no longer referenced.
             if ($upgraded) {
@@ -713,7 +715,8 @@ class RegisterController extends Controller
                 ]);
             }
 
-            $register = Register::create($data);
+            // Creating the NOO opens its request (RegisterObserver), in this transaction.
+            $register = DB::transaction(fn (): Register => Register::create($data));
 
             if ($register) {
                 SendRegisterCreatedNotificationJob::dispatch($register->id, $user->id, $hierarchy);
@@ -761,7 +764,8 @@ class RegisterController extends Controller
     public function confirmNoo(ConfirmNooRequest $request)
     {
         try {
-            $register = Register::visibleTo(Auth::user())->findOrFail($request->id);
+            // Authorized by the form request (capability and scope), not register visibility.
+            $register = Register::query()->findOrFail($request->id);
 
             // Only NOO can be confirmed.
             if (strtoupper((string) $register->type) !== 'NOO') {
@@ -773,12 +777,19 @@ class RegisterController extends Controller
                 throw new BadRequestException('Register sudah diproses sebelumnya');
             }
 
-            $register->status = $request->status;
-            $register->limit = $request->limit;
-            $register->kode_outlet = $request->kode_outlet;
-            $register->confirmed_by_id = Auth::id();
-            $register->confirmed_at = now();
-            $register->update();
+            $outletRequest = $this->outletRequests->nooRequestFor($register)
+                ?? throw new BadRequestException('Register sudah diproses sebelumnya');
+
+            // AR's confirmation is the NOO's commercial step: code and limit,
+            // checked for uniqueness in the divisi, and the step decided.
+            $this->outletRequests->setCommercialTerms(
+                $outletRequest,
+                Auth::user(),
+                (string) $request->kode_outlet,
+                (int) $request->limit,
+                approveIfNotFinal: $request->status === 'CONFIRMED',
+            );
+            $register->refresh();
             $recipients = array_filter([
                 optional($register->createdBy)->id_notif,
                 optional($register->tm)->id_notif,
@@ -857,23 +868,11 @@ class RegisterController extends Controller
         }
     }
 
-    /**
-     * @return array<string, string|null>
-     */
-    protected function archiveRequestMeta(Request $request): array
-    {
-        return [
-            'ip' => $request->ip(),
-            'user_agent' => $request->userAgent(),
-            'path' => $request->path(),
-            'method' => $request->method(),
-        ];
-    }
-
     public function approveNoo(ApproveNooRequest $request)
     {
         try {
-            $register = Register::visibleTo(Auth::user())->findOrFail($request->id);
+            // Authorized by the form request (capability and scope), not register visibility.
+            $register = Register::query()->findOrFail($request->id);
 
             // Only NOO can be approved.
             if (strtoupper((string) $register->type) !== 'NOO') {
@@ -891,16 +890,18 @@ class RegisterController extends Controller
                 array_push($notif, $creatorNotifId);
             }
 
-            $result = $this->registerApproval->approve(
-                $register,
-                Auth::user(),
-                $request->input('duplicate_resolution', RegisterApprovalService::DUPLICATE_BRANCH),
-                $this->archiveRequestMeta($request)
-            );
+            $outletRequest = $this->outletRequests->nooRequestFor($register)
+                ?? throw new BadRequestException('Register sudah diproses sebelumnya');
 
-            if ($notif !== []) {
+            // A used code is refused (422 duplicate_code) with the actions AR can
+            // take instead; no -CB code and no overwrite of an existing master.
+            $outletRequest = $this->outletRequests->decide($outletRequest, Auth::user(), ['action' => 'APPROVE']);
+            $register->refresh();
+            $result = $outletRequest->result ?? [];
+
+            if ($notif !== [] && $register->status === 'APPROVED') {
                 $this->dispatchNotification(
-                    'Register '.$result['register']->nama_outlet.' sudah disetujui oleh '.
+                    'Register '.$register->nama_outlet.' sudah disetujui oleh '.
                     Auth::user()->nama_lengkap,
                     $notif
                 );
@@ -911,12 +912,14 @@ class RegisterController extends Controller
                     'code' => 200,
                     'status' => 'success',
                     'message' => 'berhasil update',
-                    'outlet_id' => $result['outlet']->id,
-                    'duplicate_resolution' => $result['duplicate_resolution'],
-                    'final_kode_outlet' => $result['final_kode_outlet'],
-                    'archive_id' => $result['archive']?->id,
+                    'outlet_id' => $result['outlet_id'] ?? null,
+                    'duplicate_resolution' => null,
+                    'final_kode_outlet' => $result['kode_outlet'] ?? null,
+                    'archive_id' => null,
+                    'outlet_request_id' => $outletRequest->id,
+                    'outlet_request_status' => $outletRequest->status->value,
                 ],
-                'data' => $result['register'],
+                'data' => $register,
                 'errors' => null,
             ]);
         } catch (Exception $e) {
@@ -932,7 +935,8 @@ class RegisterController extends Controller
     public function rejectNoo(RejectNooRequest $request)
     {
         try {
-            $register = Register::visibleTo(Auth::user())->findOrFail($request->id);
+            // Authorized by the form request (capability and scope), not register visibility.
+            $register = Register::query()->findOrFail($request->id);
 
             // Only NOO can be rejected.
             if (strtoupper((string) $register->type) !== 'NOO') {
@@ -944,12 +948,11 @@ class RegisterController extends Controller
                 throw new BadRequestException('Register sudah diproses sebelumnya');
             }
 
-            $register->status = $request->status;
-            $register->keterangan = $request->alasan;
-            $register->rejected_by_id = Auth::id();
-            $register->rejected_at = now();
+            $outletRequest = $this->outletRequests->nooRequestFor($register)
+                ?? throw new BadRequestException('Register sudah diproses sebelumnya');
 
-            $register->update();
+            $this->outletRequests->decide($outletRequest, Auth::user(), ['action' => 'REJECT', 'reason' => $request->alasan]);
+            $register->refresh();
 
             $recipient = optional($register->tm)->id_notif;
             $this->dispatchNotification(
@@ -1016,6 +1019,7 @@ class RegisterController extends Controller
 
             $query = Register::with($relations)
                 ->whereNull('approved_by_id')
+                ->whereNull('matched_outlet_id')
                 ->when($compact, fn ($q) => $q->select($selectColumns))
                 ->visibleTo($user)
                 ->orderBy('nama_outlet');
@@ -1068,7 +1072,7 @@ class RegisterController extends Controller
         try {
             $user = Auth::user();
 
-            $register = Register::with(['badanusaha', 'cluster', 'region', 'divisi'])
+            $register = Register::with(['badanusaha', 'cluster', 'region', 'divisi', 'latestOutletRequest.allSteps'])
                 ->visibleTo($user)
                 ->findOrFail($id);
 

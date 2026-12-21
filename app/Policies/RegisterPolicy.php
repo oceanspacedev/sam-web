@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Policies;
 
 use App\Models\Register;
+use App\Models\User;
+use App\Services\OutletRequests\OutletRequestAuthority;
 use Illuminate\Auth\Access\HandlesAuthorization;
 use Illuminate\Foundation\Auth\User as AuthUser;
 
@@ -62,19 +64,28 @@ class RegisterPolicy
         return $authUser->can('DeleteAny:Register');
     }
 
+    // Deciding a NOO needs the capability and the register's organisation in
+    // scope; seeing a register (creator or TM) is a different right. The
+    // outlet request engine checks the active step on top of this.
     public function approve(AuthUser $authUser, Register $register): bool
     {
-        return $authUser->can('Approve:Register') && $register->isVisibleTo($authUser);
+        return $authUser->can('Approve:Register') && $this->coversRegister($authUser, $register);
     }
 
     public function confirm(AuthUser $authUser, Register $register): bool
     {
-        return $authUser->can('Confirm:Register') && $register->isVisibleTo($authUser);
+        return $authUser->can('Confirm:Register') && $this->coversRegister($authUser, $register);
     }
 
     public function reject(AuthUser $authUser, Register $register): bool
     {
-        return $authUser->can('Reject:Register') && $register->isVisibleTo($authUser);
+        return $authUser->can('Reject:Register') && $this->coversRegister($authUser, $register);
+    }
+
+    private function coversRegister(AuthUser $authUser, Register $register): bool
+    {
+        return $authUser instanceof User
+            && app(OutletRequestAuthority::class)->covers($authUser, [OutletRequestAuthority::scopeOf($register)]);
     }
 
     public function export(AuthUser $authUser): bool

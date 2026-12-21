@@ -10,8 +10,15 @@
  * that invariants hold across all valid executions.
  */
 
+use App\Http\Middleware\RateLimitUploads;
+use App\Models\BadanUsaha;
+use App\Models\Cluster;
+use App\Models\Division;
 use App\Models\Outlet;
+use App\Models\Permission;
+use App\Models\Region;
 use App\Models\Register;
+use App\Models\Role;
 use App\Models\User;
 use Illuminate\Support\Facades\Storage;
 use Tests\Concerns\SeedsMasterData;
@@ -23,7 +30,7 @@ beforeEach(function () {
     Storage::fake('s3');
 
     // Disable rate limiting middleware that requires Redis
-    $this->withoutMiddleware(\App\Http\Middleware\RateLimitUploads::class);
+    $this->withoutMiddleware(RateLimitUploads::class);
 });
 
 /**
@@ -33,13 +40,13 @@ function createConfirmUserWithHierarchy(bool $withConfirmPermission = true): arr
 {
     $suffix = uniqid();
 
-    $bu = \App\Models\BadanUsaha::create(['name' => 'BU-'.$suffix]);
-    $div = \App\Models\Division::create(['name' => 'DIV-'.$suffix, 'badanusaha_id' => $bu->id]);
-    $reg = \App\Models\Region::create(['name' => 'REG-'.$suffix, 'badanusaha_id' => $bu->id, 'divisi_id' => $div->id]);
-    $clus = \App\Models\Cluster::create(['name' => 'CLUS-'.$suffix, 'badanusaha_id' => $bu->id, 'divisi_id' => $div->id, 'region_id' => $reg->id]);
+    $bu = BadanUsaha::create(['name' => 'BU-'.$suffix]);
+    $div = Division::create(['name' => 'DIV-'.$suffix, 'badanusaha_id' => $bu->id]);
+    $reg = Region::create(['name' => 'REG-'.$suffix, 'badanusaha_id' => $bu->id, 'divisi_id' => $div->id]);
+    $clus = Cluster::create(['name' => 'CLUS-'.$suffix, 'badanusaha_id' => $bu->id, 'divisi_id' => $div->id, 'region_id' => $reg->id]);
 
     // Create role with 'web' guard (default for Spatie Permission)
-    $role = \App\Models\Role::create([
+    $role = Role::create([
         'name' => 'TL-'.$suffix,
         'guard_name' => 'web',
         'can_access_web' => true,
@@ -48,7 +55,7 @@ function createConfirmUserWithHierarchy(bool $withConfirmPermission = true): arr
 
     // Create or get the Confirm:Register permission with 'web' guard to match role
     if ($withConfirmPermission) {
-        $permission = \App\Models\Permission::firstOrCreate(
+        $permission = Permission::firstOrCreate(
             ['name' => 'Confirm:Register', 'guard_name' => 'web'],
             ['name' => 'Confirm:Register', 'guard_name' => 'web']
         );
@@ -133,7 +140,7 @@ test('Property 8: Confirmation State Transition - confirming pending NOO sets CO
         $hierarchy = $setup['hierarchy'];
 
         // Create a pending NOO register
-        $register = createPendingNooRegister($hierarchy, $user->id);
+        $register = createPendingNooRegister($hierarchy, nooRequesterId());
 
         // Verify initial state
         expect($register->status)->toBe('PENDING')
@@ -190,7 +197,7 @@ test('Property 9: Confirmation Authorization - user without confirm permission c
         $hierarchy = $setup['hierarchy'];
 
         // Create a pending NOO register
-        $register = createPendingNooRegister($hierarchy, $user->id);
+        $register = createPendingNooRegister($hierarchy, nooRequesterId());
 
         $originalStatus = $register->status;
         $originalConfirmedById = $register->confirmed_by_id;
@@ -222,30 +229,33 @@ test('Property 9: Confirmation Authorization - user without confirm permission c
     }
 });
 
-test('confirmation allows an existing outlet code so approval can resolve it later', function () {
+test('confirmation refuses an outlet code already used in the divisi, closed masters included', function () {
     $setup = createConfirmUserWithHierarchy(withConfirmPermission: true);
     $user = $setup['user'];
     $hierarchy = $setup['hierarchy'];
 
-    Outlet::factory()->create([
+    $existing = Outlet::factory()->create([
         'kode_outlet' => 'COMPLETE',
         'badanusaha_id' => $hierarchy['bu']->id,
         'divisi_id' => $hierarchy['div']->id,
         'region_id' => $hierarchy['reg']->id,
         'cluster_id' => $hierarchy['clus']->id,
     ]);
+    $existing->delete();
 
-    $register = createPendingNooRegister($hierarchy, $user->id);
+    $register = createPendingNooRegister($hierarchy, nooRequesterId());
 
     $this->actingAs($user, 'sanctum')
         ->patchJson('/api/registers/'.$register->id.'/confirm', [
             'id' => $register->id,
             'status' => 'CONFIRMED',
-            'kode_outlet' => 'COMPLETE',
+            'kode_outlet' => 'complete',
             'limit' => 1000000,
         ])
-        ->assertOk();
+        ->assertStatus(422)
+        ->assertJsonPath('data.reason', 'duplicate_code')
+        ->assertJsonPath('data.existing_outlet_id', $existing->id);
 
-    expect($register->refresh()->status)->toBe('CONFIRMED')
-        ->and($register->kode_outlet)->toBe('COMPLETE');
+    expect($register->refresh()->status)->toBe('PENDING')
+        ->and($register->kode_outlet)->toBeNull();
 });

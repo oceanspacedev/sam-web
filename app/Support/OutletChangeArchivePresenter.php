@@ -3,6 +3,8 @@
 namespace App\Support;
 
 use App\Models\OutletChangeArchive;
+use App\Models\RegisterAttribute;
+use App\Services\RegisterAttributeService;
 use Carbon\Carbon;
 
 class OutletChangeArchivePresenter
@@ -32,6 +34,11 @@ class OutletChangeArchivePresenter
         'custom_attributes' => 'Atribut Tambahan',
         'last_reset_at' => 'Terakhir Reset',
         'reset_count_yearly' => 'Jumlah Reset Tahunan',
+        'name' => 'Nama Titik',
+        'operational_status' => 'Status Operasional',
+        'limit_mode' => 'Mode Limit',
+        'status_reason' => 'Alasan Status',
+        'reopen_on' => 'Perkiraan Buka',
     ];
 
     private const MEDIA_FIELDS = [
@@ -71,6 +78,7 @@ class OutletChangeArchivePresenter
             OutletChangeArchive::ACTION_UPDATE => 'Edit Manual',
             OutletChangeArchive::ACTION_RESTORE => 'Restore',
             OutletChangeArchive::ACTION_APPROVAL_OVERRIDE => 'Override Approval',
+            OutletChangeArchive::ACTION_REQUEST => 'Pengajuan Disetujui',
             default => (string) $action,
         };
     }
@@ -108,8 +116,8 @@ class OutletChangeArchivePresenter
         }
 
         if ($field === 'custom_attributes' && is_array($value)) {
-            return collect(app(\App\Services\RegisterAttributeService::class)->present($value))
-                ->map(fn (array $item): string => $item['label'].': '.($item['type'] === \App\Models\RegisterAttribute::TYPE_IMAGE ? 'Ada' : $item['display_value']))
+            return collect(app(RegisterAttributeService::class)->present($value))
+                ->map(fn (array $item): string => $item['label'].': '.($item['type'] === RegisterAttribute::TYPE_IMAGE ? 'Ada' : $item['display_value']))
                 ->implode('; ');
         }
 

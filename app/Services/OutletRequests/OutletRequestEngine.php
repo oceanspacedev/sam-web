@@ -1,0 +1,895 @@
+<?php
+
+namespace App\Services\OutletRequests;
+
+use App\Enums\ApprovalStepStatus;
+use App\Enums\OutletRequestStatus as Status;
+use App\Enums\OutletRequestType as Type;
+use App\Exceptions\Api\ForbiddenException;
+use App\Exceptions\Api\OutletRequestRuleException;
+use App\Exceptions\Api\ResourceNotFoundException;
+use App\Models\ApprovalRequestStep;
+use App\Models\Outlet;
+use App\Models\OutletDetail;
+use App\Models\OutletObservation;
+use App\Models\OutletRequest;
+use App\Models\Register;
+use App\Models\User;
+use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Support\Arr;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+
+/**
+ * The only state machine of outlet requests: NOO from Register, every change
+ * of an existing customer, drafts, revisions, redirects, approvals, and the
+ * history of each. Web, mobile, bulk actions and legacy register endpoints
+ * all call it; none of them writes a request's status themselves.
+ *
+ * DRAFT ──submit──▶ PENDING ──approve (not last)──▶ PENDING (next step)
+ *   │                 │ ├─approve (last)──▶ APPROVED (applied in the same transaction)
+ *   └─cancel─▶ CANCELLED │ ├─reject──▶ REJECTED      ├─revise──▶ REVISION ──resubmit──▶ PENDING
+ *                     │ └─cancel──▶ CANCELLED      └─(NOO) redirect──▶ REDIRECTED + new request
+ *                     └─(NOO) duplicate──▶ DUPLICATE
+ */
+class OutletRequestEngine
+{
+    public const ACTIONS = ['APPROVE', 'REJECT', 'REVISE', 'CANCEL', 'REDIRECT', 'DUPLICATE'];
+
+    /** Register fields a NOO request carries; a revision may correct them. */
+    private const NOO_FIELDS = OutletRequestProposal::NOO_FIELDS;
+
+    private const NOO_MEDIA = ['poto_shop_sign', 'poto_depan', 'poto_kiri', 'poto_kanan', 'poto_ktp', 'video'];
+
+    public function __construct(
+        private ApprovalRouteResolver $routes,
+        private OutletRequestAuthority $authority,
+        private OutletRequestProposal $proposal,
+        private OutletRequestApplier $applier,
+        private PlanFollowUp $plans,
+    ) {}
+
+    /**
+     * New request about an existing customer. Retrying with the same
+     * client_request_id returns the request created the first time.
+     *
+     * @param  array{type: string, outlet_id: int, outlet_detail_id?: int|null, reason?: string|null, client_request_id: string, payload?: array, observation_id?: int|null, source_request_id?: int|null, draft?: bool}  $input
+     * @param  array<string, string>  $media  staged media paths by column
+     * @param  list<string>  $evidence  staged evidence paths
+     */
+    public function submit(User $actor, array $input, array $media = [], array $evidence = []): OutletRequest
+    {
+        if ($existing = $this->retried($actor, $input['client_request_id'])) {
+            return $existing;
+        }
+
+        $type = Type::from($input['type']);
+
+        if ($type === Type::Noo) {
+            throw OutletRequestRuleException::because('noo_from_register', 'NOO diajukan dari Register (LEAD atau NOO baru).');
+        }
+
+        $outlet = Outlet::query()->with('details')->visibleTo($actor)->find($input['outlet_id'] ?? 0)
+            ?? throw new ResourceNotFoundException('Outlet tidak ditemukan');
+        $detail = $type->targetsDetail() ? $this->detailOf($outlet, $input['outlet_detail_id'] ?? null) : null;
+        $source = $this->sourceRequest($actor, $type, $outlet, $input['source_request_id'] ?? null);
+        $draft = (bool) ($input['draft'] ?? false);
+        $payload = $input['payload'] ?? [];
+
+        if ($source) {
+            $payload = [...Arr::except($source->payload ?? [], Type::MEDIA_FIELDS), ...$payload];
+            $media = [...Arr::only($source->payload ?? [], Type::MEDIA_FIELDS), ...$media];
+            $evidence = $evidence ?: ($source->evidence ?? []);
+        }
+
+        $proposal = $this->proposal->normalize($type, $outlet, $detail, $payload, $media, $draft);
+        $this->assertSubmittable($actor, $type, $outlet, $detail, $proposal, $draft);
+        $observation = $this->observationFor($outlet, $input['observation_id'] ?? null);
+
+        try {
+            return DB::transaction(function () use ($actor, $input, $type, $outlet, $detail, $proposal, $evidence, $draft, $source, $observation): OutletRequest {
+                $request = new OutletRequest([
+                    'type' => $type,
+                    'status' => $draft ? Status::Draft : Status::Pending,
+                    'requested_by_id' => $actor->id,
+                    'client_request_id' => $input['client_request_id'],
+                    'outlet_id' => $outlet->id,
+                    'outlet_detail_id' => $detail?->id,
+                    'register_id' => $source?->register_id,
+                    'parent_request_id' => $source?->id,
+                    'observation_id' => $observation?->id,
+                    'reason' => $input['reason'] ?? null,
+                    'payload' => $proposal,
+                    'evidence' => $evidence,
+                    ...$this->targetState($type, $outlet, $detail, $proposal),
+                    ...$this->listingScope($type, $outlet, $detail, $proposal),
+                ]);
+                $request->save();
+
+                $observation?->forceFill(['follow_up_request_id' => $request->id])->save();
+                $this->record($request, $draft ? 'DRAFT_SAVED' : 'SUBMITTED', null, $request->status, $actor, $request->reason, $source ? ['source_request_id' => $source->id] : null);
+
+                if (! $draft) {
+                    $this->startRoute($request, $this->routes->stepsFor($type, $outlet->badanusaha_id, $outlet->divisi_id));
+                }
+
+                return $request;
+            });
+        } catch (UniqueConstraintViolationException) {
+            return $this->retried($actor, $input['client_request_id']) ?? throw OutletRequestRuleException::because('conflict', 'Pengajuan sedang diproses, coba lagi.', status: 409);
+        }
+    }
+
+    /**
+     * Opens the NOO request of a register, in the same transaction that
+     * creates or upgrades the NOO. Idempotent: an open request is returned as is.
+     * $legacy keeps the old confirm-then-approve path, with the confirmation the
+     * register already has, for a NOO that was pending before the queue existed.
+     */
+    public function openNoo(Register $register, bool $legacy = false): OutletRequest
+    {
+        if ($open = OutletRequest::query()->open()->where('register_id', $register->id)->first()) {
+            return $open;
+        }
+
+        try {
+            return DB::transaction(function () use ($register, $legacy): OutletRequest {
+                $confirmed = $legacy && $register->status === 'CONFIRMED';
+                $request = OutletRequest::query()->create([
+                    'type' => Type::Noo,
+                    'status' => Status::Pending,
+                    'requested_by_id' => $register->created_by_id,
+                    'client_request_id' => (string) Str::uuid(),
+                    'register_id' => $register->id,
+                    'route' => $legacy ? OutletRequest::ROUTE_LEGACY : OutletRequest::ROUTE_WORKFLOW,
+                    'open_key' => 'register:'.$register->id,
+                    'payload' => [
+                        ...$register->only(self::NOO_FIELDS),
+                        'region_id' => $register->region_id,
+                        'cluster_id' => $register->cluster_id,
+                        'kode_outlet' => $confirmed ? $register->kode_outlet : null,
+                        'limit' => $confirmed ? $register->limit : null,
+                    ],
+                    'badanusaha_id' => $register->badanusaha_id,
+                    'divisi_id' => $register->divisi_id,
+                    'region_id' => $register->region_id,
+                    'cluster_id' => $register->cluster_id,
+                ]);
+
+                $this->record($request, 'SUBMITTED', null, Status::Pending, $register->createdBy, null, $legacy ? ['route' => 'LEGACY'] : null);
+                $this->startRoute($request, $legacy
+                    ? $this->routes->nooSteps()
+                    : $this->routes->stepsFor(Type::Noo, $register->badanusaha_id, $register->divisi_id));
+
+                if ($confirmed) {
+                    // The old confirmation is the first step of the old path, already taken.
+                    $first = $request->allSteps()->where('position', 1)->first();
+                    $first->forceFill([
+                        'status' => ApprovalStepStatus::Approved,
+                        'actor_id' => $register->confirmed_by_id,
+                        'actor_name' => $register->confirmedBy?->nama_lengkap,
+                        'decided_at' => $register->confirmed_at,
+                    ])->save();
+                    ApprovalRequestStep::query()->where('outlet_request_id', $request->id)->where('position', 2)
+                        ->update(['status' => ApprovalStepStatus::Pending->value]);
+                    $this->record($request, 'LEGACY_CONFIRMED', Status::Pending, Status::Pending, $register->confirmedBy, null, ['kode_outlet' => $register->kode_outlet, 'limit' => $register->limit]);
+                }
+
+                return $request->refresh();
+            });
+        } catch (UniqueConstraintViolationException) {
+            return OutletRequest::query()->open()->where('register_id', $register->id)->firstOrFail();
+        }
+    }
+
+    /**
+     * The request deciding a pending NOO. Every NOO created since the queue
+     * exists opened one; a pending or confirmed NOO without any request
+     * predates it and is adopted on its old path.
+     */
+    public function nooRequestFor(Register $register): ?OutletRequest
+    {
+        if ($open = OutletRequest::query()->open()->where('register_id', $register->id)->first()) {
+            return $open;
+        }
+
+        $pendingNoo = $register->type === 'NOO' && in_array($register->status, ['PENDING', 'CONFIRMED'], true);
+
+        if (! $pendingNoo || $register->matched_outlet_id || $register->outletRequests()->exists()) {
+            return null;
+        }
+
+        return $this->openNoo($register, legacy: true);
+    }
+
+    /**
+     * One decision on a request. Rights, step, target state and data versions
+     * are checked again here, inside the transaction that writes the result.
+     *
+     * @param  array{action: string, reason?: string|null, step_id?: int|null, kode_outlet?: string|null, limit?: int|null, outlet_id?: int|null, outlet_detail_id?: int|null, type?: string|null, payload?: array|null}  $decision
+     */
+    public function decide(OutletRequest $request, User $actor, array $decision): OutletRequest
+    {
+        $action = strtoupper((string) $decision['action']);
+        $reason = trim((string) ($decision['reason'] ?? '')) ?: null;
+
+        if (in_array($action, ['REJECT', 'REVISE', 'REDIRECT', 'DUPLICATE'], true) && $reason === null) {
+            throw OutletRequestRuleException::because('reason_required', 'Alasan wajib diisi.');
+        }
+
+        $stale = null;
+        $result = DB::transaction(function () use ($request, $actor, $action, $reason, $decision, &$stale): OutletRequest {
+            $request = $this->locked($request);
+
+            if ($replay = $this->replayed($request, $actor, $action, $decision['step_id'] ?? null)) {
+                return $replay;
+            }
+
+            if ($action === 'CANCEL') {
+                return $this->cancel($request, $actor, $reason);
+            }
+
+            $step = $this->stepToDecide($request, $actor, $decision['step_id'] ?? null, $action);
+
+            return match ($action) {
+                'APPROVE' => $this->approve($request, $step, $actor, $reason, $decision, $stale),
+                'REJECT' => $this->close($request, $step, $actor, $reason, Status::Rejected, ApprovalStepStatus::Rejected, 'REJECTED'),
+                'REVISE' => $this->revise($request, $step, $actor, $reason),
+                'REDIRECT' => $this->redirect($request, $step, $actor, $reason, $decision),
+                'DUPLICATE' => $this->duplicate($request, $step, $actor, $reason, $decision),
+                default => throw OutletRequestRuleException::because('invalid_action', 'Aksi tidak dikenal.'),
+            };
+        });
+
+        if ($stale !== null) {
+            throw $stale;
+        }
+
+        return $result;
+    }
+
+    /**
+     * AR's code and limit on a NOO. Only at the commercial step, by whoever may
+     * decide that step. The code must be free in the divisi, closed masters included.
+     */
+    public function setCommercialTerms(OutletRequest $request, User $actor, string $kodeOutlet, int $limit, bool $approveIfNotFinal = false): OutletRequest
+    {
+        return DB::transaction(function () use ($request, $actor, $kodeOutlet, $limit, $approveIfNotFinal): OutletRequest {
+            $request = $this->locked($request);
+            $step = $this->stepToDecide($request, $actor, null);
+
+            $this->storeCommercialTerms($request, $step, $actor, $kodeOutlet, $limit);
+
+            if ($approveIfNotFinal && ! $request->isFinalStep($step)) {
+                $this->advance($request, $step, $actor, null);
+            }
+
+            return $request->refresh();
+        });
+    }
+
+    /**
+     * The requester sends a draft, or a corrected request after "Perlu
+     * Perbaikan". Files not sent again are kept. A changed proposal is approved
+     * again from the first step; an unchanged one goes back to the step that
+     * asked for the correction.
+     */
+    public function resubmit(OutletRequest $request, User $actor, array $input, array $media = [], array $evidence = []): OutletRequest
+    {
+        if ((int) $request->requested_by_id !== (int) $actor->id) {
+            throw new ForbiddenException('Hanya pengaju yang dapat mengirim ulang pengajuan ini.');
+        }
+
+        if (! in_array($request->status, [Status::Draft, Status::Revision], true)) {
+            throw OutletRequestRuleException::because('invalid_transition', 'Pengajuan hanya dapat dikirim ulang saat Draf atau Perlu Perbaikan.');
+        }
+
+        $draft = (bool) ($input['draft'] ?? false) && $request->status === Status::Draft;
+        $current = $request->payload ?? [];
+        $registerMedia = [];
+
+        if ($request->type === Type::Noo) {
+            $proposal = [...$current, ...$this->proposal->nooCorrection($input['payload'] ?? [])];
+            $registerMedia = Arr::only($media, self::NOO_MEDIA);
+        } else {
+            $outlet = Outlet::query()->with('details')->withTrashed()->findOrFail($request->outlet_id);
+            $detail = $request->outlet_detail_id ? OutletDetail::query()->find($request->outlet_detail_id) : null;
+            $proposal = $this->proposal->normalize(
+                $request->type,
+                $outlet,
+                $detail,
+                [...Arr::except($current, Type::MEDIA_FIELDS), ...($input['payload'] ?? [])],
+                [...Arr::only($current, Type::MEDIA_FIELDS), ...$media],
+                $draft,
+            );
+            $this->assertSubmittable($actor, $request->type, $outlet, $detail, $proposal, $draft);
+        }
+
+        return DB::transaction(function () use ($request, $actor, $input, $proposal, $evidence, $draft, $current, $registerMedia): OutletRequest {
+            $request = $this->locked($request);
+            $from = $request->status;
+            $changed = $proposal != $current || $registerMedia !== [];
+
+            if ($request->type === Type::Noo) {
+                $this->correctRegister($request, $proposal, $registerMedia);
+            }
+
+            $request->fill([
+                'payload' => $proposal,
+                'reason' => $input['reason'] ?? $request->reason,
+                'evidence' => $evidence !== [] ? $evidence : $request->evidence,
+            ]);
+
+            if ($draft) {
+                $request->save();
+                $this->record($request, 'DRAFT_SAVED', $from, $from, $actor, $request->reason);
+
+                return $request->refresh();
+            }
+
+            if ($request->type !== Type::Noo) {
+                $request->fill($this->targetState($request->type, $request->outlet, $request->detail, $proposal));
+            }
+
+            $request->status = Status::Pending;
+            $request->save();
+            $this->record($request, $from === Status::Draft ? 'SUBMITTED' : 'RESUBMITTED', $from, Status::Pending, $actor, $request->reason, [
+                'previous_payload' => $current,
+                'substance_changed' => $changed,
+            ]);
+
+            if ($from === Status::Draft) {
+                $this->startRoute($request, $this->routes->stepsFor($request->type, $request->badanusaha_id, $request->divisi_id));
+            } else {
+                $this->restartRoute($request, keepApprovals: ! $changed);
+            }
+
+            return $request->refresh();
+        });
+    }
+
+    private function approve(OutletRequest $request, ApprovalRequestStep $step, User $actor, ?string $reason, array $decision, ?OutletRequestRuleException &$stale): OutletRequest
+    {
+        $commercial = $this->authority->isCommercialStep($request, $step);
+
+        if ($commercial && (filled($decision['kode_outlet'] ?? null) || isset($decision['limit']))) {
+            $this->storeCommercialTerms(
+                $request,
+                $step,
+                $actor,
+                (string) ($decision['kode_outlet'] ?? $request->payload['kode_outlet'] ?? ''),
+                (int) ($decision['limit'] ?? $request->payload['limit'] ?? 0),
+            );
+        }
+
+        if ($commercial && blank($request->payload['kode_outlet'] ?? null)) {
+            throw OutletRequestRuleException::because('code_required', 'Isi kode outlet dan limit sebelum menyetujui NOO.');
+        }
+
+        if (! $request->isFinalStep($step)) {
+            return $this->advance($request, $step, $actor, $reason);
+        }
+
+        if ($request->type !== Type::Noo && ($stale = $this->refreshIfStale($request, $actor)) !== null) {
+            return $request->refresh();
+        }
+
+        if ($request->type === Type::Noo) {
+            OutletWriter::assertCodeAvailable((int) $request->divisi_id, $request->payload['kode_outlet'] ?? null);
+        }
+
+        $result = $this->applier->apply($request, $actor);
+        $this->markStep($step, ApprovalStepStatus::Approved, $actor, $reason);
+        $request->forceFill([
+            'status' => Status::Approved,
+            'result' => $result,
+            'open_key' => null,
+            'closed_at' => now(),
+            'outlet_id' => $request->outlet_id ?? $result['outlet_id'] ?? null,
+            'outlet_detail_id' => $request->outlet_detail_id ?? $result['outlet_detail_id'] ?? null,
+        ])->save();
+        $this->record($request, 'APPROVED', Status::Pending, Status::Approved, $actor, $reason, $result);
+
+        return $request->refresh();
+    }
+
+    private function advance(OutletRequest $request, ApprovalRequestStep $step, User $actor, ?string $reason): OutletRequest
+    {
+        $this->markStep($step, ApprovalStepStatus::Approved, $actor, $reason);
+        $next = $request->allSteps()->where('revision', $request->revision)->where('position', '>', $step->position)->orderBy('position')->first();
+        $next?->forceFill(['status' => ApprovalStepStatus::Pending])->save();
+        $this->record($request, 'STEP_APPROVED', Status::Pending, Status::Pending, $actor, $reason, ['step' => $step->role_name, 'next_step' => $next?->role_name]);
+
+        return $request->refresh();
+    }
+
+    private function revise(OutletRequest $request, ApprovalRequestStep $step, User $actor, string $reason): OutletRequest
+    {
+        $this->markStep($step, ApprovalStepStatus::Revision, $actor, $reason);
+        $request->forceFill(['status' => Status::Revision])->save();
+        $this->record($request, 'REVISION_REQUESTED', Status::Pending, Status::Revision, $actor, $reason, ['step' => $step->role_name]);
+
+        return $request->refresh();
+    }
+
+    private function close(OutletRequest $request, ?ApprovalRequestStep $step, User $actor, ?string $reason, Status $to, ApprovalStepStatus $stepStatus, string $event, array $data = []): OutletRequest
+    {
+        $from = $request->status;
+
+        if ($step) {
+            $this->markStep($step, $stepStatus, $actor, $reason);
+        }
+
+        ApprovalRequestStep::query()
+            ->where('outlet_request_id', $request->id)
+            ->where('revision', $request->revision)
+            ->whereIn('status', [ApprovalStepStatus::Waiting->value, ApprovalStepStatus::Pending->value])
+            ->update(['status' => ApprovalStepStatus::Cancelled->value]);
+        $request->forceFill(['status' => $to, 'open_key' => null, 'closed_at' => now()])->save();
+        $this->record($request, $event, $from, $to, $actor, $reason, $data ?: null);
+
+        if ($request->type === Type::Noo && $to === Status::Rejected) {
+            Register::withoutEvents(fn () => $request->register->forceFill([
+                'status' => 'REJECTED',
+                'keterangan' => $reason,
+                'rejected_by_id' => $actor->id,
+                'rejected_at' => now(),
+            ])->save());
+        }
+
+        return $request->refresh();
+    }
+
+    /** Withdrawn by the requester. A withdrawn NOO goes back to a LEAD on the same register. */
+    private function cancel(OutletRequest $request, User $actor, ?string $reason): OutletRequest
+    {
+        if ((int) $request->requested_by_id !== (int) $actor->id) {
+            throw new ForbiddenException('Hanya pengaju yang dapat membatalkan pengajuan ini.');
+        }
+
+        if (! $request->status->isOpen()) {
+            throw OutletRequestRuleException::because('invalid_transition', 'Pengajuan sudah selesai dan tidak dapat dibatalkan.');
+        }
+
+        $request = $this->close($request, null, $actor, $reason, Status::Cancelled, ApprovalStepStatus::Cancelled, 'CANCELLED');
+
+        if ($request->type === Type::Noo && $request->register && $request->register->status !== 'APPROVED') {
+            Register::withoutEvents(fn () => $request->register->forceFill(['type' => 'LEAD', 'status' => 'PENDING'])->save());
+        }
+
+        return $request;
+    }
+
+    /**
+     * AR found the customer: the NOO closes as REDIRECTED and a request of the
+     * right type on that master starts its own route. Earlier approvals stay
+     * on the NOO; none of them carries over to the new type.
+     */
+    private function redirect(OutletRequest $request, ApprovalRequestStep $step, User $actor, string $reason, array $decision): OutletRequest
+    {
+        $this->assertNoo($request);
+        $type = Type::tryFrom((string) ($decision['type'] ?? ''));
+
+        if (! in_array($type, Type::redirectTargets(), true)) {
+            throw OutletRequestRuleException::because('invalid_redirect_type', 'Pilih jenis tindakan pengganti yang valid.', [
+                'allowed_types' => array_map(fn (Type $allowed) => $allowed->value, Type::redirectTargets()),
+            ]);
+        }
+
+        [$outlet, $detail] = $this->matchedTarget($request, $actor, $decision, $type->targetsDetail());
+        $register = $request->register;
+        $fromRegister = $this->payloadFromRegister($type, $register, $detail);
+
+        // AR may adjust fields (a PER_DETAIL point's limit, a corrected address);
+        // the rest comes from the register. Files only ever come from the register.
+        $proposal = $this->proposal->normalize(
+            $type,
+            $outlet,
+            $detail,
+            [...Arr::except($fromRegister, Type::MEDIA_FIELDS), ...Arr::except($decision['payload'] ?? [], Type::MEDIA_FIELDS)],
+            Arr::only($fromRegister, Type::MEDIA_FIELDS),
+            false,
+        );
+        $this->proposal->assertTargetAllows($type, $outlet, $detail, $proposal);
+
+        if (! $this->authority->covers($actor, $this->authority->scopesOf($type, $outlet, $detail, $proposal))) {
+            throw new ForbiddenException('Tindakan pengganti menyentuh titik atau wilayah di luar akses Anda.');
+        }
+
+        $replacement = OutletRequest::query()->create([
+            'type' => $type,
+            'status' => Status::Pending,
+            'requested_by_id' => $request->requested_by_id,
+            'client_request_id' => (string) Str::uuid(),
+            'register_id' => $request->register_id,
+            'outlet_id' => $outlet->id,
+            'outlet_detail_id' => $detail?->id,
+            'parent_request_id' => $request->id,
+            'reason' => $reason,
+            'payload' => $proposal,
+            'evidence' => $request->evidence,
+            ...$this->targetState($type, $outlet, $detail, $proposal),
+            ...$this->listingScope($type, $outlet, $detail, $proposal),
+        ]);
+        $this->record($replacement, 'SUBMITTED', null, Status::Pending, $actor, $reason, ['redirected_from' => $request->id]);
+        $this->startRoute($replacement, $this->routes->stepsFor($type, $outlet->badanusaha_id, $outlet->divisi_id));
+
+        $this->matchRegister($register, $outlet, 'REDIRECTED');
+        $request->forceFill([
+            'outlet_id' => $outlet->id,
+            'result' => ['outlet_id' => $outlet->id, 'replacement_request_id' => $replacement->id, 'new_customer' => false],
+        ])->save();
+
+        return $this->close($request, $step, $actor, $reason, Status::Redirected, ApprovalStepStatus::Redirected, 'REDIRECTED', [
+            'outlet_id' => $outlet->id,
+            'type' => $type->value,
+            'replacement_request_id' => $replacement->id,
+        ]);
+    }
+
+    /** The point already exists with correct data: link it, create nothing. */
+    private function duplicate(OutletRequest $request, ApprovalRequestStep $step, User $actor, string $reason, array $decision): OutletRequest
+    {
+        $this->assertNoo($request);
+        [$outlet, $detail] = $this->matchedTarget($request, $actor, $decision, detailRequired: true);
+
+        $this->matchRegister($request->register, $outlet, 'DUPLICATE');
+        $request->forceFill([
+            'outlet_id' => $outlet->id,
+            'outlet_detail_id' => $detail->id,
+            'result' => ['outlet_id' => $outlet->id, 'outlet_detail_id' => $detail->id, 'new_customer' => false],
+        ])->save();
+
+        return $this->close($request, $step, $actor, $reason, Status::Duplicate, ApprovalStepStatus::Duplicate, 'DUPLICATE', [
+            'outlet_id' => $outlet->id,
+            'outlet_detail_id' => $detail->id,
+        ]);
+    }
+
+    private function storeCommercialTerms(OutletRequest $request, ApprovalRequestStep $step, User $actor, string $kodeOutlet, int $limit): void
+    {
+        if (! $this->authority->isCommercialStep($request, $step)) {
+            throw OutletRequestRuleException::because('not_commercial_step', 'Kode dan limit diisi pada tahap konfirmasi NOO.');
+        }
+
+        $kodeOutlet = trim($kodeOutlet);
+
+        if ($kodeOutlet === '' || preg_match('/\s/', $kodeOutlet) || $limit < 0) {
+            throw OutletRequestRuleException::because('invalid_terms', 'Kode outlet wajib diisi tanpa spasi dan limit minimal 0.');
+        }
+
+        OutletWriter::assertCodeAvailable((int) $request->divisi_id, $kodeOutlet);
+
+        $request->forceFill(['payload' => [...$request->payload ?? [], 'kode_outlet' => $kodeOutlet, 'limit' => $limit]])->save();
+        Register::withoutEvents(fn () => $request->register->forceFill([
+            'kode_outlet' => $kodeOutlet,
+            'limit' => $limit,
+            'status' => 'CONFIRMED',
+            'confirmed_by_id' => $actor->id,
+            'confirmed_at' => now(),
+        ])->save());
+        $this->record($request, 'TERMS_SET', $request->status, $request->status, $actor, null, ['kode_outlet' => $kodeOutlet, 'limit' => $limit, 'step' => $step->role_name]);
+    }
+
+    /**
+     * Final approval writes only onto the data the approver reviewed. When a
+     * target changed since, the request takes the new data as its "before",
+     * stays on the same step, and the approver is asked to look again.
+     */
+    private function refreshIfStale(OutletRequest $request, User $actor): ?OutletRequestRuleException
+    {
+        $outlet = Outlet::withTrashed()->with('details')->whereKey($request->outlet_id)->lockForUpdate()->firstOrFail();
+        $detail = $request->outlet_detail_id ? OutletDetail::query()->whereKey($request->outlet_detail_id)->lockForUpdate()->first() : null;
+        OutletDetail::query()->where('outlet_id', $outlet->id)->lockForUpdate()->get();
+
+        $current = $this->targetState($request->type, $outlet, $detail, $request->payload ?? []);
+
+        if ($current['target_versions'] == ($request->target_versions ?? [])) {
+            $request->setRelation('outlet', $outlet)->setRelation('detail', $detail);
+            $this->proposal->assertTargetAllows($request->type, $outlet, $detail, $request->payload ?? []);
+
+            return null;
+        }
+
+        $previous = $request->before;
+        $request->forceFill($current)->save();
+        $this->record($request, 'STALE_REFRESHED', Status::Pending, Status::Pending, $actor, null, ['previous_before' => $previous]);
+
+        return OutletRequestRuleException::because(
+            'stale_target',
+            'Data outlet berubah sejak pengajuan dibuat. Periksa data terbaru, lalu putuskan lagi.',
+            ['outlet_request_id' => $request->id],
+            409,
+        );
+    }
+
+    private function startRoute(OutletRequest $request, array $steps): void
+    {
+        foreach (array_values($steps) as $index => $step) {
+            $request->allSteps()->create([
+                'revision' => $request->revision,
+                'position' => $index + 1,
+                'role_id' => $step['role_id'],
+                'role_name' => $step['role_name'],
+                'permission' => $step['permission'],
+                'status' => $index === 0 ? ApprovalStepStatus::Pending : ApprovalStepStatus::Waiting,
+            ]);
+        }
+
+        $request->forceFill(['submitted_at' => now()])->save();
+    }
+
+    /** A new revision of the same route copy; approvals before the revising step are kept when nothing changed. */
+    private function restartRoute(OutletRequest $request, bool $keepApprovals): void
+    {
+        $previous = $request->allSteps()->where('revision', $request->revision)->orderBy('position')->get();
+        $revisingPosition = $previous->firstWhere('status', ApprovalStepStatus::Revision)?->position ?? 1;
+        $request->forceFill(['revision' => $request->revision + 1])->save();
+
+        foreach ($previous as $step) {
+            $carried = $keepApprovals && $step->position < $revisingPosition && $step->status === ApprovalStepStatus::Approved;
+            $active = $keepApprovals ? $step->position === $revisingPosition : $step->position === 1;
+
+            $request->allSteps()->create([
+                ...$step->only(['position', 'role_id', 'role_name', 'permission']),
+                'revision' => $request->revision,
+                'status' => match (true) {
+                    $carried => ApprovalStepStatus::Approved,
+                    $active => ApprovalStepStatus::Pending,
+                    default => ApprovalStepStatus::Waiting,
+                },
+                'actor_id' => $carried ? $step->actor_id : null,
+                'actor_name' => $carried ? $step->actor_name : null,
+                'decided_at' => $carried ? $step->decided_at : null,
+            ]);
+        }
+    }
+
+    private function stepToDecide(OutletRequest $request, User $actor, ?int $stepId, string $action = 'APPROVE'): ApprovalRequestStep
+    {
+        if ($request->status !== Status::Pending) {
+            throw OutletRequestRuleException::because('invalid_transition', 'Pengajuan tidak sedang menunggu persetujuan.', ['status' => $request->status->value]);
+        }
+
+        $active = $request->activeStep()
+            ?? throw OutletRequestRuleException::because('invalid_transition', 'Pengajuan tidak memiliki tahap aktif.');
+
+        if ($stepId !== null && (int) $stepId !== (int) $active->id) {
+            throw OutletRequestRuleException::because('step_changed', 'Tahap pengajuan sudah berubah. Muat ulang pengajuan.', ['active_step_id' => $active->id], 409);
+        }
+
+        if ((int) $request->requested_by_id === (int) $actor->id) {
+            throw new ForbiddenException('Pengaju tidak dapat memutuskan pengajuannya sendiri.');
+        }
+
+        if ($this->authority->decidableStep($actor, $request, $action) === null) {
+            throw new ForbiddenException('Anda tidak berwenang memutuskan tahap '.$active->role_name.' untuk pengajuan ini.');
+        }
+
+        return $active;
+    }
+
+    /** The same decision sent again returns the result it already produced. */
+    private function replayed(OutletRequest $request, User $actor, string $action, ?int $stepId): ?OutletRequest
+    {
+        $terminal = [
+            'APPROVE' => Status::Approved, 'REJECT' => Status::Rejected, 'CANCEL' => Status::Cancelled,
+            'REDIRECT' => Status::Redirected, 'DUPLICATE' => Status::Duplicate, 'REVISE' => Status::Revision,
+        ];
+
+        if ($request->status === ($terminal[$action] ?? null)) {
+            return $request;
+        }
+
+        if ($action === 'APPROVE' && $stepId !== null) {
+            $step = $request->allSteps->firstWhere('id', $stepId);
+
+            if ($step && $step->status === ApprovalStepStatus::Approved && (int) $step->actor_id === (int) $actor->id) {
+                return $request;
+            }
+        }
+
+        return null;
+    }
+
+    private function assertSubmittable(User $actor, Type $type, Outlet $outlet, ?OutletDetail $detail, array $proposal, bool $draft): void
+    {
+        if (! $this->authority->canSubmit($actor, $type, $outlet, $detail, $proposal, $draft)) {
+            throw new ForbiddenException($type->targetsWholeOutlet()
+                ? 'Tindakan seluruh outlet memerlukan akses ke semua titik outlet ini.'
+                : 'Anda tidak memiliki akses untuk mengajukan perubahan pada titik atau wilayah ini.');
+        }
+
+        if (! $draft) {
+            $this->proposal->assertTargetAllows($type, $outlet, $detail, $proposal);
+        }
+    }
+
+    /** @return array{0: Outlet, 1: OutletDetail|null} */
+    private function matchedTarget(OutletRequest $request, User $actor, array $decision, bool $detailRequired): array
+    {
+        $outlet = Outlet::query()->with('details')->visibleTo($actor)->find($decision['outlet_id'] ?? 0)
+            ?? throw new ResourceNotFoundException('Master outlet tidak ditemukan dalam akses Anda');
+
+        if ((int) $outlet->divisi_id !== (int) $request->divisi_id) {
+            throw OutletRequestRuleException::because('different_division', 'Pencocokan hanya dengan master di badan usaha dan divisi yang sama.');
+        }
+
+        $detail = $detailRequired || filled($decision['outlet_detail_id'] ?? null)
+            ? $this->detailOf($outlet, $decision['outlet_detail_id'] ?? null)
+            : null;
+
+        if ($detail && ! $this->authority->covers($actor, [OutletRequestAuthority::scopeOf($detail)])) {
+            throw new ForbiddenException('Titik tersebut di luar akses Anda.');
+        }
+
+        return [$outlet, $detail];
+    }
+
+    private function payloadFromRegister(Type $type, Register $register, ?OutletDetail $detail): array
+    {
+        $point = [
+            'alamat_outlet' => $register->alamat_outlet,
+            'distric' => $register->distric,
+            'latlong' => $register->latlong,
+            'region_id' => $register->region_id,
+            'cluster_id' => $register->cluster_id,
+            ...array_filter($register->only(Type::MEDIA_FIELDS), fn ($path) => filled($path) && $path !== '-'),
+        ];
+
+        return match ($type) {
+            Type::AddDetail => ['name' => $register->nama_outlet, ...$point],
+            Type::MoveDetail, Type::UpdateDetail => $point,
+            Type::ReopenOutlet => ['detail_ids' => array_filter([$detail?->id])],
+            Type::UpdateProfile => $register->only(Type::PROFILE_FIELDS),
+            default => [],
+        };
+    }
+
+    private function matchRegister(Register $register, Outlet $outlet, string $result): void
+    {
+        Register::withoutEvents(fn () => $register->forceFill(['matched_outlet_id' => $outlet->id, 'match_result' => $result])->save());
+        $this->plans->convertRegisterPlans($register, $outlet);
+    }
+
+    /** A NOO's data and files live on its register; a correction updates them there. */
+    private function correctRegister(OutletRequest $request, array $proposal, array $media): void
+    {
+        Register::withoutEvents(fn () => $request->register->forceFill([
+            ...Arr::only($proposal, self::NOO_FIELDS),
+            ...$media,
+        ])->save());
+    }
+
+    /**
+     * "before" and the versions of every row the approval will write.
+     *
+     * @return array{before: array, target_versions: array}
+     */
+    private function targetState(Type $type, ?Outlet $outlet, ?OutletDetail $detail, array $proposal): array
+    {
+        $identity = $outlet ? [
+            'kode_outlet' => $outlet->kode_outlet,
+            'nama_outlet' => $outlet->nama_outlet,
+            'operational_status' => $outlet->operational_status?->value,
+            'limit_mode' => $outlet->limit_mode?->value,
+        ] : [];
+
+        $details = match (true) {
+            $type->targetsWholeOutlet() && $type !== Type::UpdateProfile => $outlet->details,
+            $detail !== null => collect([$detail]),
+            default => collect(),
+        };
+
+        $before = match (true) {
+            $detail !== null => [...$identity, 'detail' => ['id' => $detail->id, ...$detail->archiveSnapshot()]],
+            $type === Type::UpdateProfile => [...$identity, ...$outlet->only(Type::PROFILE_FIELDS)],
+            $type === Type::UpdateLimit => [...$identity, 'limit' => $outlet->limit, 'details' => $outlet->details->map->only(['id', 'name', 'limit'])->all()],
+            $type->targetsWholeOutlet() => [...$identity, 'details' => $outlet->details->map(fn (OutletDetail $point) => [
+                'id' => $point->id, 'name' => $point->name, 'operational_status' => $point->operational_status?->value,
+            ])->all()],
+            default => $identity,
+        };
+
+        return [
+            'before' => $before,
+            'target_versions' => [
+                'outlet' => $outlet?->version,
+                'details' => $details->mapWithKeys(fn (OutletDetail $point) => [(string) $point->id => $point->version])->all(),
+            ],
+        ];
+    }
+
+    /** Organisation the request is listed under: its point, the proposed point, or the customer's first point. */
+    private function listingScope(Type $type, Outlet $outlet, ?OutletDetail $detail, array $proposal): array
+    {
+        $point = $detail ?? $outlet->details->first();
+
+        return [
+            'badanusaha_id' => $outlet->badanusaha_id,
+            'divisi_id' => $outlet->divisi_id,
+            'region_id' => $type === Type::AddDetail ? ($proposal['region_id'] ?? null) : $point?->region_id,
+            'cluster_id' => $type === Type::AddDetail ? ($proposal['cluster_id'] ?? null) : $point?->cluster_id,
+        ];
+    }
+
+    private function detailOf(Outlet $outlet, mixed $detailId): OutletDetail
+    {
+        return $outlet->details->firstWhere('id', (int) $detailId)
+            ?? throw OutletRequestRuleException::because('detail_required', 'Pilih titik milik outlet ini.');
+    }
+
+    private function sourceRequest(User $actor, Type $type, Outlet $outlet, mixed $sourceId): ?OutletRequest
+    {
+        if (blank($sourceId)) {
+            return null;
+        }
+
+        $source = OutletRequest::query()->find($sourceId);
+
+        if (! $source
+            || (int) $source->requested_by_id !== (int) $actor->id
+            || ! in_array($source->status, [Status::Rejected, Status::Cancelled], true)
+            || $source->type !== $type
+            || (int) $source->outlet_id !== (int) $outlet->id) {
+            throw OutletRequestRuleException::because('invalid_source', 'Pengajuan asal tidak dapat diajukan ulang.');
+        }
+
+        return $source;
+    }
+
+    private function observationFor(Outlet $outlet, mixed $observationId): ?OutletObservation
+    {
+        if (blank($observationId)) {
+            return null;
+        }
+
+        return OutletObservation::query()->where('outlet_id', $outlet->id)->find($observationId)
+            ?? throw OutletRequestRuleException::because('invalid_observation', 'Catatan kunjungan tidak ditemukan pada outlet ini.');
+    }
+
+    private function retried(User $actor, string $clientRequestId): ?OutletRequest
+    {
+        return OutletRequest::query()
+            ->where('requested_by_id', $actor->id)
+            ->where('client_request_id', $clientRequestId)
+            ->first();
+    }
+
+    private function assertNoo(OutletRequest $request): void
+    {
+        if ($request->type !== Type::Noo) {
+            throw OutletRequestRuleException::because('invalid_transition', 'Hanya NOO yang dapat dialihkan atau ditandai duplikat.');
+        }
+    }
+
+    private function locked(OutletRequest $request): OutletRequest
+    {
+        return OutletRequest::query()->with('allSteps')->whereKey($request->id)->lockForUpdate()->firstOrFail();
+    }
+
+    private function markStep(ApprovalRequestStep $step, ApprovalStepStatus $status, User $actor, ?string $reason): void
+    {
+        $step->forceFill([
+            'status' => $status,
+            'actor_id' => $actor->id,
+            'actor_name' => $actor->nama_lengkap,
+            'reason' => $reason,
+            'decided_at' => now(),
+        ])->save();
+    }
+
+    private function record(OutletRequest $request, string $event, ?Status $from, ?Status $to, ?User $actor, ?string $reason, ?array $data = null): void
+    {
+        $request->events()->create([
+            'event' => $event,
+            'from_status' => $from?->value,
+            'to_status' => $to?->value,
+            'actor_id' => $actor?->id,
+            'actor_name' => $actor?->nama_lengkap,
+            'reason' => $reason,
+            'data' => $data,
+            'created_at' => now(),
+        ]);
+    }
+}

@@ -26,6 +26,7 @@ class PlanVisitObserver
         }
 
         $plan->assertPlacementAllowed(checkVisits: true);
+        $plan->assertTargetVisitable();
 
         $this->assertUniquePeriodKey($plan);
     }
@@ -58,6 +59,10 @@ class PlanVisitObserver
         // lands in a week (moved, re-targeted, re-assigned or restored).
         if ($restoring || $plan->isDirty(self::PERIOD_KEY)) {
             $plan->assertPlacementAllowed(checkVisits: $restoring || $changesWeek);
+        }
+
+        if ($restoring || $plan->isDirty(['user_id', 'visitable_type', 'visitable_id'])) {
+            $plan->assertTargetVisitable();
         }
 
         if ($plan->isDirty(self::PERIOD_KEY)) {

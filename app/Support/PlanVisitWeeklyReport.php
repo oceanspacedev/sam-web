@@ -25,6 +25,8 @@ use Illuminate\Support\Facades\DB;
  */
 class PlanVisitWeeklyReport
 {
+    private const NO_COVERAGE = ['total_activities' => 0, 'unique_outlets' => 0];
+
     /**
      * Report of one sales user: summary, visits per day and planned dealers not yet visited.
      *
@@ -50,12 +52,15 @@ class PlanVisitWeeklyReport
                 'username' => $sales->username,
                 'nama_lengkap' => $sales->nama_lengkap,
             ],
-            'summary' => self::metrics(
-                (int) ($counts->total_plan ?? 0),
-                (int) ($counts->plan_tervisit ?? 0),
-                (int) ($counts->extracall ?? 0),
-                $settings,
-            ),
+            'summary' => [
+                ...self::metrics(
+                    (int) ($counts->total_plan ?? 0),
+                    (int) ($counts->plan_tervisit ?? 0),
+                    (int) ($counts->extracall ?? 0),
+                    $settings,
+                ),
+                ...$this->coverage($this->range($week), $userIds, $settings)->get($sales->id, self::NO_COVERAGE),
+            ],
             'kunjungan_per_hari' => $days,
             'total_kunjungan' => array_sum(array_column($days, 'total')),
             'plan_belum_tervisit' => $this->unvisitedPlans($sales, $week, $settings),
@@ -95,9 +100,11 @@ class PlanVisitWeeklyReport
 
         $counts = collect();
         $perDay = collect();
+        $coverage = collect();
         foreach ($groups as [$settings, $userIds]) {
             $counts = $counts->union($this->countsPerUser($week, $userIds, $settings));
             $perDay = $perDay->union($this->visitsPerDay($week, $userIds, $settings));
+            $coverage = $coverage->union($this->coverage($this->range($week), $userIds, $settings));
         }
 
         $settingsOf = fn (int $id): PlanVisitSettings => $settingsByUser[$id] ?? $groups[0][0] ?? $resolver->planVisitSettingsGlobal();
@@ -114,7 +121,7 @@ class PlanVisitWeeklyReport
 
         $rows = $counts
             ->filter(fn (object $count, int|string $id): bool => $users->has($id))
-            ->map(function (object $count, int|string $id) use ($users, $perDay, $days, $settingsOf): array {
+            ->map(function (object $count, int|string $id) use ($users, $perDay, $days, $settingsOf, $coverage): array {
                 /** @var User $user */
                 $user = $users->get($id);
                 $visits = $perDay->get($id, []);
@@ -140,6 +147,7 @@ class PlanVisitWeeklyReport
                         ->all(),
                     // Status and porsi colour follow this sales' own thresholds.
                     ...self::metrics((int) $count->total_plan, (int) $count->plan_tervisit, (int) $count->extracall, $settingsOf((int) $id)),
+                    ...$coverage->get((int) $id, self::NO_COVERAGE),
                     'kunjungan_per_hari' => $perDayByKey,
                 ];
             })
@@ -159,6 +167,9 @@ class PlanVisitWeeklyReport
                     // The summary status and porsi colour are the viewer's rules.
                     $viewerSettings,
                 ),
+                // Coverage counts a customer once for the whole team, however many visited it.
+                'total_activities' => (int) $rows->sum('total_activities'),
+                'unique_outlets' => $this->uniqueOutlets($this->range($week), $scope),
             ],
             'rows' => $rows->all(),
         ];
@@ -196,6 +207,7 @@ class PlanVisitWeeklyReport
                     'total_plan' => 0,
                     'plan_tervisit' => 0,
                     'extracall' => 0,
+                    'total_activities' => 0,
                     'kunjungan_per_hari' => array_fill_keys(array_keys($row['kunjungan_per_hari']), 0),
                     'per_minggu' => array_fill(0, count($weekReports), null),
                 ];
@@ -207,6 +219,7 @@ class PlanVisitWeeklyReport
                 $merged[$id]['total_plan'] += (int) $row['total_plan'];
                 $merged[$id]['plan_tervisit'] += (int) $row['plan_tervisit'];
                 $merged[$id]['extracall'] += (int) $row['extracall'];
+                $merged[$id]['total_activities'] += (int) $row['total_activities'];
 
                 foreach ($row['kunjungan_per_hari'] as $day => $count) {
                     $merged[$id]['kunjungan_per_hari'][$day] = ($merged[$id]['kunjungan_per_hari'][$day] ?? 0) + (int) $count;
@@ -226,11 +239,15 @@ class PlanVisitWeeklyReport
 
         // Status and porsi colour of the summed numbers, by each sales' own rules.
         $settingsOf = $this->settingsLookup(array_keys($merged));
+        // A customer visited in several weeks is one customer reached in the period.
+        $range = [$period->first()->start()->toDateString(), $period->last()->endExclusive()->toDateString()];
+        $reached = $this->uniqueOutletsPerUser($range, array_keys($merged));
 
         $rows = collect($merged)
             ->map(fn (array $row, int $id): array => [
                 ...$row,
                 ...self::metrics($row['total_plan'], $row['plan_tervisit'], $row['extracall'], $settingsOf($id)),
+                'unique_outlets' => (int) ($reached[$id] ?? 0),
                 'kunjungan_per_hari' => $row['kunjungan_per_hari'],
                 'per_minggu' => $row['per_minggu'],
             ])
@@ -251,6 +268,8 @@ class PlanVisitWeeklyReport
                     (int) $rows->sum('extracall'),
                     $this->settings()->planVisitSettingsForUser($viewer),
                 ),
+                'total_activities' => (int) $rows->sum('total_activities'),
+                'unique_outlets' => $this->uniqueOutlets($range, $this->scopedUserIds($viewer, $clusterId, null, $onlyUserIds)),
             ],
             'rows' => $rows->all(),
             'weeks' => $weekReports,
@@ -386,11 +405,11 @@ class PlanVisitWeeklyReport
      */
     private function countsPerUser(PlanVisitReportWeek $week, array|EloquentBuilder $userIds, PlanVisitSettings $settings): Collection
     {
-        $plans = $this->plansInWeek($week, $userIds, $settings)
-            ->selectRaw('user_id, visitable_type, visitable_id, 1 as planned, 0 as planned_visit, 0 as extracall');
+        $plans = $this->asDealer($this->plansInWeek($week, $userIds, $settings), 'plan_visits')
+            ->selectRaw('1 as planned, 0 as planned_visit, 0 as extracall');
 
-        $visits = $this->visitsInWeek($week, $userIds, $settings)
-            ->selectRaw('user_id, visitable_type, visitable_id, 0 as planned, CASE WHEN tipe_visit = ? THEN 1 ELSE 0 END as planned_visit, CASE WHEN tipe_visit = ? THEN 1 ELSE 0 END as extracall', ['PLANNED', 'EXTRACALL']);
+        $visits = $this->asDealer($this->visitsInWeek($week, $userIds, $settings), 'visits')
+            ->selectRaw('0 as planned, CASE WHEN visits.tipe_visit = ? THEN 1 ELSE 0 END as planned_visit, CASE WHEN visits.tipe_visit = ? THEN 1 ELSE 0 END as extracall', ['PLANNED', 'EXTRACALL']);
 
         $dealers = DB::query()
             ->fromSub($plans->unionAll($visits), 'activity')
@@ -494,6 +513,8 @@ class PlanVisitWeeklyReport
 
         $query = DB::table('plan_visits')
             ->whereNull('plan_visits.deleted_at')
+            // A prospect plan merged into its master's week is not a second target.
+            ->whereNull('plan_visits.merged_at')
             ->where('plan_visits.period_start', '>=', $start)
             ->where('plan_visits.period_start', '<', $end)
             ->whereIn('plan_visits.user_id', $userIds);
@@ -513,15 +534,7 @@ class PlanVisitWeeklyReport
      */
     private function visitsInWeek(PlanVisitReportWeek $week, array|EloquentBuilder $userIds, PlanVisitSettings $settings): Builder
     {
-        [$start, $end] = $this->range($week);
-
-        $query = DB::table('visits')
-            ->whereNull('visits.deleted_at')
-            ->where('visits.tanggal_visit', '>=', $start)
-            ->where('visits.tanggal_visit', '<', $end)
-            ->whereIn('visits.user_id', $userIds);
-
-        return $this->onlyCountedTargets($query, 'visits', $settings);
+        return $this->onlyCountedTargets($this->visitsBetween($this->range($week), $userIds), 'visits', $settings);
     }
 
     /** LEAD/NOO count as dealers unless the sales' System Settings leave them out. */
@@ -532,6 +545,90 @@ class PlanVisitWeeklyReport
         }
 
         return $query->where("{$table}.visitable_type", Outlet::class);
+    }
+
+    /**
+     * Selects the dealer a plan or visit counts for: a prospect linked to a
+     * master (converted, redirected or matched) counts as that master, so its
+     * plan or visit and the master's in one week are one dealer.
+     */
+    private function asDealer(Builder $query, string $table): Builder
+    {
+        $links = DB::table('registers')
+            ->leftJoin('outlets', 'outlets.register_id', '=', 'registers.id')
+            ->selectRaw('registers.id as register_id, MIN(COALESCE(registers.matched_outlet_id, outlets.id)) as outlet_id')
+            ->groupBy('registers.id')
+            ->havingRaw('MIN(COALESCE(registers.matched_outlet_id, outlets.id)) IS NOT NULL');
+
+        return $query
+            ->leftJoinSub($links, 'dealer_links', fn ($join) => $join
+                ->on('dealer_links.register_id', '=', "{$table}.visitable_id")
+                ->where("{$table}.visitable_type", '=', Register::class))
+            ->selectRaw(
+                "{$table}.user_id as user_id, CASE WHEN dealer_links.outlet_id IS NULL THEN {$table}.visitable_type ELSE ? END as visitable_type, COALESCE(dealer_links.outlet_id, {$table}.visitable_id) as visitable_id",
+                [Outlet::class],
+            );
+    }
+
+    /**
+     * Activities (valid visits) and customers reached (distinct masters
+     * actually visited) per sales, apart from plan numbers.
+     *
+     * @param  array{0: string, 1: string}  $range
+     * @param  array<int>|EloquentBuilder  $userIds
+     * @return Collection<int, array{total_activities: int, unique_outlets: int}>
+     */
+    private function coverage(array $range, array|EloquentBuilder $userIds, PlanVisitSettings $settings): Collection
+    {
+        return $this->onlyCountedTargets($this->visitsBetween($range, $userIds), 'visits', $settings)
+            ->selectRaw('visits.user_id as user_id, COUNT(*) as total_activities, COUNT(DISTINCT CASE WHEN visits.visitable_type = ? THEN visits.visitable_id END) as unique_outlets', [Outlet::class])
+            ->groupBy('visits.user_id')
+            ->get()
+            ->mapWithKeys(fn (object $row): array => [(int) $row->user_id => [
+                'total_activities' => (int) $row->total_activities,
+                'unique_outlets' => (int) $row->unique_outlets,
+            ]]);
+    }
+
+    /**
+     * @param  array{0: string, 1: string}  $range
+     * @param  array<int>|EloquentBuilder  $userIds
+     */
+    private function uniqueOutlets(array $range, array|EloquentBuilder $userIds): int
+    {
+        return (int) $this->visitsBetween($range, $userIds)
+            ->where('visits.visitable_type', Outlet::class)
+            ->distinct()
+            ->count('visits.visitable_id');
+    }
+
+    /**
+     * @param  array{0: string, 1: string}  $range
+     * @param  array<int>  $userIds
+     * @return array<int, int>
+     */
+    private function uniqueOutletsPerUser(array $range, array $userIds): array
+    {
+        return $this->visitsBetween($range, $userIds)
+            ->where('visits.visitable_type', Outlet::class)
+            ->selectRaw('visits.user_id as user_id, COUNT(DISTINCT visits.visitable_id) as reached')
+            ->groupBy('visits.user_id')
+            ->pluck('reached', 'user_id')
+            ->map(fn ($reached): int => (int) $reached)
+            ->all();
+    }
+
+    /**
+     * @param  array{0: string, 1: string}  $range  start inclusive, end exclusive
+     * @param  array<int>|EloquentBuilder  $userIds
+     */
+    private function visitsBetween(array $range, array|EloquentBuilder $userIds): Builder
+    {
+        return DB::table('visits')
+            ->whereNull('visits.deleted_at')
+            ->where('visits.tanggal_visit', '>=', $range[0])
+            ->where('visits.tanggal_visit', '<', $range[1])
+            ->whereIn('visits.user_id', $userIds);
     }
 
     private function settings(): SystemSettingResolver

@@ -58,7 +58,21 @@ class PlanVisit extends Model
             'period_start' => 'date',
             'period_end' => 'date',
             'realized_at' => 'datetime',
+            'review_flagged_at' => 'datetime',
+            'merged_at' => 'datetime',
         ];
+    }
+
+    /** The master plan a converted prospect plan was merged into, if the week had one. */
+    public function mergedInto(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'merged_into_plan_id')->withTrashed();
+    }
+
+    /** Plans that count as their own target: not merged into another. */
+    public function scopeNotMerged(Builder $query): Builder
+    {
+        return $query->whereNull($query->qualifyColumn('merged_at'));
     }
 
     public function user(): BelongsTo
@@ -224,6 +238,24 @@ class PlanVisit extends Model
         $this->restore();
 
         return $this;
+    }
+
+    /**
+     * A plan stays on the master, and only for a master that can be visited:
+     * the outlet is active and has an active point. Plans whose sales lose
+     * every accessible point are flagged for review instead (PlanFollowUp).
+     */
+    public function assertTargetVisitable(): void
+    {
+        if ($this->trashed() || $this->visitable_type !== Outlet::class || ! $this->visitable_id) {
+            return;
+        }
+
+        $outlet = Outlet::query()->find($this->visitable_id);
+
+        if ($outlet && (! $outlet->isOperational() || ! $outlet->details()->active()->exists())) {
+            throw PlanVisitRuleException::noVisitablePoint($this);
+        }
     }
 
     public function assertPlacementAllowed(bool $checkVisits = true): void

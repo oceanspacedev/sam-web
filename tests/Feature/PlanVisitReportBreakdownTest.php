@@ -19,9 +19,6 @@ use Tests\Concerns\BuildsOutletLifecycle;
 
 uses(BuildsOutletLifecycle::class);
 
-/*
- * Report week: ISO week 52 of 2026, Monday 21 to Sunday 27 December.
- */
 beforeEach(function (): void {
     Storage::fake('public');
     Storage::fake('s3');
@@ -59,7 +56,6 @@ function breakdownVisit(User $user, string $type, int $id, string $date, ?int $p
     ]));
 }
 
-/** A closed request written as stored, without running the engine. */
 function breakdownRequest(User $requester, string $type, string $status, string $closedAt, array $result = []): int
 {
     return DB::table('outlet_requests')->insertGetId([
@@ -99,7 +95,6 @@ test('only a NOO that made a new customer is a new outlet; a redirected NOO coun
     $mine = fn () => $this->actingAs($this->sales, 'sanctum')->getJson('/api/planvisit/report?week=52&year=2026')->assertOk()->json('data.summary');
     $team = fn () => $this->actingAs($this->supervisor, 'sanctum')->getJson('/api/planvisit/report/team?week=52&year=2026')->assertOk()->json('data');
 
-    // Pending replacement: nothing added yet, and no visit or plan in the week.
     expect(breakdownOf($mine()))->toBe(['unique_prospects' => 0, 'new_outlets' => 1, 'added_details' => 0, 'active_details' => 0]);
 
     $decide($replacement, ['action' => 'APPROVE']);
@@ -123,7 +118,6 @@ test('approvals count by the requester in scope and the moment of final approval
         breakdownRequest($this->sales, 'NOO', 'APPROVED', $outside, ['new_customer' => true]);
         breakdownRequest($this->sales, 'ADD_DETAIL', 'APPROVED', $outside);
     }
-    // Neither a pending, rejected, duplicate or redirected request nor another type is growth.
     foreach (['PENDING', 'REJECTED', 'DUPLICATE', 'REDIRECTED', 'CANCELLED'] as $status) {
         breakdownRequest($this->sales, 'ADD_DETAIL', $status, '2026-12-22 10:00:00');
         breakdownRequest($this->sales, 'NOO', $status, '2026-12-22 10:00:00', ['new_customer' => false]);
@@ -169,7 +163,6 @@ test('prospects are registers visited in the period that are still no customer',
     expect($this->report->forUser($this->sales, $this->week)['summary']['unique_prospects'])->toBe(2)
         ->and($this->report->forTeam($this->supervisor, $this->week)['summary']['unique_prospects'])->toBe(2);
 
-    // A separate statistic: leaving LEAD/NOO out of the plan numbers does not hide it.
     SystemSetting::factory()->global()->create(['report_include_registers' => false]);
     $summary = $this->report->forUser($this->sales, $this->week)['summary'];
 

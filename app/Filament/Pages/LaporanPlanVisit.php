@@ -485,16 +485,16 @@ class LaporanPlanVisit extends Page implements HasTable
                 ->description('Outlet berbeda yang dikunjungi'),
             Stat::make('Titik Aktif', $number($summary['active_details']))
                 ->icon('heroicon-o-map')
-                ->description('Status saat ini, gerai toko terjangkau'),
+                ->description('Gerai yang masih aktif di outlet yang dikunjungi'),
             Stat::make('Prospek Dikunjungi', $number($summary['unique_prospects']))
                 ->icon('heroicon-o-user-group')
-                ->description('Register berbeda, belum tertaut outlet'),
+                ->description('Prospek unik yang belum tertaut ke outlet'),
             Stat::make('Outlet Baru', $number($summary['new_outlets']))
                 ->icon('heroicon-o-building-office-2')
-                ->description('NOO disetujui menjadi pelanggan baru'),
+                ->description('Pelanggan baru dari NOO yang disetujui'),
             Stat::make('Tambah Titik', $number($summary['added_details']))
                 ->icon('heroicon-o-plus-circle')
-                ->description('Pengajuan tambah titik disetujui'),
+                ->description('Gerai tambahan yang disetujui'),
         ];
     }
 
@@ -511,8 +511,8 @@ class LaporanPlanVisit extends Page implements HasTable
                     Text::make('Kunjungan dibedakan menurut jenisnya: terencana atau dadakan.'),
                     Text::make('Ambang warna status, porsi plan, dan LEAD/NOO diatur per wilayah di System Settings: tiap baris memakai aturan wilayah sales itu, ringkasan memakai aturan wilayah Anda.'),
                     Text::make('Lebih dari satu minggu: tiap minggu dihitung sendiri lalu dijumlahkan. Toko yang di-plan di dua minggu dihitung dua plan, dan plan hanya tervisit oleh kunjungan di minggu yang sama.'),
-                    Text::make('Toko Terjangkau, Titik Aktif, Prospek Dikunjungi, Outlet Baru, dan Tambah Titik dihitung sekali untuk seluruh periode, tidak dijumlahkan per minggu.'),
-                    Text::make('Outlet Baru hanya NOO yang menjadi pelanggan baru. Tambah Titik termasuk NOO yang dialihkan menjadi tambah titik. Keduanya masuk pada tanggal persetujuan akhir, untuk sales pengaju. Titik Aktif memakai status gerai saat ini, bukan saat kunjungan.'),
+                    Text::make('Toko Terjangkau dan Prospek Dikunjungi menghitung setiap toko atau prospek satu kali dalam periode yang dipilih, meski dikunjungi beberapa sales atau pada minggu berbeda. Titik Aktif memakai status gerai saat ini.'),
+                    Text::make('NOO yang menghasilkan pelanggan baru masuk ke Outlet Baru. Jika NOO dialihkan untuk membuka gerai pelanggan lama, hasilnya masuk ke Tambah Titik. Keduanya dicatat untuk sales pengaju pada tanggal persetujuan akhir.'),
                     Text::make('Filter Atasan menampilkan seluruh tim di bawahnya (semua tingkat, mis. RGM → ASM → sales), tetap terbatas pada wilayah akses Anda.'),
                     Text::make('Minggu yang belum selesai berstatus Sementara dan ditampilkan abu-abu.'),
                 ]),

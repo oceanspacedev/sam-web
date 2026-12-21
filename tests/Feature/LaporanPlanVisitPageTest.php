@@ -125,8 +125,9 @@ test('the page shows current active points, prospects, new outlets and added poi
     $page = Livewire::test(LaporanPlanVisit::class)
         ->set('week', 49)
         ->set('untilWeek', 50)
-        ->assertSee('Status saat ini, gerai toko terjangkau')
-        ->assertSee('Titik Aktif memakai status gerai saat ini, bukan saat kunjungan.');
+        ->assertSee('Gerai yang masih aktif di outlet yang dikunjungi')
+        ->assertSee('Titik Aktif memakai status gerai saat ini.')
+        ->assertSee('Jika NOO dialihkan untuk membuka gerai pelanggan lama, hasilnya masuk ke Tambah Titik.');
 
     preg_match_all('/stat-label">\s*(.+?)\s*<\/span>.*?stat-value">\s*(.+?)\s*<\/div>/s', $page->html(), $stats);
 

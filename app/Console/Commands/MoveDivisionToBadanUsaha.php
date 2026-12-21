@@ -43,7 +43,7 @@ class MoveDivisionToBadanUsaha extends Command
     protected $description = 'Pindahkan divisi beserta seluruh data & akses user ke badan usaha lain.';
 
     /** @var array<int, string> */
-    private const DATA_TABLES = ['regions', 'clusters', 'outlets', 'outlets_archives', 'registers', 'registers_archives'];
+    private const DATA_TABLES = ['regions', 'clusters', 'outlets', 'outlet_details', 'outlet_requests', 'outlets_archives', 'registers', 'registers_archives', 'approval_workflows'];
 
     public function handle(): int
     {
@@ -287,6 +287,7 @@ class MoveDivisionToBadanUsaha extends Command
             'kept_from' => $keepFrom->values()->all(),
             'outliers' => [
                 'outlets dengan region/cluster divisi lain' => $mismatchCount('outlets'),
+                'titik outlet dengan region/cluster divisi lain' => $mismatchCount('outlet_details'),
                 'registers dengan region/cluster divisi lain' => $mismatchCount('registers'),
             ],
         ];

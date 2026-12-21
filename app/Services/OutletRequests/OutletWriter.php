@@ -80,8 +80,11 @@ class OutletWriter
         string $action = OutletChangeArchive::ACTION_REQUEST,
         ?array $meta = null,
     ): ?OutletChangeArchive {
-        if (array_key_exists('kode_outlet', $attributes)) {
-            self::assertCodeAvailable((int) $outlet->divisi_id, $attributes['kode_outlet'], $outlet->id);
+        $divisiId = (int) ($attributes['divisi_id'] ?? $outlet->divisi_id);
+        $kodeOutlet = $attributes['kode_outlet'] ?? $outlet->kode_outlet;
+
+        if (array_key_exists('kode_outlet', $attributes) || $divisiId !== (int) $outlet->divisi_id) {
+            self::assertCodeAvailable($divisiId, $kodeOutlet, $outlet->id);
         }
 
         $before = $outlet->changeArchiveSnapshot();
@@ -89,7 +92,7 @@ class OutletWriter
         try {
             $outlet->fill($attributes)->save();
         } catch (UniqueConstraintViolationException) {
-            throw self::duplicateCode((string) $attributes['kode_outlet'], Outlet::findByCode((int) $outlet->divisi_id, $attributes['kode_outlet'], $outlet->id));
+            throw self::duplicateCode((string) $kodeOutlet, Outlet::findByCode($divisiId, $kodeOutlet, $outlet->id));
         }
 
         $archive = $outlet->recordChangeArchive($action, $actor, $before, $outlet->changeArchiveSnapshot(), $meta);

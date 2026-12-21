@@ -16,7 +16,7 @@ class OutletRequestPolicy
 
     public const LISTING_PERMISSIONS = [
         OutletRequestAuthority::MONITOR,
-        OutletRequestAuthority::DECIDE,
+        ...OutletRequestAuthority::ROLE_STEP_PERMISSIONS,
         OutletRequestAuthority::SUBMIT,
         OutletRequestAuthority::REJECT_NOO,
         ApprovalRouteResolver::CONFIRM_PERMISSION,

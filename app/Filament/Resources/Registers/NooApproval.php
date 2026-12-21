@@ -151,7 +151,7 @@ class NooApproval
             ApprovalRouteResolver::CONFIRM_PERMISSION,
             'Approve:Register',
             OutletRequestAuthority::REJECT_NOO,
-            OutletRequestAuthority::DECIDE,
+            ...OutletRequestAuthority::ROLE_STEP_PERMISSIONS,
         ])->contains(fn (string $permission): bool => $user->can($permission));
     }
 

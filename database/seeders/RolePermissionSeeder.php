@@ -103,7 +103,7 @@ class RolePermissionSeeder extends Seeder
             'ViewAny:User', 'View:User', 'Create:User', 'Update:User', 'Delete:User',
             // Outlet management
             'ViewAny:Outlet', 'View:Outlet', 'Reset:Outlet', 'ResetLocation:Outlet',
-            'ViewAny:OutletRequest', 'View:OutletRequest', 'Create:OutletRequest', 'Approve:OutletRequest',
+            'ViewAny:OutletRequest', 'View:OutletRequest', 'Create:OutletRequest', 'ApproveAssigned:OutletRequest',
             // Visit monitoring
             'ViewAny:Visit', 'View:Visit',
             'ViewAny:PlanVisit', 'View:PlanVisit',

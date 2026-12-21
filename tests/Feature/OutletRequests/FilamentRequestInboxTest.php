@@ -9,6 +9,8 @@ use App\Models\ApprovalWorkflow;
 use App\Models\OutletRequest;
 use App\Models\Role;
 use App\Services\OutletRequests\OutletRequestEngine;
+use Database\Seeders\RolePermissionSeeder;
+use Database\Seeders\RoleSeeder;
 use Filament\Facades\Filament;
 use Filament\Forms\Components\Repeater;
 use Illuminate\Support\Facades\Bus;
@@ -60,6 +62,52 @@ test('the inbox lists requests the approver decides and nothing outside the appr
         ->assertCanNotSeeTableRecords([$request]);
 
     $this->get(route('filament.admin.resources.outlet-requests.view', $request))->assertNotFound();
+});
+
+test('a fresh ASM role cannot decide a closure that defaults to AR', function () {
+    $closure = app(OutletRequestEngine::class)->submit($this->sales, [
+        'type' => 'CLOSE_OUTLET',
+        'outlet_id' => $this->outlet->id,
+        'reason' => 'Renovasi',
+        'client_request_id' => (string) Str::uuid(),
+        'payload' => ['closure_type' => 'TEMPORARY'],
+    ]);
+    $this->seed([RoleSeeder::class, RolePermissionSeeder::class]);
+    $asm = $this->scopedUser([$this->unit], [], Role::where('name', 'ASM')->sole());
+    $ar = $this->scopedUser([$this->unit], [], Role::where('name', 'AR')->sole());
+
+    $this->actingAs($asm, 'sanctum')
+        ->postJson("/api/outlet-requests/{$closure->id}/decision", ['action' => 'APPROVE'])->assertForbidden();
+    expect($asm->can('ApproveAssigned:OutletRequest'))->toBeTrue()
+        ->and($asm->can('Approve:OutletRequest'))->toBeFalse();
+    $this->actingAs($ar, 'sanctum')
+        ->postJson("/api/outlet-requests/{$closure->id}/decision", ['action' => 'APPROVE'])->assertOk();
+});
+
+test('an assigned approver sees the configured step in both inboxes and cannot skip AR', function () {
+    $asm = $this->scopedUser([$this->unit], ['ApproveAssigned:OutletRequest']);
+    $unassigned = moveRequest($this);
+    $route = ApprovalWorkflow::create(['request_type' => 'UPDATE_DETAIL', 'is_active' => true]);
+    $route->steps()->create(['position' => 1, 'role_id' => $asm->role_id]);
+    $route->steps()->create(['position' => 2, 'role_id' => $this->approver->role_id]);
+    $assigned = moveRequest($this);
+
+    $this->actingAs($asm);
+    Livewire::test(ListOutletRequests::class)
+        ->set('activeTab', 'inbox')
+        ->assertCanSeeTableRecords([$assigned])
+        ->assertCanNotSeeTableRecords([$unassigned]);
+    $this->actingAs($asm, 'sanctum')->getJson('/api/outlet-requests?scope=inbox')
+        ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $assigned->id);
+    $this->postJson("/api/outlet-requests/{$assigned->id}/decision", ['action' => 'APPROVE'])
+        ->assertOk()->assertJsonPath('data.status', 'PENDING');
+    $this->getJson('/api/outlet-requests?scope=inbox')->assertOk()->assertJsonCount(0, 'data');
+    $this->postJson("/api/outlet-requests/{$assigned->id}/decision", ['action' => 'APPROVE'])->assertForbidden();
+    $this->postJson("/api/outlet-requests/{$unassigned->id}/decision", ['action' => 'APPROVE'])->assertNotFound();
+    expect($this->point->fresh()->alamat_outlet)->toBe('Jl. Lama 1');
+    $this->actingAs($this->approver, 'sanctum')
+        ->postJson("/api/outlet-requests/{$assigned->id}/decision", ['action' => 'APPROVE'])
+        ->assertOk()->assertJsonPath('data.status', 'APPROVED');
 });
 
 test('the request page compares old and new data and approves through the engine', function () {
@@ -145,7 +193,7 @@ test('a NOO for an existing customer is redirected to Add Point or marked duplic
 test('an approval route is configured per type, badan usaha and divisi with decider roles only', function () {
     $admin = $this->scopedUser([$this->unit], ['ViewAny:ApprovalWorkflow', 'Create:ApprovalWorkflow', 'Update:ApprovalWorkflow', 'Delete:ApprovalWorkflow']);
     $asm = Role::create(['name' => 'ASM_'.uniqid(), 'guard_name' => 'web', 'organizational_scope_level' => 'region']);
-    $asm->givePermissionTo(Permission::firstOrCreate(['name' => 'Approve:OutletRequest', 'guard_name' => 'web']));
+    $asm->givePermissionTo(Permission::firstOrCreate(['name' => 'ApproveAssigned:OutletRequest', 'guard_name' => 'web']));
     $viewer = Role::create(['name' => 'VIEW_'.uniqid(), 'guard_name' => 'web', 'organizational_scope_level' => 'region']);
     $rule = [
         'request_type' => OutletRequestType::CloseDetail->value,

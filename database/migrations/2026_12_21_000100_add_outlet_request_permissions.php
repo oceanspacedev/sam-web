@@ -13,6 +13,7 @@ return new class extends Migration
     public const GRANTS = [
         'Create:OutletRequest' => ['View:Outlet', 'ViewAny:Outlet'],
         'Approve:OutletRequest' => ['Approve:Register'],
+        'ApproveAssigned:OutletRequest' => [],
         'ViewAny:OutletRequest' => ['ViewAny:Register'],
         'ViewAny:ApprovalWorkflow' => ['Update:SystemSetting'],
         'Create:ApprovalWorkflow' => ['Update:SystemSetting'],

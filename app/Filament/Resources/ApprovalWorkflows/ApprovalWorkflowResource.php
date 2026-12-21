@@ -72,7 +72,7 @@ class ApprovalWorkflowResource extends Resource
                     ->default(true),
                 Repeater::make('steps')
                     ->label('Urutan pemeriksa')
-                    ->helperText('Tahap diputuskan berurutan. Role tahap harus memiliki izin Approve:OutletRequest dan cakupan wilayah sasaran.')
+                    ->helperText('Gunakan ApproveAssigned:OutletRequest untuk pemeriksa yang hanya memutuskan tahap yang ditugaskan. Approve:OutletRequest juga memberi hak keputusan pada jalur bawaan selain NOO. Cakupan wilayah tetap berlaku.')
                     ->simple(
                         Select::make('role_id')
                             ->label('Role')
@@ -195,10 +195,10 @@ class ApprovalWorkflowResource extends Resource
         return function (string $attribute, mixed $value, Closure $fail): void {
             $role = Role::query()->find($value);
             $decides = $role && ($role->name === config('filament-shield.super_admin.name')
-                || $role->permissions()->where('name', OutletRequestAuthority::DECIDE)->exists());
+                || $role->permissions()->whereIn('name', OutletRequestAuthority::ROLE_STEP_PERMISSIONS)->exists());
 
             if (! $decides) {
-                $fail('Role '.($role?->name ?? '#'.$value).' belum memiliki izin '.OutletRequestAuthority::DECIDE.'.');
+                $fail('Role '.($role?->name ?? '#'.$value).' memerlukan izin '.implode(' atau ', OutletRequestAuthority::ROLE_STEP_PERMISSIONS).'.');
             }
         };
     }

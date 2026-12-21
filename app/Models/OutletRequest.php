@@ -125,7 +125,7 @@ class OutletRequest extends Model
                 ->where('approval_request_steps.status', ApprovalStepStatus::Pending->value)
                 ->when(! $superAdmin, fn (Builder $steps) => $steps->where(fn (Builder $fit) => $fit
                     ->whereIn('approval_request_steps.permission', $permissions)
-                    ->when(in_array(OutletRequestAuthority::DECIDE, $permissions, true), fn (Builder $fit) => $fit
+                    ->when(array_intersect(OutletRequestAuthority::ROLE_STEP_PERMISSIONS, $permissions), fn (Builder $fit) => $fit
                         ->orWhere('approval_request_steps.role_id', $user->role_id)))));
     }
 

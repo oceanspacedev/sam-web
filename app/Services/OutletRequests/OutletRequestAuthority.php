@@ -20,6 +20,10 @@ class OutletRequestAuthority
 
     public const DECIDE = 'Approve:OutletRequest';
 
+    public const DECIDE_ASSIGNED = 'ApproveAssigned:OutletRequest';
+
+    public const ROLE_STEP_PERMISSIONS = [self::DECIDE_ASSIGNED, self::DECIDE];
+
     public const MONITOR = 'ViewAny:OutletRequest';
 
     public const REJECT_NOO = 'Reject:Register';
@@ -188,7 +192,7 @@ class OutletRequestAuthority
 
         return $step->role_id !== null
             && (int) $user->role_id === (int) $step->role_id
-            && $user->can(self::DECIDE);
+            && $user->canAny(self::ROLE_STEP_PERMISSIONS);
     }
 
     public function isCommercialStep(OutletRequest $request, ApprovalRequestStep $step): bool

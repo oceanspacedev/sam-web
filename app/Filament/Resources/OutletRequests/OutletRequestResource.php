@@ -252,6 +252,8 @@ class OutletRequestResource extends Resource
 
         return $query->where(fn (Builder $own) => $own
             ->where('outlet_requests.requested_by_id', $user->id)
+            ->when($user->can(OutletRequestAuthority::DECIDE_ASSIGNED), fn (Builder $assigned) => $assigned
+                ->orWhereHas('allSteps', fn (Builder $step) => $step->where('role_id', $user->role_id)))
             ->when($decidesNoo, fn (Builder $noo) => $noo->orWhere('outlet_requests.type', OutletRequestType::Noo->value)));
     }
 

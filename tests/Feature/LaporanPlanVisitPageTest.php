@@ -4,6 +4,8 @@ use App\Filament\Pages\LaporanPlanVisit;
 use App\Filament\Resources\Roles\RoleResource;
 use App\Models\Permission;
 use Carbon\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Livewire\Livewire;
 use PhpOffice\PhpSpreadsheet\IOFactory;
 use Spatie\Permission\PermissionRegistrar;
@@ -102,6 +104,40 @@ test('the page shows activities and customers reached from the report', function
         ->assertSee('Toko Terjangkau')
         ->assertTableColumnStateSet('total_activities', 3, (string) $tedy->id)
         ->assertTableColumnStateSet('unique_outlets', 2, (string) $tedy->id);
+});
+
+test('the page shows current active points, prospects, new outlets and added points once for the whole range', function (): void {
+    $org = $this->reportHierarchy();
+    $tedy = $this->reportSales($org, ['nama_lengkap' => 'TEDY BRAMASTA']);
+    $outlet = $this->reportOutlet($org);
+    $this->visitFor($tedy, $outlet, '2026-12-01');
+    $this->visitFor($tedy, $outlet, '2026-12-08');
+
+    foreach ([['NOO', '2026-12-01 10:00:00', true], ['ADD_DETAIL', '2026-12-02 10:00:00', false], ['ADD_DETAIL', '2026-12-08 10:00:00', false]] as [$type, $closedAt, $newCustomer]) {
+        DB::table('outlet_requests')->insert([
+            'type' => $type, 'status' => 'APPROVED', 'requested_by_id' => $tedy->id, 'client_request_id' => (string) Str::uuid(),
+            'result' => json_encode(['new_customer' => $newCustomer]), 'closed_at' => $closedAt, 'created_at' => $closedAt, 'updated_at' => $closedAt,
+        ]);
+    }
+
+    $this->actingAs($this->reportAdmin());
+
+    $page = Livewire::test(LaporanPlanVisit::class)
+        ->set('week', 49)
+        ->set('untilWeek', 50)
+        ->assertSee('Status saat ini, gerai toko terjangkau')
+        ->assertSee('Titik Aktif memakai status gerai saat ini, bukan saat kunjungan.');
+
+    preg_match_all('/stat-label">\s*(.+?)\s*<\/span>.*?stat-value">\s*(.+?)\s*<\/div>/s', $page->html(), $stats);
+
+    expect(array_combine($stats[1], $stats[2]))->toMatchArray([
+        'Total Aktivitas' => '2',
+        'Toko Terjangkau' => '1',
+        'Titik Aktif' => '1',
+        'Prospek Dikunjungi' => '0',
+        'Outlet Baru' => '1',
+        'Tambah Titik' => '2',
+    ]);
 });
 
 test('week and cluster filters change the report and bad values fall back', function (): void {

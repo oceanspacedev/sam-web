@@ -2,7 +2,11 @@
 
 namespace App\Support;
 
+use App\Enums\OperationalStatus;
+use App\Enums\OutletRequestStatus;
+use App\Enums\OutletRequestType;
 use App\Models\Outlet;
+use App\Models\OutletDetail;
 use App\Models\Register;
 use App\Models\User;
 use App\Services\SystemSettingResolver;
@@ -60,6 +64,7 @@ class PlanVisitWeeklyReport
                     $settings,
                 ),
                 ...$this->coverage($this->range($week), $userIds, $settings)->get($sales->id, self::NO_COVERAGE),
+                ...$this->breakdown($sales, $this->range($week), $userIds),
             ],
             'kunjungan_per_hari' => $days,
             'total_kunjungan' => array_sum(array_column($days, 'total')),
@@ -169,6 +174,7 @@ class PlanVisitWeeklyReport
                 ),
                 'total_activities' => (int) $rows->sum('total_activities'),
                 'unique_outlets' => $this->uniqueOutlets($this->range($week), $scope),
+                ...$this->breakdown($viewer, $this->range($week), $scope, $clusterId),
             ],
             'rows' => $rows->all(),
         ];
@@ -240,6 +246,7 @@ class PlanVisitWeeklyReport
         $settingsOf = $this->settingsLookup(array_keys($merged));
         $range = [$period->first()->start()->toDateString(), $period->last()->endExclusive()->toDateString()];
         $reached = $this->uniqueOutletsPerUser($range, array_keys($merged));
+        $scope = $this->scopedUserIds($viewer, $clusterId, null, $onlyUserIds);
 
         $rows = collect($merged)
             ->map(fn (array $row, int $id): array => [
@@ -267,7 +274,8 @@ class PlanVisitWeeklyReport
                     $this->settings()->planVisitSettingsForUser($viewer),
                 ),
                 'total_activities' => (int) $rows->sum('total_activities'),
-                'unique_outlets' => $this->uniqueOutlets($range, $this->scopedUserIds($viewer, $clusterId, null, $onlyUserIds)),
+                'unique_outlets' => $this->uniqueOutlets($range, $scope),
+                ...$this->breakdown($viewer, $range, $scope, $clusterId),
             ],
             'rows' => $rows->all(),
             'weeks' => $weekReports,
@@ -608,6 +616,82 @@ class PlanVisitWeeklyReport
             ->pluck('reached', 'user_id')
             ->map(fn ($reached): int => (int) $reached)
             ->all();
+    }
+
+    /**
+     * Prospects, customer growth and the points of the customers reached,
+     * counted once over the whole range and scope, apart from the plan KPI.
+     * An approval counts on the date of its final approval, for the sales who
+     * asked, with or without visits.
+     *
+     * @param  array{0: string, 1: string}  $range
+     * @param  array<int>|EloquentBuilder  $userIds
+     * @return array{unique_prospects: int, new_outlets: int, added_details: int, active_details: int}
+     */
+    private function breakdown(User $viewer, array $range, array|EloquentBuilder $userIds, ?int $clusterId = null): array
+    {
+        $approved = DB::table('outlet_requests')
+            ->where('status', OutletRequestStatus::Approved->value)
+            ->where('closed_at', '>=', $range[0])
+            ->where('closed_at', '<', $range[1])
+            ->whereIn('requested_by_id', $userIds);
+
+        return [
+            'unique_prospects' => $this->unlinkedProspects($range, $userIds),
+            'new_outlets' => $approved->clone()
+                ->where('type', OutletRequestType::Noo->value)
+                ->where('result->new_customer', true)
+                ->count(),
+            'added_details' => $approved->clone()->where('type', OutletRequestType::AddDetail->value)->count(),
+            'active_details' => $this->activeDetailsReached($viewer, $range, $userIds, $clusterId),
+        ];
+    }
+
+    /**
+     * Registers visited in the range that are still no customer: neither
+     * matched to a master nor the source of one.
+     *
+     * @param  array{0: string, 1: string}  $range
+     * @param  array<int>|EloquentBuilder  $userIds
+     */
+    private function unlinkedProspects(array $range, array|EloquentBuilder $userIds): int
+    {
+        return (int) $this->visitsBetween($range, $userIds)
+            ->where('visits.visitable_type', Register::class)
+            ->whereNotExists(fn (Builder $matched) => $matched->from('registers')
+                ->whereColumn('registers.id', 'visits.visitable_id')
+                ->whereNotNull('registers.matched_outlet_id'))
+            ->whereNotExists(fn (Builder $converted) => $converted->from('outlets')
+                ->whereColumn('outlets.register_id', 'visits.visitable_id'))
+            ->distinct()
+            ->count('visits.visitable_id');
+    }
+
+    /**
+     * Points active now, of the active masters visited in the range, that the
+     * viewer may see (and in the cluster filter, when set).
+     *
+     * @param  array{0: string, 1: string}  $range
+     * @param  array<int>|EloquentBuilder  $userIds
+     */
+    private function activeDetailsReached(User $viewer, array $range, array|EloquentBuilder $userIds, ?int $clusterId): int
+    {
+        $reached = $this->visitsBetween($range, $userIds)
+            ->where('visits.visitable_type', Outlet::class)
+            ->select('visits.visitable_id');
+
+        $activeMasters = DB::table('outlets')
+            ->select('outlets.id')
+            ->whereNull('outlets.deleted_at')
+            ->where('outlets.operational_status', OperationalStatus::Active->value);
+
+        return OutletDetail::query()
+            ->visibleTo($viewer)
+            ->where('outlet_details.operational_status', OperationalStatus::Active->value)
+            ->whereIn('outlet_details.outlet_id', $reached)
+            ->whereIn('outlet_details.outlet_id', $activeMasters)
+            ->when($clusterId, fn (EloquentBuilder $points) => $points->where('outlet_details.cluster_id', $clusterId))
+            ->count();
     }
 
     /**

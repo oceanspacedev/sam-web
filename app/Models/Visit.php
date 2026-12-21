@@ -31,7 +31,14 @@ class Visit extends Model
             'tanggal_visit' => 'date',
             'check_in_time' => 'datetime',
             'check_out_time' => 'datetime',
+            'outlet_detail_snapshot' => 'array',
         ];
+    }
+
+    /** The point the visit was made at; null for prospects and visits from before points existed. */
+    public function outletDetail(): BelongsTo
+    {
+        return $this->belongsTo(OutletDetail::class);
     }
 
     public function user(): BelongsTo

@@ -10,7 +10,7 @@
  * that invariants hold across all valid executions.
  */
 
-use App\Filament\Resources\Registers\RegisterResource;
+use App\Filament\Resources\Registers\NooApproval;
 use App\Http\Middleware\RateLimitUploads;
 use App\Models\BadanUsaha;
 use App\Models\Cluster;
@@ -375,12 +375,11 @@ test('approval refuses a used outlet code with the actions AR can take, never a 
         ->and(OutletRequest::query()->where('register_id', $register->id)->value('status')->value)->toBe('PENDING');
 });
 
-test('duplicate outlet code check suggests branch when same outlet name has different address', function () {
+test('outlet code check names the master that holds the code and points to redirect or duplicate, never a branch code', function () {
     $setup = createApproveUserWithHierarchy(withApprovePermission: true);
-    $user = $setup['user'];
     $hierarchy = $setup['hierarchy'];
 
-    Outlet::factory()->create([
+    $existing = Outlet::factory()->create([
         'kode_outlet' => 'COMPLETE',
         'nama_outlet' => 'TOKO COMPLETE',
         'alamat_outlet' => 'Jalan Lama Nomor 1',
@@ -390,41 +389,24 @@ test('duplicate outlet code check suggests branch when same outlet name has diff
         'cluster_id' => $hierarchy['clus']->id,
     ]);
 
-    $otherRegion = Region::create([
-        'name' => 'REG-CABANG-'.uniqid(),
-        'badanusaha_id' => $hierarchy['bu']->id,
-        'divisi_id' => $hierarchy['div']->id,
-    ]);
-    $otherCluster = Cluster::create([
-        'name' => 'CLUS-CABANG-'.uniqid(),
-        'badanusaha_id' => $hierarchy['bu']->id,
-        'divisi_id' => $hierarchy['div']->id,
-        'region_id' => $otherRegion->id,
-    ]);
+    $register = createConfirmedRegister($hierarchy, nooRequesterId(), $setup['user']->id);
+    $register->forceFill(['kode_outlet' => 'COMPLETE', 'nama_outlet' => 'TOKO COMPLETE', 'alamat_outlet' => 'Jalan Baru Nomor 99'])->saveQuietly();
 
-    $register = createConfirmedRegister($hierarchy, nooRequesterId(), $user->id);
-    $register->forceFill([
-        'kode_outlet' => 'COMPLETE',
-        'nama_outlet' => 'TOKO COMPLETE',
-        'alamat_outlet' => 'Jalan Baru Nomor 99',
-        'region_id' => $otherRegion->id,
-        'cluster_id' => $otherCluster->id,
-    ])->save();
+    $result = NooApproval::codeCheck($register, 'COMPLETE');
 
-    $result = RegisterResource::duplicateOutletCodeCheckResult($register, 'COMPLETE');
-
-    expect($result['has_duplicate'])->toBeTrue()
-        ->and($result['duplicate_suggestion_title'])->toContain('cabang')
-        ->and($result['next_branch_code'])->toBe('COMPLETE-CB1');
+    expect($result['available'])->toBeFalse()
+        ->and($result['existing_outlet_id'])->toBe($existing->id)
+        ->and($result['message'])->toContain('TOKO COMPLETE')->toContain('alihkan')->not->toContain('-CB');
 });
 
 test('approval form requires outlet code to be checked again after code changes', function () {
     $setup = createApproveUserWithHierarchy(withApprovePermission: true);
-    $user = $setup['user'];
-    $hierarchy = $setup['hierarchy'];
-    $register = createConfirmedRegister($hierarchy, nooRequesterId(), $user->id);
+    $setup['hierarchy']['role']->givePermissionTo(Permission::firstOrCreate(['name' => 'Confirm:Register', 'guard_name' => 'web']));
+    $register = createPendingRegister($setup['hierarchy'], nooRequesterId());
+    $register->forceFill(['type' => 'NOO'])->saveQuietly();
+    $this->actingAs($setup['user']->fresh());
 
-    RegisterResource::validateOutletCodeCheckBeforeApproval($register, [
+    NooApproval::approve($register, [
         'kode_outlet' => 'COMPLETE-BARU',
         'checked_kode_outlet' => 'COMPLETE-LAMA',
         'limit' => 1000000,

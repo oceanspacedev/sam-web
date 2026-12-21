@@ -72,7 +72,7 @@ class OutletRequestEngine
         $outlet = Outlet::query()->with('details')->visibleTo($actor)->find($input['outlet_id'] ?? 0)
             ?? throw new ResourceNotFoundException('Outlet tidak ditemukan');
         $detail = $type->targetsDetail() ? $this->detailOf($outlet, $input['outlet_detail_id'] ?? null) : null;
-        $source = $this->sourceRequest($actor, $type, $outlet, $input['source_request_id'] ?? null);
+        $source = $this->sourceRequest($actor, $type, $outlet, $detail, $input['source_request_id'] ?? null);
         $draft = (bool) ($input['draft'] ?? false);
         $payload = $input['payload'] ?? [];
 
@@ -84,10 +84,12 @@ class OutletRequestEngine
 
         $proposal = $this->proposal->normalize($type, $outlet, $detail, $payload, $media, $draft);
         $this->assertSubmittable($actor, $type, $outlet, $detail, $proposal, $draft);
-        $observation = $this->observationFor($outlet, $input['observation_id'] ?? null);
+        $observation = $this->observationFor($type, $outlet, $detail, $input['observation_id'] ?? null, $source);
 
         try {
             return DB::transaction(function () use ($actor, $input, $type, $outlet, $detail, $proposal, $evidence, $draft, $source, $observation): OutletRequest {
+                $this->claimLinks($source, $observation);
+
                 $request = new OutletRequest([
                     'type' => $type,
                     'status' => $draft ? Status::Draft : Status::Pending,
@@ -835,7 +837,8 @@ class OutletRequestEngine
             ?? throw OutletRequestRuleException::because('detail_required', 'Pilih titik milik outlet ini.');
     }
 
-    private function sourceRequest(User $actor, Type $type, Outlet $outlet, mixed $sourceId): ?OutletRequest
+    /** A reapplication repeats the requester's own rejected or cancelled request on the same target. */
+    private function sourceRequest(User $actor, Type $type, Outlet $outlet, ?OutletDetail $detail, mixed $sourceId): ?OutletRequest
     {
         if (blank($sourceId)) {
             return null;
@@ -847,21 +850,64 @@ class OutletRequestEngine
             || (int) $source->requested_by_id !== (int) $actor->id
             || ! in_array($source->status, [Status::Rejected, Status::Cancelled], true)
             || $source->type !== $type
-            || (int) $source->outlet_id !== (int) $outlet->id) {
+            || (int) $source->outlet_id !== (int) $outlet->id
+            || (int) $source->outlet_detail_id !== (int) $detail?->id) {
             throw OutletRequestRuleException::because('invalid_source', 'Pengajuan asal tidak dapat diajukan ulang.');
         }
 
         return $source;
     }
 
-    private function observationFor(Outlet $outlet, mixed $observationId): ?OutletObservation
+    /**
+     * The visit note a closure follows up: a note on the point being closed,
+     * or on any point when the whole outlet closes. A reapplication keeps the
+     * note of the request it repeats. A note never closes anything itself.
+     */
+    private function observationFor(Type $type, Outlet $outlet, ?OutletDetail $detail, mixed $observationId, ?OutletRequest $source): ?OutletObservation
     {
+        if ($source?->observation_id && filled($observationId) && (int) $observationId !== (int) $source->observation_id) {
+            throw OutletRequestRuleException::because('invalid_observation', 'Pengajuan ulang tetap memakai catatan kunjungan pengajuan asal.');
+        }
+
+        $observationId = filled($observationId) ? $observationId : $source?->observation_id;
+
         if (blank($observationId)) {
             return null;
         }
 
-        return OutletObservation::query()->where('outlet_id', $outlet->id)->find($observationId)
+        $observation = OutletObservation::query()->where('outlet_id', $outlet->id)->find($observationId)
             ?? throw OutletRequestRuleException::because('invalid_observation', 'Catatan kunjungan tidak ditemukan pada outlet ini.');
+
+        if (! in_array($type, [Type::CloseDetail, Type::CloseOutlet], true)
+            || ($type === Type::CloseDetail && (int) $observation->outlet_detail_id !== (int) $detail?->id)) {
+            throw OutletRequestRuleException::because('invalid_observation', 'Catatan kunjungan hanya dapat ditindaklanjuti dengan penutupan titik yang dicatat atau penutupan seluruh outlet.');
+        }
+
+        return $observation;
+    }
+
+    /**
+     * Under row locks: a request is reapplied once, and a note has one live
+     * follow-up. A note whose follow-up was rejected or cancelled can be
+     * followed up again.
+     */
+    private function claimLinks(?OutletRequest $source, ?OutletObservation $observation): void
+    {
+        if ($source) {
+            OutletRequest::query()->whereKey($source->id)->lockForUpdate()->value('id');
+
+            if (OutletRequest::query()->where('parent_request_id', $source->id)->exists()) {
+                throw OutletRequestRuleException::because('already_reapplied', 'Pengajuan ini sudah diajukan ulang.', status: 409);
+            }
+        }
+
+        $followUp = $observation
+            ? OutletObservation::query()->whereKey($observation->id)->lockForUpdate()->first()?->followUpRequest
+            : null;
+
+        if ($followUp && ! in_array($followUp->status, [Status::Rejected, Status::Cancelled], true)) {
+            throw OutletRequestRuleException::because('observation_followed_up', 'Catatan kunjungan ini sudah ditindaklanjuti pengajuan lain.', status: 409);
+        }
     }
 
     private function retried(User $actor, string $clientRequestId): ?OutletRequest

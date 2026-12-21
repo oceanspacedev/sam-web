@@ -279,6 +279,12 @@ class OutletRequestAuthority
             'can_set_code' => $step !== null && $this->isCommercialStep($request, $step),
             'can_cancel' => $isRequester && $request->status->isOpen(),
             'can_resubmit' => $isRequester && in_array($request->status, [OutletRequestStatus::Draft, OutletRequestStatus::Revision], true),
+            // Sent again as a new request; only once, and only while the requester may still submit it.
+            'can_reapply' => $isRequester && ! $isNoo
+                && in_array($request->status, [OutletRequestStatus::Rejected, OutletRequestStatus::Cancelled], true)
+                && $request->outlet !== null
+                && $request->replacement === null
+                && $this->canSubmit($user, $request->type, $request->outlet, $request->detail, $request->payload ?? []),
         ];
     }
 

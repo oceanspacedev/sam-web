@@ -22,6 +22,10 @@ class ApprovalRouteResolver
 
     public const CONFIRM_PERMISSION = 'Confirm:Register';
 
+    private const APPROVE_PERMISSION = 'Approve:Register';
+
+    public const NOO_PERMISSIONS = [self::CONFIRM_PERMISSION, self::APPROVE_PERMISSION];
+
     /**
      * @return list<array{role_id: int|null, role_name: string, permission: string|null}>
      */
@@ -57,7 +61,7 @@ class ApprovalRouteResolver
     {
         return [
             ['role_id' => null, 'role_name' => 'AR (Konfirmasi kode & limit)', 'permission' => self::CONFIRM_PERMISSION],
-            ['role_id' => null, 'role_name' => 'AR (Persetujuan NOO)', 'permission' => 'Approve:Register'],
+            ['role_id' => null, 'role_name' => 'AR (Persetujuan NOO)', 'permission' => self::APPROVE_PERMISSION],
         ];
     }
 

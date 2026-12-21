@@ -132,7 +132,7 @@ class OutletRequest extends Model
 
         if (in_array(OutletRequestAuthority::REJECT_NOO, $permissions, true)) {
             // Whoever may reject registers sees NOOs waiting at either NOO step.
-            $permissions = [...$permissions, ApprovalRouteResolver::CONFIRM_PERMISSION, 'Approve:Register'];
+            $permissions = [...$permissions, ...ApprovalRouteResolver::NOO_PERMISSIONS];
         }
 
         return $query->where('outlet_requests.status', OutletRequestStatus::Pending->value)

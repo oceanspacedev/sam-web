@@ -139,7 +139,8 @@ class OutletRequestController extends Controller
     {
         $decidable = $query->awaitingDecisionBy($user)
             ->get()
-            ->filter(fn (OutletRequest $outletRequest): bool => $this->authority->decidableStep($user, $outletRequest) !== null)
+            ->filter(fn (OutletRequest $outletRequest): bool => $this->authority->decidableStep($user, $outletRequest) !== null
+                || $this->authority->decidableStep($user, $outletRequest, 'REJECT') !== null)
             ->values();
 
         return new LengthAwarePaginator(

@@ -11,7 +11,7 @@ use Spatie\Permission\PermissionRegistrar;
  *
  * - Create:OutletRequest     roles that can view outlets (they submitted outlet
  *                            changes through POST /outlet/{id}).
- * - Approve:OutletRequest    roles that confirmed, approved or rejected NOO.
+ * - Approve:OutletRequest    roles that could give final NOO approval.
  *                            A role still has to be the active step's role.
  * - ViewAny:OutletRequest    web roles that list registers.
  * - *:ApprovalWorkflow       roles that edit System Settings.
@@ -26,7 +26,7 @@ return new class extends Migration
     /** @var array<string, list<string>> permission => grant to roles holding any of these */
     public const GRANTS = [
         'Create:OutletRequest' => ['View:Outlet', 'ViewAny:Outlet'],
-        'Approve:OutletRequest' => ['Confirm:Register', 'Approve:Register', 'Reject:Register'],
+        'Approve:OutletRequest' => ['Approve:Register'],
         'ViewAny:OutletRequest' => ['ViewAny:Register'],
         'ViewAny:ApprovalWorkflow' => ['Update:SystemSetting'],
         'Create:ApprovalWorkflow' => ['Update:SystemSetting'],

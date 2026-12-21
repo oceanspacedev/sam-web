@@ -10,6 +10,7 @@ use App\Services\OutletRequests\OutletRequestEngine;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Tests\Concerns\BuildsOutletLifecycle;
 
 uses(BuildsOutletLifecycle::class);
@@ -198,6 +199,48 @@ test('rejecting a NOO records the reason on the register', function () {
 
     expect($register->fresh()->status)->toBe('REJECTED')
         ->and($register->fresh()->keterangan)->toBe('Data tidak lengkap');
+});
+
+test('a register reviewer can reject a default NOO but cannot decide an outlet closure', function () {
+    $reviewer = $this->scopedUser([$this->unit], ['Reject:Register', 'ViewAny:OutletRequest']);
+    $register = nooRegister($this);
+    $noo = OutletRequest::query()->where('register_id', $register->id)->sole();
+    $closure = app(OutletRequestEngine::class)->submit($this->sales, [
+        'type' => 'CLOSE_OUTLET',
+        'outlet_id' => $this->customer($this->unit)->id,
+        'client_request_id' => (string) Str::uuid(),
+        'reason' => 'Renovasi',
+        'payload' => ['closure_type' => 'TEMPORARY'],
+    ]);
+
+    $this->actingAs($reviewer, 'sanctum')->getJson("/api/outlet-requests/{$closure->id}")
+        ->assertOk()
+        ->assertJsonPath('data.actions.can_approve', false)
+        ->assertJsonPath('data.actions.can_reject', false);
+    $this->postJson("/api/outlet-requests/{$closure->id}/decision", ['action' => 'REJECT', 'reason' => 'Perlu dokumen'])->assertForbidden();
+
+    $rejectOnly = $this->scopedUser([$this->unit], ['Reject:Register']);
+    $this->actingAs($rejectOnly, 'sanctum')->getJson('/api/outlet-requests?scope=inbox')->assertOk()
+        ->assertJsonCount(1, 'data')
+        ->assertJsonPath('data.0.id', $noo->id)
+        ->assertJsonPath('data.0.actions.can_approve', false)
+        ->assertJsonPath('data.0.actions.can_reject', true);
+
+    $this->postJson("/api/outlet-requests/{$noo->id}/decision", ['action' => 'REJECT', 'reason' => 'Perlu dokumen'])->assertOk();
+    expect($register->fresh()->status)->toBe('REJECTED');
+});
+
+test('only final Register approvers inherit approval rights on outlet changes', function () {
+    $migration = require database_path('migrations/2026_12_21_000100_add_outlet_request_permissions.php');
+    $migration->down();
+    $confirm = $this->scopedUser([$this->unit], ['Confirm:Register']);
+    $reject = $this->scopedUser([$this->unit], ['Reject:Register']);
+    $approve = $this->scopedUser([$this->unit], ['Approve:Register']);
+    $migration->up();
+
+    expect($approve->fresh()->can('Approve:OutletRequest'))->toBeTrue()
+        ->and($confirm->fresh()->can('Approve:OutletRequest'))->toBeFalse()
+        ->and($reject->fresh()->can('Approve:OutletRequest'))->toBeFalse();
 });
 
 test('a NOO confirmed before the queue existed keeps its path: the old confirmation counts and approval still checks the code', function () {

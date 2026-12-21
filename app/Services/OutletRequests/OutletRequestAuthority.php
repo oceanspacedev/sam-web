@@ -200,7 +200,9 @@ class OutletRequestAuthority
     {
         if ($step->permission !== null) {
             return $user->can($step->permission)
-                || ($action === 'REJECT' && $user->can(self::REJECT_NOO));
+                || ($action === 'REJECT'
+                    && in_array($step->permission, ApprovalRouteResolver::NOO_PERMISSIONS, true)
+                    && $user->can(self::REJECT_NOO));
         }
 
         return $step->role_id !== null
@@ -237,7 +239,9 @@ class OutletRequestAuthority
 
         $involved = $user->can(self::DECIDE)
             || $user->can(self::MONITOR)
-            || $request->allSteps->contains(fn (ApprovalRequestStep $step): bool => (int) $step->actor_id === (int) $user->id || $this->fitsStep($user, $step));
+            || $request->allSteps->contains(fn (ApprovalRequestStep $step): bool => (int) $step->actor_id === (int) $user->id
+                || $this->fitsStep($user, $step)
+                || $this->fitsStep($user, $step, 'REJECT'));
 
         return $involved && $this->covers($user, $this->scopesOfRequest($request));
     }

@@ -2,6 +2,7 @@
 
 namespace App\Support;
 
+use App\Enums\OperationalStatus;
 use App\Models\Outlet;
 use App\Models\Register;
 use App\Models\User;
@@ -11,6 +12,9 @@ use Illuminate\Database\Eloquent\Builder;
 class VisitTargetSelectOptions
 {
     /**
+     * Open masters with an active point the user covers, listed once however
+     * many points they have; the master's own columns mirror only its primary point.
+     *
      * @param  array<int, int>|null  $allowedIds
      * @return array<int, string>
      */
@@ -22,9 +26,9 @@ class VisitTargetSelectOptions
 
         $query = Outlet::query()
             ->select(['id', 'kode_outlet', 'nama_outlet', 'badanusaha_id', 'divisi_id'])
-            ->with(['badanusaha:id,name', 'divisi:id,name']);
-
-        self::applyOrganizationalScope($query, $scopeUser, 'outlets');
+            ->with(['badanusaha:id,name', 'divisi:id,name'])
+            ->where('operational_status', OperationalStatus::Active->value)
+            ->whereHas('details', fn (Builder $points) => $points->visibleTo($scopeUser)->active());
 
         if ($allowedIds !== null) {
             if ($allowedIds === []) {

@@ -11,12 +11,13 @@ use App\Filament\Resources\Outlets\Pages\ListOutlets;
 use App\Filament\Resources\Outlets\Pages\ViewOutlet;
 use App\Filament\Resources\Outlets\RelationManagers\ChangeArchivesRelationManager;
 use App\Filament\Resources\Outlets\RelationManagers\DetailsRelationManager;
+use App\Filament\Resources\Outlets\RelationManagers\ObservationsRelationManager;
 use App\Filament\Resources\Outlets\RelationManagers\OutletRequestsRelationManager;
 use App\Models\Outlet;
+use App\Models\OutletDetail;
 use App\Models\User;
 use App\Services\FilenameGeneratorService;
 use App\Support\CustomAttributeEntries;
-use App\Support\FilamentOrganizationalScope;
 use App\Support\FilamentTableEagerLoad;
 use App\Support\OrganizationalHierarchyOptions;
 use App\Support\StorageDisk;
@@ -334,19 +335,34 @@ class OutletResource extends Resource
                     ->schema([
                         Group::make([
                             Section::make('Informasi Outlet')
+                                ->description(fn (Outlet $record): ?string => self::pointNote($record))
                                 ->schema([
                                     TextEntry::make('kode_outlet')
                                         ->label('Kode Outlet'),
                                     TextEntry::make('nama_outlet')
                                         ->label('Nama Outlet'),
+                                    TextEntry::make('point_name')
+                                        ->label('Gerai')
+                                        ->state(self::pointState('name'))
+                                        ->placeholder('-'),
+                                    TextEntry::make('point_status')
+                                        ->label('Status Gerai')
+                                        ->state(self::pointState('operational_status'))
+                                        ->badge()
+                                        ->formatStateUsing(fn (OperationalStatus $state): string => $state->label())
+                                        ->color(fn (OperationalStatus $state): string => $state->color())
+                                        ->placeholder('-'),
                                     TextEntry::make('distric')
-                                        ->label('Distrik'),
+                                        ->label('Distrik')
+                                        ->state(self::pointState('distric')),
                                     TextEntry::make('latlong')
                                         ->label('Latitude/Longitude')
+                                        ->state(self::pointState('latlong'))
                                         ->url(fn ($state) => $state ? "https://www.google.com/maps/place/{$state}" : null, shouldOpenInNewTab: true)
                                         ->color('primary'),
                                     TextEntry::make('alamat_outlet')
                                         ->label('Alamat Outlet')
+                                        ->state(self::pointState('alamat_outlet'))
                                         ->columnSpanFull(),
                                 ])
                                 ->columns(2),
@@ -365,17 +381,22 @@ class OutletResource extends Resource
                                         'md' => 2,
                                     ])->schema([
                                         StorageImageEntry::make('poto_shop_sign')
+                                            ->state(self::pointState('poto_shop_sign'))
                                             ->label('Foto Tanda Toko'),
                                         StorageImageEntry::make('poto_depan')
+                                            ->state(self::pointState('poto_depan'))
                                             ->label('Foto Depan'),
                                         StorageImageEntry::make('poto_kiri')
+                                            ->state(self::pointState('poto_kiri'))
                                             ->label('Foto Kiri'),
                                         StorageImageEntry::make('poto_kanan')
+                                            ->state(self::pointState('poto_kanan'))
                                             ->label('Foto Kanan'),
                                         StorageImageEntry::make('poto_ktp')
                                             ->label('Foto KTP Pemilik'),
                                         TextEntry::make('video')
                                             ->label('Video Toko')
+                                            ->state(self::pointState('video'))
                                             ->formatStateUsing(function ($state) {
                                                 if (! $state || $state === '-') {
                                                     return '-';
@@ -398,10 +419,12 @@ class OutletResource extends Resource
                                         ->label('Badan Usaha'),
                                     TextEntry::make('divisi.name')
                                         ->label('Divisi'),
-                                    TextEntry::make('region.name')
-                                        ->label('Region'),
-                                    TextEntry::make('cluster.name')
-                                        ->label('Cluster'),
+                                    TextEntry::make('point_region')
+                                        ->label('Region')
+                                        ->state(self::pointState('region.name')),
+                                    TextEntry::make('point_cluster')
+                                        ->label('Cluster')
+                                        ->state(self::pointState('cluster.name')),
                                 ]),
                             Section::make('Status & Limit Outlet')
                                 ->schema([
@@ -435,6 +458,8 @@ class OutletResource extends Resource
                                         ->formatStateUsing(fn (LimitMode $state): string => $state->label()),
                                     TextEntry::make('radius')
                                         ->label('Radius')
+                                        ->state(self::pointState('radius'))
+                                        ->placeholder('Bawaan')
                                         ->suffix(' meter'),
                                 ]),
                             Section::make('Riwayat Reset')
@@ -476,11 +501,13 @@ class OutletResource extends Resource
                 TextColumn::make('divisi.name')
                     ->label('Divisi')
                     ->toggleable(isToggledHiddenByDefault: true),
-                TextColumn::make('region.name')
+                TextColumn::make('point_region')
                     ->label('Region')
+                    ->state(self::pointState('region.name'))
                     ->toggleable(isToggledHiddenByDefault: true),
-                TextColumn::make('cluster.name')
+                TextColumn::make('point_cluster')
                     ->label('Cluster')
+                    ->state(self::pointState('cluster.name'))
                     ->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('status_outlet')
                     ->label('Status')
@@ -508,28 +535,37 @@ class OutletResource extends Resource
                 TextColumn::make('nomer_tlp_outlet')
                     ->label('Nomor Telepon Outlet')
                     ->toggleable(isToggledHiddenByDefault: true),
+                TextColumn::make('point_name')
+                    ->label('Gerai')
+                    ->state(self::pointState('name'))
+                    ->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('distric')
-                    ->label('Distrik'),
+                    ->label('Distrik')
+                    ->state(self::pointState('distric')),
                 TextColumn::make('poto_shop_sign')
                     ->label('Foto Tanda Outlet')
+                    ->state(self::pointState('poto_shop_sign'))
                     ->formatStateUsing(fn (?string $state): HtmlString => new HtmlString('FOTO'))
                     ->url(fn (?string $state): ?string => filled($state) ? StorageDisk::url($state) : null, shouldOpenInNewTab: true)
                     ->color('primary')
                     ->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('poto_depan')
                     ->label('Foto Depan')
+                    ->state(self::pointState('poto_depan'))
                     ->formatStateUsing(fn (?string $state): HtmlString => new HtmlString('FOTO'))
                     ->url(fn (?string $state): ?string => filled($state) ? StorageDisk::url($state) : null, shouldOpenInNewTab: true)
                     ->color('primary')
                     ->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('poto_kiri')
                     ->label('Foto Kiri')
+                    ->state(self::pointState('poto_kiri'))
                     ->formatStateUsing(fn (?string $state): HtmlString => new HtmlString('FOTO'))
                     ->url(fn (?string $state): ?string => filled($state) ? StorageDisk::url($state) : null, shouldOpenInNewTab: true)
                     ->color('primary')
                     ->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('poto_kanan')
                     ->label('Foto Kanan')
+                    ->state(self::pointState('poto_kanan'))
                     ->formatStateUsing(fn (?string $state): HtmlString => new HtmlString('FOTO'))
                     ->url(fn (?string $state): ?string => filled($state) ? StorageDisk::url($state) : null, shouldOpenInNewTab: true)
                     ->color('primary')
@@ -542,6 +578,7 @@ class OutletResource extends Resource
                     ->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('video')
                     ->label('Video Outlet')
+                    ->state(self::pointState('video'))
                     ->formatStateUsing(fn (?string $state): HtmlString => new HtmlString('VIDEO'))
                     ->url(fn (?string $state): ?string => filled($state) ? StorageDisk::url($state) : null, shouldOpenInNewTab: true)
                     ->color('primary')
@@ -559,9 +596,11 @@ class OutletResource extends Resource
                     ->label('Limit'),
                 TextColumn::make('radius')
                     ->label('Radius')
+                    ->state(self::pointState('radius'))
                     ->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('latlong')
                     ->label('Lokasi (LatLong)')
+                    ->state(self::pointState('latlong'))
                     ->formatStateUsing(fn (?string $state): HtmlString => new HtmlString('LOKASI'))
                     ->url(fn (?string $state): ?string => filled($state) ? 'https://www.google.com/maps/place/'.$state : null, shouldOpenInNewTab: true)
                     ->color('primary')
@@ -631,7 +670,7 @@ class OutletResource extends Resource
                             $query->where('divisi_id', $data['division']);
                         }
                         if ($data['region'] ?? null) {
-                            $query->where('region_id', $data['region']);
+                            $query->whereHas('details', fn (Builder $points): Builder => $points->visibleTo(Auth::user())->where('region_id', $data['region']));
                         }
 
                         return $query;
@@ -671,19 +710,42 @@ class OutletResource extends Resource
             return parent::getEloquentQuery()->whereRaw('1 = 0');
         }
 
-        // Scoped by the master's columns, which mirror the primary point: the page shows that point's
-        // address, GPS and photos, so it lists only masters whose primary point the user covers.
+        // A master is listed once when the user covers one of its points, and
+        // its physical data comes only from those points (shownPoint).
         return parent::getEloquentQuery()
-            ->where(function (Builder $query) use ($user): void {
-                FilamentOrganizationalScope::applyDirectColumns($query, $user, 'outlets');
-            })
-            ->with(FilamentTableEagerLoad::fullHierarchy());
+            ->visibleTo($user)
+            ->withAccessibleDetails($user)
+            ->with(FilamentTableEagerLoad::hierarchy('badanusaha', 'divisi'));
+    }
+
+    /**
+     * The point whose address, GPS, photos, region and status this viewer
+     * sees: the first of their points loaded with the record. The master's
+     * own physical columns mirror its primary point, which a branch-only
+     * admin does not cover.
+     */
+    public static function shownPoint(Outlet $record): OutletDetail|Outlet|null
+    {
+        return $record->pointFor(Auth::user());
+    }
+
+    private static function pointState(string $path): Closure
+    {
+        return fn (Outlet $record): mixed => data_get(self::shownPoint($record), $path);
+    }
+
+    private static function pointNote(Outlet $record): ?string
+    {
+        $count = $record->relationLoaded('details') ? $record->details->count() : 0;
+
+        return $count > 1 ? 'Data fisik dari gerai '.self::shownPoint($record)?->name.'. Gerai lain ada di tab Titik / Gerai.' : null;
     }
 
     public static function getRelations(): array
     {
         return [
             DetailsRelationManager::class,
+            ObservationsRelationManager::class,
             OutletRequestsRelationManager::class,
             ChangeArchivesRelationManager::class,
         ];

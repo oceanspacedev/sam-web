@@ -3,18 +3,28 @@
 namespace App\Filament\Resources\Outlets\RelationManagers;
 
 use App\Enums\OperationalStatus;
+use App\Models\OutletDetail;
+use App\Support\StorageDisk;
 use Filament\Resources\RelationManagers\RelationManager;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Auth;
 
-/** The customer's points the admin covers. Points change only through Pengajuan Outlet. */
+/** The customer's points the admin covers, with their media. Points change only through Pengajuan Outlet. */
 class DetailsRelationManager extends RelationManager
 {
     protected static ?string $title = 'Titik / Gerai';
 
     protected static string $relationship = 'details';
+
+    private const MEDIA = [
+        'poto_shop_sign' => 'Foto Tanda Toko',
+        'poto_depan' => 'Foto Depan',
+        'poto_kiri' => 'Foto Kiri',
+        'poto_kanan' => 'Foto Kanan',
+        'video' => 'Video',
+    ];
 
     public function isReadOnly(): bool
     {
@@ -40,6 +50,15 @@ class DetailsRelationManager extends RelationManager
                 TextColumn::make('region.name')->label('Region'),
                 TextColumn::make('cluster.name')->label('Cluster'),
                 TextColumn::make('limit')->label('Limit Titik')->numeric()->placeholder('-'),
+                TextColumn::make('status_reason')->label('Alasan Status')->placeholder('-')->wrap()->toggleable(),
+                TextColumn::make('reopen_on')->label('Perkiraan Buka')->date('d M Y')->placeholder('-')->toggleable(),
+                ...array_map(fn (string $field, string $label): TextColumn => TextColumn::make($field)
+                    ->label($label)
+                    ->state(fn (OutletDetail $record): ?string => in_array($record->{$field}, [null, '', '-', '0'], true) ? null : $record->{$field})
+                    ->formatStateUsing(fn (): string => $field === 'video' ? 'VIDEO' : 'FOTO')
+                    ->url(fn (?string $state): ?string => $state ? StorageDisk::url($state) : null, shouldOpenInNewTab: true)
+                    ->placeholder('-')
+                    ->color('primary'), array_keys(self::MEDIA), self::MEDIA),
             ])
             ->defaultSort('id');
     }

@@ -20,7 +20,7 @@ class PlanVisitExporter extends BaseExporter
         return $query->with([
             'user',
             'visitable' => fn (MorphTo $morphTo) => $morphTo->morphWith([
-                Outlet::class => ['badanusaha', 'divisi', 'region', 'cluster'],
+                Outlet::class => ['badanusaha', 'divisi'],
                 Register::class => ['badanusaha', 'divisi', 'region', 'cluster'],
             ]),
         ]);
@@ -67,11 +67,11 @@ class PlanVisitExporter extends BaseExporter
 
             ExportColumn::make('visitable_region')
                 ->label('Region')
-                ->formatStateUsing(fn ($state, PlanVisit $record): string => $record->visitable?->region?->name ?: '-'),
+                ->formatStateUsing(fn ($state, PlanVisit $record): string => $record->isRegisterVisit() ? ($record->visitable?->region?->name ?? '-') : '-'),
 
             ExportColumn::make('visitable_cluster')
                 ->label('Cluster')
-                ->formatStateUsing(fn ($state, PlanVisit $record): string => $record->visitable?->cluster?->name ?: '-'),
+                ->formatStateUsing(fn ($state, PlanVisit $record): string => $record->isRegisterVisit() ? ($record->visitable?->cluster?->name ?? '-') : '-'),
 
             ExportColumn::make('visitable_nama_outlet')
                 ->label('Nama Outlet')

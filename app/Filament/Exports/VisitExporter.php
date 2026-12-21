@@ -21,7 +21,7 @@ class VisitExporter extends BaseExporter
             'user.role',
             'realizedPlanVisit',
             'visitable' => fn (MorphTo $morphTo) => $morphTo->morphWith([
-                Outlet::class => ['badanusaha', 'divisi', 'region', 'cluster'],
+                Outlet::class => ['badanusaha', 'divisi'],
                 Register::class => ['badanusaha', 'divisi', 'region', 'cluster'],
             ]),
         ]);

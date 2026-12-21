@@ -3,7 +3,6 @@
 namespace App\Exports\Visit;
 
 use App\Exports\Concerns\PreservesTextColumns;
-use App\Models\Outlet;
 use App\Models\Register;
 use App\Models\User;
 use App\Models\Visit;
@@ -40,7 +39,6 @@ class VisitsThisMonthSheet implements FromCollection, WithColumnFormatting, With
             ->with([
                 'realizedPlanVisit',
                 'visitable' => fn (MorphTo $morphTo) => $morphTo->morphWith([
-                    Outlet::class => ['region:id,name', 'cluster:id,name'],
                     Register::class => ['region:id,name', 'cluster:id,name'],
                 ]),
             ])

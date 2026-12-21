@@ -139,7 +139,7 @@ class OutletRequestAuthority
             $targets = $type->targetsDetail() ? $reachable : [null];
 
             foreach ($targets as $detail) {
-                if ($this->couldSubmit($user, $type, $outlet, $detail)) {
+                if ($this->canStartRequestType($user, $type, $outlet, $detail)) {
                     $types[] = $type->value;
                     break;
                 }
@@ -149,7 +149,7 @@ class OutletRequestAuthority
         return $types;
     }
 
-    private function couldSubmit(User $user, OutletRequestType $type, Outlet $outlet, ?OutletDetail $detail): bool
+    private function canStartRequestType(User $user, OutletRequestType $type, Outlet $outlet, ?OutletDetail $detail): bool
     {
         $scopes = $this->scopesOf($type, $outlet, $detail, []);
 
@@ -157,12 +157,8 @@ class OutletRequestAuthority
             return false;
         }
 
-        $probe = in_array($type, [OutletRequestType::CloseDetail, OutletRequestType::CloseOutlet], true)
-            ? ['closure_type' => 'PERMANENT']
-            : [];
-
         try {
-            $this->proposal->assertTargetAllows($type, $outlet, $detail, $probe);
+            $this->proposal->assertTargetAllows($type, $outlet, $detail, []);
         } catch (OutletRequestRuleException) {
             return false;
         }

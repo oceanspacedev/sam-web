@@ -65,7 +65,6 @@ Route::middleware(['auth:sanctum', 'logku'])->group(function () {
     Route::get('outlet/{id}/observations', [OutletObservationController::class, 'index'])->whereNumber('id');
     Route::post('outlet/{id}/observations', [OutletObservationController::class, 'store'])->whereNumber('id');
 
-    // OUTLET REQUESTS (NOO and every change of an existing customer: one queue)
     Route::prefix('outlet-requests')->group(function () {
         Route::get('/', [OutletRequestController::class, 'index']);
         Route::post('/', [OutletRequestController::class, 'store']);

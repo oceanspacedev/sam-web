@@ -2,10 +2,6 @@
 
 namespace App\Enums;
 
-/**
- * Whether a customer or one of its points still operates. Separate from the
- * old visit assessment `status_outlet` (MAINTAIN, UNMAINTAIN, UNPRODUCTIVE).
- */
 enum OperationalStatus: string
 {
     case Active = 'ACTIVE';

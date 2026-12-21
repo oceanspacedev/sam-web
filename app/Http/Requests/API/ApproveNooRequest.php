@@ -30,7 +30,6 @@ class ApproveNooRequest extends FormRequest
         return [
             'id' => ['required', 'integer', 'exists:registers,id'],
             'status' => ['required', 'string', 'in:APPROVED'],
-            // Accepted from older apps and ignored: a used code is always refused.
             'duplicate_resolution' => ['sometimes', 'string', 'in:branch,override,reject'],
         ];
     }

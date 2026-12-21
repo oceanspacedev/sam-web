@@ -5,10 +5,6 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
-/**
- * "Toko tutup saat dikunjungi": a field note with evidence. It never changes a
- * point's status and never fulfils a plan; a closure request can follow it.
- */
 class OutletObservation extends Model
 {
     protected $guarded = ['id'];

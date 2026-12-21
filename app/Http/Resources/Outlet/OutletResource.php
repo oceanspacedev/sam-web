@@ -38,7 +38,6 @@ class OutletResource extends JsonResource
 
     private ?int $preferredPointId = null;
 
-    /** Show this point's physical data when the viewer covers it (a visit shows the point it was made at). */
     public function preferringPoint(?int $detailId): static
     {
         $this->preferredPointId = $detailId;
@@ -53,7 +52,6 @@ class OutletResource extends JsonResource
      */
     public function toArray(Request $request): array
     {
-        // Physical fields come from a point the viewer covers, never from an out-of-scope primary.
         $point = $this->resource->pointFor($request->user(), $this->preferredPointId);
 
         return [
@@ -119,7 +117,6 @@ class OutletResource extends JsonResource
             ];
         }
 
-        // Reset acts on one point the user covers; delete needs the whole master.
         return [
             'can_reset' => $user->can('Reset:Outlet'),
             'can_reset_location' => $user->can('ResetLocation:Outlet'),

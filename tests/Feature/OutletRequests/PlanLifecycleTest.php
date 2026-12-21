@@ -21,7 +21,6 @@ beforeEach(function (): void {
     Storage::fake('public');
     Storage::fake('s3');
     Bus::fake();
-    // Monday of ISO week 52, 2026.
     Carbon::setTestNow('2026-12-21 09:00:00');
 
     $this->jakarta = $this->orgUnit('JKT');
@@ -68,7 +67,6 @@ test('a plan lists the points its sales can visit and the review state', functio
         ->assertJsonPath('data.0.outlet.latlong', '-6.200000,106.800000')
         ->assertJsonCount(1, 'data.0.visitable.details');
 
-    // Every point the sales can access closes: the plan waits for the supervisor, nothing is deleted.
     app(OutletWriter::class)
         ->updateDetail($this->primaryPoint($this->outlet), ['operational_status' => OperationalStatus::TemporarilyClosed], null);
     app(PlanFollowUp::class)->syncOutlet($this->outlet->fresh());
@@ -253,7 +251,6 @@ test('a weekly web plan and a daily import plan for one sales and master in one 
     expect(fn () => PlanVisit::updateOrCreateForPeriod($daily))
         ->toThrow(fn (PlanVisitRuleException $refused) => expect($refused->reason())->toBe('plan_week_conflict'));
 
-    // The other order, through restore: a soft-deleted daily plan cannot come back into the taken week.
     PlanVisit::query()->delete();
     $restored = PlanVisit::createOrRestoreForPeriod($daily);
     $restored->delete();
@@ -279,7 +276,6 @@ test('placing a plan locks its sales inside a transaction and reads conflicts as
         ->and($insert)->toBeGreaterThan($ownerLock)
         ->and($queries[$insert][0])->toBeGreaterThan($baseline);
 
-    // A review flag is not a placement: no lock, no transaction of its own.
     $queries = [];
     PlanVisit::query()->sole()->forceFill(['review_reason' => 'cek'])->save();
     expect(collect($queries)->contains(fn (array $query): bool => str_contains($query[1], 'from "users"')))->toBeFalse();

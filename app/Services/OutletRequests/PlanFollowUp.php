@@ -14,12 +14,6 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Validation\ValidationException;
 
-/**
- * Keeps open plans (PJP) consistent with the customer's points. Plans always
- * stay on the master: a plan is only flagged for the supervisor when none of
- * the points its sales can access is active, and unflagged when one is again.
- * Nothing is marked done, deleted or revived automatically.
- */
 class PlanFollowUp
 {
     public const NO_ACTIVE_POINT = 'Tidak ada titik aktif yang dapat diakses sales untuk outlet ini.';
@@ -43,12 +37,6 @@ class PlanFollowUp
             });
     }
 
-    /**
-     * A prospect became, or was matched to, a master: its open plans move to
-     * the master once, same sales and period. When the sales already plans or
-     * visited the master that week, the prospect plan is merged instead: it
-     * keeps its history, stops counting as a target, and gains no realization.
-     */
     public function convertRegisterPlans(Register $register, Outlet $outlet): void
     {
         $this->openPlans(Register::class, $register->id)->get()->each(function (PlanVisit $plan) use ($outlet): void {
@@ -88,11 +76,6 @@ class PlanFollowUp
         ])->save());
     }
 
-    /**
-     * A plan moved to another sales or target is reviewed afresh for the new
-     * pair: the old reason is dropped, and an outlet none of whose active
-     * points the sales reaches is flagged. Not saved; the caller saves.
-     */
     public function reviewPlacement(PlanVisit $plan): void
     {
         $user = User::query()->with('role')->find($plan->user_id);
@@ -126,7 +109,6 @@ class PlanFollowUp
         ));
     }
 
-    /** Plans whose period has not ended, not realized, merged or deleted. */
     private function openPlans(string $visitableType, int $visitableId): Builder
     {
         return PlanVisit::query()

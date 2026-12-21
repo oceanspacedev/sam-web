@@ -391,7 +391,6 @@ class VisitResource extends Resource
                                         if ($state && $get('visitable_type') === Register::class) {
                                             $set('latlong_in', Register::find($state)?->latlong);
                                         } elseif ($state && $get('visitable_type') === Outlet::class) {
-                                            // Picked for the admin only when one point qualifies; never a guess between several.
                                             $options = self::pointOptions($get('user_id'), $state);
 
                                             if (count($options) === 1) {
@@ -611,7 +610,6 @@ class VisitResource extends Resource
             ]);
     }
 
-    /** A field of the point as visited, as far as the viewer may see it. */
     private static function visited(string $path): Closure
     {
         return fn (Visit $record): mixed => data_get($record->snapshotFor(Auth::user()), $path);

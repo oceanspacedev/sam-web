@@ -5,20 +5,6 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Spatie\Permission\PermissionRegistrar;
 
-/**
- * Capabilities of the outlet request queue. Deny by default: a role gets one
- * only when it already holds the permission that did the same job before.
- *
- * - Create:OutletRequest     roles that can view outlets (they submitted outlet
- *                            changes through POST /outlet/{id}).
- * - Approve:OutletRequest    roles that could give final NOO approval.
- *                            A role still has to be the active step's role.
- * - ViewAny:OutletRequest    web roles that list registers.
- * - *:ApprovalWorkflow       roles that edit System Settings.
- *
- * Only permissions this migration creates carry MARKER, and only those are
- * removed on rollback.
- */
 return new class extends Migration
 {
     public const MARKER = 'created by migration 2026_12_21_000100_add_outlet_request_permissions';

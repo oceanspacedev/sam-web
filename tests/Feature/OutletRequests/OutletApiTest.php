@@ -37,7 +37,6 @@ test('outlet show presents only accessible points, statuses and the request type
         ->assertJsonCount(1, 'data.details')
         ->assertJsonPath('data.details.0.id', $this->branch->id)
         ->assertJsonPath('data.details.0.region.name', 'REG BDG')
-        // Compatibility fields come from the accessible point, not the primary one.
         ->assertJsonPath('data.latlong', '-6.900000,107.600000')
         ->assertJsonPath('data.alamat_outlet', 'Jl. Bandung')
         ->assertJsonPath('data.region.id', $this->bandung['reg']->id)
@@ -199,7 +198,6 @@ test('deleting an outlet needs the delete permission and every point in scope', 
         ->deleteJson("/api/outlet/{$this->outlet->id}")
         ->assertForbidden();
 
-    // A local admin who covers only the Bandung point cannot archive the whole master.
     $branchAdmin = $this->scopedUser([$this->bandung], ['ViewAny:Outlet', 'View:Outlet', 'Delete:Outlet']);
     $this->actingAs($branchAdmin, 'sanctum')
         ->getJson("/api/outlet/{$this->outlet->id}")

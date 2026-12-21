@@ -37,7 +37,6 @@ class Visit extends Model
         ];
     }
 
-    /** The point the visit was made at; null for prospects and visits from before points existed. */
     public function outletDetail(): BelongsTo
     {
         return $this->belongsTo(OutletDetail::class);
@@ -76,11 +75,6 @@ class Visit extends Model
         };
     }
 
-    /**
-     * The point as it was at check-in. The sales who made the visit always
-     * sees it; anyone else only when they cover where the point was then,
-     * otherwise just its id and name.
-     */
     public function snapshotFor(?User $viewer): ?array
     {
         $snapshot = $this->outlet_detail_snapshot;
@@ -118,10 +112,6 @@ class Visit extends Model
         ];
     }
 
-    /**
-     * Whether the viewer covers the place as it was visited: the point's
-     * region and cluster at check-in (the snapshot), else the visited record's.
-     */
     public function placeIsCoveredBy(User $viewer): bool
     {
         $snapshot = $this->outlet_detail_snapshot ?? [];

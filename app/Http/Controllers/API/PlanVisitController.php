@@ -49,7 +49,6 @@ class PlanVisitController extends Controller
 
         $compact = $request->boolean('compact', true);
         $user = Auth::user();
-        // An outlet plan shows the points its sales can visit now.
         $visitablePoints = [Outlet::class => ['details' => Outlet::accessibleDetails($user, activeOnly: true)]];
 
         $baseRelations = $compact

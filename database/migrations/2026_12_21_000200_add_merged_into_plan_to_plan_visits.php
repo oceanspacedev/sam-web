@@ -4,11 +4,6 @@ use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 
-/**
- * A prospect plan that could not move to its new master because the sales
- * already planned or visited that master in the week is merged: it stays,
- * with its history, but no longer counts as a separate target.
- */
 return new class extends Migration
 {
     public function up(): void

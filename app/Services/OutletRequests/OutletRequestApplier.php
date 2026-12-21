@@ -13,10 +13,6 @@ use App\Models\User;
 use App\Services\SystemSettingResolver;
 use Illuminate\Support\Arr;
 
-/**
- * What the final approval writes, per type. Runs inside the engine's
- * transaction, after the target rows were locked and re-checked.
- */
 class OutletRequestApplier
 {
     public function __construct(
@@ -92,7 +88,6 @@ class OutletRequestApplier
             'custom_attributes' => $register->custom_attributes,
         ];
 
-        // An outlet already created from this register (older approval paths) is updated, never duplicated.
         $outlet = Outlet::withTrashed()->where('register_id', $register->id)->lockForUpdate()->first();
 
         if ($outlet) {
@@ -166,7 +161,6 @@ class OutletRequestApplier
         return ['outlet_id' => $outlet->id, 'closed_detail_ids' => $closed];
     }
 
-    /** Only the chosen points open; other closed points stay closed. */
     private function reopen(OutletRequest $request, Outlet $outlet, array $detailIds, User $actor, bool $reopenMaster): array
     {
         $active = ['operational_status' => OperationalStatus::Active, 'status_reason' => null, 'reopen_on' => null, 'status_changed_at' => now()];
@@ -184,7 +178,6 @@ class OutletRequestApplier
         return ['outlet_id' => $outlet->id, 'reopened_detail_ids' => array_values(array_map('intval', $detailIds))];
     }
 
-    /** A new or closed point never takes or spreads the limit by itself. */
     private function updateLimit(OutletRequest $request, Outlet $outlet, array $payload, User $actor): array
     {
         $mode = LimitMode::from($payload['limit_mode']);

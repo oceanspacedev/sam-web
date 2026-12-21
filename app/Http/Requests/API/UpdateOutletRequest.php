@@ -19,7 +19,6 @@ class UpdateOutletRequest extends FormRequest
             'nama_pemilik_outlet' => ['nullable', 'string', 'max:255'],
             'nomer_tlp_outlet' => ['nullable', 'string', 'max:50'],
             'latlong' => ['nullable', 'string', 'regex:/^-?\d+(\.\d+)?,-?\d+(\.\d+)?$/'],
-            // The point the address, GPS and photos belong to; needed when the outlet has several.
             'outlet_detail_id' => ['sometimes', 'nullable', 'integer'],
             'client_request_id' => ['sometimes', 'nullable', 'string', 'max:64'],
         ];

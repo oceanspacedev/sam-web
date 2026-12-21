@@ -27,7 +27,6 @@ class PlanVisitPolicy
         return $authUser->can('Create:PlanVisit');
     }
 
-    /** A merged plan is history of a prospect that became a customer: it is not edited back to life. */
     public function update(AuthUser $authUser, PlanVisit $planVisit): bool
     {
         return $authUser->can('Update:PlanVisit') && $planVisit->merged_at === null;

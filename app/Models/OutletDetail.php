@@ -10,11 +10,6 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
-/**
- * One physical point (gerai) of a customer master. Region and cluster are the
- * point's own; badan usaha and divisi mirror the master so access scope can be
- * applied to points directly.
- */
 class OutletDetail extends Model
 {
     use HasFactory;
@@ -29,7 +24,6 @@ class OutletDetail extends Model
 
     public const MEDIA_FIELDS = ['poto_shop_sign', 'poto_depan', 'poto_kiri', 'poto_kanan', 'video'];
 
-    /** Columns copied onto the master's legacy columns when this point is the master's primary point. */
     public const MASTER_MIRROR_FIELDS = [
         'region_id', 'cluster_id', 'distric', 'alamat_outlet', 'latlong', 'radius',
         'poto_shop_sign', 'poto_depan', 'poto_kiri', 'poto_kanan', 'video',
@@ -121,7 +115,6 @@ class OutletDetail extends Model
         return [$lat, $lng];
     }
 
-    /** Great-circle distance in meters between two points. */
     public static function distanceMeters(array $from, array $to): float
     {
         [$lat1, $lng1] = $from;
@@ -138,7 +131,6 @@ class OutletDetail extends Model
         return $this->radius && $this->radius > 0 ? (int) $this->radius : 100;
     }
 
-    /** What a visit stores about the point it was made at. */
     public function snapshot(): array
     {
         return [

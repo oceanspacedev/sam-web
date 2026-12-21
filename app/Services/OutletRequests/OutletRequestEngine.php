@@ -20,23 +20,10 @@ use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
-/**
- * The only state machine of outlet requests: NOO from Register, every change
- * of an existing customer, drafts, revisions, redirects, approvals, and the
- * history of each. Web, mobile, bulk actions and legacy register endpoints
- * all call it; none of them writes a request's status themselves.
- *
- * DRAFT ──submit──▶ PENDING ──approve (not last)──▶ PENDING (next step)
- *   │                 │ ├─approve (last)──▶ APPROVED (applied in the same transaction)
- *   └─cancel─▶ CANCELLED │ ├─reject──▶ REJECTED      ├─revise──▶ REVISION ──resubmit──▶ PENDING
- *                     │ └─cancel──▶ CANCELLED      └─(NOO) redirect──▶ REDIRECTED + new request
- *                     └─(NOO) duplicate──▶ DUPLICATE
- */
 class OutletRequestEngine
 {
     public const ACTIONS = ['APPROVE', 'REJECT', 'REVISE', 'CANCEL', 'REDIRECT', 'DUPLICATE'];
 
-    /** Register fields a NOO request carries; a revision may correct them. */
     private const NOO_FIELDS = OutletRequestProposal::NOO_FIELDS;
 
     private const NOO_MEDIA = ['poto_shop_sign', 'poto_depan', 'poto_kiri', 'poto_kanan', 'poto_ktp', 'video'];
@@ -124,12 +111,6 @@ class OutletRequestEngine
         }
     }
 
-    /**
-     * Opens the NOO request of a register, in the same transaction that
-     * creates or upgrades the NOO. Idempotent: an open request is returned as is.
-     * $legacy keeps the old confirm-then-approve path, with the confirmation the
-     * register already has, for a NOO that was pending before the queue existed.
-     */
     public function openNoo(Register $register, bool $legacy = false): OutletRequest
     {
         if ($open = OutletRequest::query()->open()->where('register_id', $register->id)->first()) {
@@ -166,7 +147,6 @@ class OutletRequestEngine
                     : $this->routes->stepsFor(Type::Noo, $register->badanusaha_id, $register->divisi_id));
 
                 if ($confirmed) {
-                    // The old confirmation is the first step of the old path, already taken.
                     $first = $request->allSteps()->where('position', 1)->first();
                     $first->forceFill([
                         'status' => ApprovalStepStatus::Approved,
@@ -186,11 +166,6 @@ class OutletRequestEngine
         }
     }
 
-    /**
-     * The request deciding a pending NOO. Every NOO created since the queue
-     * exists opened one; a pending or confirmed NOO without any request
-     * predates it and is adopted on its old path.
-     */
     public function nooRequestFor(Register $register): ?OutletRequest
     {
         if ($open = OutletRequest::query()->open()->where('register_id', $register->id)->first()) {
@@ -252,10 +227,6 @@ class OutletRequestEngine
         return $result;
     }
 
-    /**
-     * AR's code and limit on a NOO. Only at the commercial step, by whoever may
-     * decide that step. The code must be free in the divisi, closed masters included.
-     */
     public function setCommercialTerms(OutletRequest $request, User $actor, string $kodeOutlet, int $limit, bool $approveIfNotFinal = false): OutletRequest
     {
         return DB::transaction(function () use ($request, $actor, $kodeOutlet, $limit, $approveIfNotFinal): OutletRequest {
@@ -272,12 +243,6 @@ class OutletRequestEngine
         });
     }
 
-    /**
-     * The requester sends a draft, or a corrected request after "Perlu
-     * Perbaikan". Files not sent again are kept. A changed proposal is approved
-     * again from the first step; an unchanged one goes back to the step that
-     * asked for the correction.
-     */
     public function resubmit(OutletRequest $request, User $actor, array $input, array $media = [], array $evidence = []): OutletRequest
     {
         if ((int) $request->requested_by_id !== (int) $actor->id) {
@@ -444,7 +409,6 @@ class OutletRequestEngine
         return $request->refresh();
     }
 
-    /** Withdrawn by the requester. A withdrawn NOO goes back to a LEAD on the same register. */
     private function cancel(OutletRequest $request, User $actor, ?string $reason): OutletRequest
     {
         if ((int) $request->requested_by_id !== (int) $actor->id) {
@@ -464,11 +428,6 @@ class OutletRequestEngine
         return $request;
     }
 
-    /**
-     * AR found the customer: the NOO closes as REDIRECTED and a request of the
-     * right type on that master starts its own route. Earlier approvals stay
-     * on the NOO; none of them carries over to the new type.
-     */
     private function redirect(OutletRequest $request, ApprovalRequestStep $step, User $actor, string $reason, array $decision): OutletRequest
     {
         $this->assertNoo($request);
@@ -484,8 +443,6 @@ class OutletRequestEngine
         $register = $request->register;
         $fromRegister = $this->payloadFromRegister($type, $register, $detail);
 
-        // AR may adjust fields (a PER_DETAIL point's limit, a corrected address);
-        // the rest comes from the register. Files only ever come from the register.
         $proposal = $this->proposal->normalize(
             $type,
             $outlet,
@@ -531,7 +488,6 @@ class OutletRequestEngine
         ]);
     }
 
-    /** The point already exists with correct data: link it, create nothing. */
     private function duplicate(OutletRequest $request, ApprovalRequestStep $step, User $actor, string $reason, array $decision): OutletRequest
     {
         $this->assertNoo($request);
@@ -636,7 +592,6 @@ class OutletRequestEngine
         $request->forceFill(['submitted_at' => now()])->save();
     }
 
-    /** A new revision of the same route copy; approvals before the revising step are kept when nothing changed. */
     private function restartRoute(OutletRequest $request, bool $keepApprovals): void
     {
         $previous = $request->allSteps()->where('revision', $request->revision)->orderBy('position')->get();
@@ -686,7 +641,6 @@ class OutletRequestEngine
         return $active;
     }
 
-    /** The same decision sent again returns the result it already produced. */
     private function replayed(OutletRequest $request, User $actor, string $action, ?int $stepId): ?OutletRequest
     {
         $terminal = [
@@ -772,7 +726,6 @@ class OutletRequestEngine
         $this->plans->convertRegisterPlans($register, $outlet);
     }
 
-    /** A NOO's data and files live on its register; a correction updates them there. */
     private function correctRegister(OutletRequest $request, array $proposal, array $media): void
     {
         Register::withoutEvents(fn () => $request->register->forceFill([
@@ -820,7 +773,6 @@ class OutletRequestEngine
         ];
     }
 
-    /** Organisation the request is listed under: its point, the proposed point, or the customer's first point. */
     private function listingScope(Type $type, Outlet $outlet, ?OutletDetail $detail, array $proposal): array
     {
         $point = $detail ?? $outlet->details->first();
@@ -839,7 +791,6 @@ class OutletRequestEngine
             ?? throw OutletRequestRuleException::because('detail_required', 'Pilih titik milik outlet ini.');
     }
 
-    /** A reapplication repeats the requester's own rejected or cancelled request on the same target. */
     private function sourceRequest(User $actor, Type $type, Outlet $outlet, ?OutletDetail $detail, mixed $sourceId): ?OutletRequest
     {
         if (blank($sourceId)) {
@@ -860,11 +811,6 @@ class OutletRequestEngine
         return $source;
     }
 
-    /**
-     * The visit note a closure follows up: a note on the point being closed,
-     * or on any point when the whole outlet closes. A reapplication keeps the
-     * note of the request it repeats. A note never closes anything itself.
-     */
     private function observationFor(Type $type, Outlet $outlet, ?OutletDetail $detail, mixed $observationId, ?OutletRequest $source): ?OutletObservation
     {
         if ($source?->observation_id && filled($observationId) && (int) $observationId !== (int) $source->observation_id) {
@@ -888,11 +834,6 @@ class OutletRequestEngine
         return $observation;
     }
 
-    /**
-     * Under row locks: a request is reapplied once, and a note has one live
-     * follow-up. A note whose follow-up was rejected or cancelled can be
-     * followed up again.
-     */
     private function claimLinks(?OutletRequest $source, ?OutletObservation $observation): void
     {
         if ($source) {

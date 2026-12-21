@@ -90,7 +90,6 @@ test('a retry racing the same linked closure gets the winning request id', funct
         'reason' => 'Renovasi', 'payload' => ['closure_type' => 'TEMPORARY'],
     ];
 
-    // The other submission finishes between the initial retry lookup and the note lock.
     $startOther = true;
     $winner = null;
     OutletObservation::retrieved(function () use (&$startOther, &$winner, $engine, $input) {

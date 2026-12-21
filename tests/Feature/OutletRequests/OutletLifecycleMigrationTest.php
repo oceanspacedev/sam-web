@@ -71,7 +71,6 @@ test('the upgrade gives every legacy master one point, keeps ids and files, and 
             ->and($point->region_id)->toBe((int) $outlets[$id]->region_id);
     }
 
-    // The reserved code cannot be taken again, in any spelling.
     expect(fn () => $this->customer($unit, ['kode_outlet' => 'sj001 ']))
         ->toThrow(UniqueConstraintViolationException::class);
     expect(Outlet::findByCode($unit['div']->id, 'sj001')?->id)->toBe($original);
@@ -91,7 +90,6 @@ test('the upgrade can be rolled back and applied again without losing legacy mas
     expect(OutletDetail::query()->where('outlet_id', $outlet->id)->count())->toBe(1)
         ->and(DB::table('outlets')->where('id', $outlet->id)->value('code_key'))->toBe('RB001');
 
-    // A second rollback and upgrade still yields one point per master.
     $migration->down();
     $migration->up();
     expect(OutletDetail::query()->count())->toBe(1);

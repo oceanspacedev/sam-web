@@ -71,7 +71,6 @@ class PlanVisitResource extends JsonResource
                 'nama_lengkap' => $this->creator->nama_lengkap,
             ] : null),
             'can_delete' => $this->canBeDeletedFromApp(),
-            // Set when the plan waits for the supervisor (no visitable point, merged prospect).
             'review_reason' => $this->review_reason,
             'can_check_in' => $this->review_reason === null,
             'created_at' => $this->created_at ? Carbon::parse($this->created_at)->getPreciseTimestamp(3) : null,

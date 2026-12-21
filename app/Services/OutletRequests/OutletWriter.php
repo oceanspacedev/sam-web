@@ -10,12 +10,6 @@ use App\Models\OutletRequest;
 use App\Models\User;
 use Illuminate\Database\UniqueConstraintViolationException;
 
-/**
- * The one place that writes masters and points: request approval, legacy
- * reset and restore, admin forms and imports. It keeps the code unique per
- * divisi, archives every change with the request that caused it, and keeps
- * the master's legacy physical columns equal to its primary point.
- */
 class OutletWriter
 {
     /**

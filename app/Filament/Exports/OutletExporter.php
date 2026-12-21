@@ -72,10 +72,6 @@ class OutletExporter extends BaseExporter
         ];
     }
 
-    /**
-     * Physical data of the point the exporting user sees (the export job runs
-     * as that user), never the master's mirror of a point outside their scope.
-     */
     private static function point(string $path): Closure
     {
         return fn (Outlet $record): mixed => data_get(OutletResource::shownPoint($record), $path);

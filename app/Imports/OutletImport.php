@@ -250,7 +250,6 @@ class OutletImport implements OnEachRow, ShouldQueue, WithChunkReading, WithEven
                 }
             }
 
-            // The code may stay its own, never another master's in the divisi (normalized, archived ones included).
             if (Outlet::findByCode($divisiId, $targetKodeOutlet, $existing->id)) {
                 $message = "Kode outlet {$targetKodeOutlet} sudah dipakai oleh outlet lain di divisi ini.";
 
@@ -316,7 +315,6 @@ class OutletImport implements OnEachRow, ShouldQueue, WithChunkReading, WithEven
         ];
 
         if ($existing) {
-            // Through the writer: the code stays unique and the change is archived; operational status is never touched.
             $this->writer()->updateMaster(
                 $existing,
                 array_filter($payload, static fn ($value) => $value !== null),

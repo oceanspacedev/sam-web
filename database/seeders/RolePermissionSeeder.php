@@ -85,7 +85,6 @@ class RolePermissionSeeder extends Seeder
             'ViewAny:Register', 'View:Register', 'Update:Register',
             'Confirm:Register', 'Approve:Register', 'Reject:Register',
             'Export:Register',
-            // Outlet request queue (NOO and changes of existing customers)
             'ViewAny:OutletRequest', 'View:OutletRequest', 'Create:OutletRequest', 'Approve:OutletRequest',
             // Outlet access (to view during validation)
             'ViewAny:Outlet', 'View:Outlet', 'Update:Outlet',
@@ -104,7 +103,6 @@ class RolePermissionSeeder extends Seeder
             'ViewAny:User', 'View:User', 'Create:User', 'Update:User', 'Delete:User',
             // Outlet management
             'ViewAny:Outlet', 'View:Outlet', 'Reset:Outlet', 'ResetLocation:Outlet',
-            // Outlet requests: submit, and decide steps an approval workflow gives to ASM
             'ViewAny:OutletRequest', 'View:OutletRequest', 'Create:OutletRequest', 'Approve:OutletRequest',
             // Visit monitoring
             'ViewAny:Visit', 'View:Visit',
@@ -124,7 +122,6 @@ class RolePermissionSeeder extends Seeder
         return [
             // Outlet access
             'ViewAny:Outlet', 'View:Outlet',
-            // Outlet requests (changes of existing customers)
             'Create:OutletRequest',
             // Register access
             'ViewAny:Register', 'View:Register', 'Create:Register',

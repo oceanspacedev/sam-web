@@ -22,12 +22,6 @@ use Filament\Schemas\Components\Utilities\Set;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Validation\ValidationException;
 
-/**
- * Decisions on a request from SAM Web. Every action goes through
- * OutletRequestEngine, which checks the step, the actor's rights and scope,
- * and the target again; the visibility flags here come from the same
- * authority the mobile app reads.
- */
 class OutletRequestActions
 {
     /** @return list<Action> */
@@ -63,10 +57,6 @@ class OutletRequestActions
             ->action(fn (OutletRequest $record, array $data, Action $action) => self::run($action, fn () => self::approveRequest($record, $data)));
     }
 
-    /**
-     * Code and limit at the commercial step, then the final approval when the
-     * same user may give it (as one click did before the queue).
-     */
     public static function approveRequest(OutletRequest $request, array $data): OutletRequest
     {
         $user = Auth::user();
@@ -191,7 +181,6 @@ class OutletRequestActions
             }));
     }
 
-    /** A refused decision keeps the form open and says why, instead of an error page. */
     public static function run(Action $action, Closure $decide): void
     {
         try {
@@ -225,7 +214,6 @@ class OutletRequestActions
             }));
     }
 
-    /** Masters of the same divisi within the reviewer's scope, by code or name; closed ones included. */
     private static function masterSelect(OutletRequest $record): Select
     {
         return Select::make('outlet_id')
@@ -246,7 +234,6 @@ class OutletRequestActions
             ->getOptionLabelUsing(fn ($value): ?string => ($outlet = Outlet::query()->visibleTo(Auth::user())->find($value)) ? self::masterLabel($outlet) : null);
     }
 
-    /** Points of the chosen master the reviewer covers. */
     private static function pointSelect(): Select
     {
         return Select::make('outlet_detail_id')
@@ -263,7 +250,6 @@ class OutletRequestActions
         return $outlet->kode_outlet.' — '.$outlet->nama_outlet.($outlet->operational_status?->value === 'ACTIVE' ? '' : ' ('.$outlet->operational_status?->label().')');
     }
 
-    /** The code must be free in the divisi, closed and deleted masters included. */
     private static function freeCodeRule(OutletRequest $record): Closure
     {
         return function (string $attribute, mixed $value, Closure $fail) use ($record): void {

@@ -145,7 +145,6 @@ test('a NOO found to be an existing customer is redirected to Tambah Titik; no n
         ->and($register->fresh()->match_result)->toBe('REDIRECTED')
         ->and($register->fresh()->matched_outlet_id)->toBe($existing->id);
 
-    // The redirected register leaves the pending prospect list.
     $this->actingAs($this->sales, 'sanctum')->getJson('/api/registers/pending')->assertOk()->assertJsonCount(0, 'data');
 
     $this->actingAs($this->ar, 'sanctum')->postJson("/api/outlet-requests/{$replacement->id}/decision", ['action' => 'APPROVE'])->assertOk();
@@ -374,7 +373,6 @@ test('a requester does not see the data of a customer in another region their NO
         ->assertJsonPath('data.nama_outlet', 'Toko Solo')
         ->assertJsonMissing(['nama_outlet' => 'Rahasia']);
 
-    // Once the point in the requester's region exists, the customer is theirs to see.
     $this->actingAs($ar, 'sanctum')->postJson("/api/outlet-requests/{$replacement->id}/decision", ['action' => 'APPROVE'])->assertOk();
     $this->actingAs($this->sales, 'sanctum')->getJson("/api/outlet-requests/{$replacement->id}")
         ->assertJsonPath('data.kode_outlet', 'HID001');

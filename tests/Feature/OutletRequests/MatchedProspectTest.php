@@ -112,7 +112,6 @@ test('a matched NOO stops being a prospect target on every path from the match, 
 
     registerCheckIn($this)->assertStatus(400);
 
-    // Any other path that places a plan (admin form, import, restore) meets the same rule in the model.
     expect(fn () => registerPlan($this))->toThrow(PlanVisitRuleException::class)
         ->and(PlanVisit::query()->count())->toBe(0)
         ->and(Visit::query()->count())->toBe(0);

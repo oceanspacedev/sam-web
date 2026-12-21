@@ -70,10 +70,6 @@ class OutletObserver
         // No action needed for force delete
     }
 
-    /**
-     * Every master has at least one point. Masters created by any path (NOO
-     * approval, admin form, import) get their first point from their own columns.
-     */
     private function createInitialDetail(Outlet $outlet): void
     {
         if ($outlet->details()->exists()) {
@@ -90,11 +86,6 @@ class OutletObserver
         ]);
     }
 
-    /**
-     * Points follow their master's badan usaha and divisi. A legacy path that
-     * still writes the master's physical columns writes its primary point, so
-     * the point and its mirror never disagree.
-     */
     private function syncDetails(Outlet $outlet): void
     {
         if ($outlet->wasChanged(['badanusaha_id', 'divisi_id'])) {

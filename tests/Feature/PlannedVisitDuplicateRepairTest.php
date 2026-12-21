@@ -130,7 +130,6 @@ it('rejects a second check-in after the first succeeds', function () {
     $user = User::factory()->create([
         'role_id' => Role::factory()->create(['can_access_web' => true, 'organizational_scope_level' => 'all'])->id,
     ]);
-    // The check-in is at the outlet: the server refuses one outside the point's radius.
     $outlet = Outlet::factory()->create(['latlong' => '-6.2000,106.8166']);
     $checkin = fn () => $this->actingAs($user, 'sanctum')->postJson('/api/visit/checkin', [
         'outlet_id' => $outlet->id,

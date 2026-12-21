@@ -322,12 +322,10 @@ test('Property 12: Approval Idempotency - approving again never creates or overw
             ->assertOk();
         $outletId = $first->json('meta.outlet_id');
 
-        // The register is APPROVED now: the old endpoint refuses, nothing is written.
         $this->actingAs($user, 'sanctum')
             ->patchJson('/api/registers/'.$register->id.'/approve', ['id' => $register->id, 'status' => 'APPROVED'])
             ->assertStatus(400);
 
-        // The same decision on the request returns the result it already produced.
         $request = OutletRequest::query()->where('register_id', $register->id)->sole();
         $this->actingAs($user, 'sanctum')
             ->postJson('/api/outlet-requests/'.$request->id.'/decision', ['action' => 'APPROVE'])

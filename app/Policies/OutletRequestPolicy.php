@@ -10,10 +10,6 @@ use App\Services\OutletRequests\ApprovalRouteResolver;
 use App\Services\OutletRequests\OutletRequestAuthority;
 use Illuminate\Auth\Access\HandlesAuthorization;
 
-/**
- * Requests change state only through OutletRequestEngine: no create, update
- * or delete here. Seeing one needs scope and involvement (OutletRequestAuthority).
- */
 class OutletRequestPolicy
 {
     use HandlesAuthorization;

@@ -30,15 +30,8 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Validation\ValidationException;
 
-/**
- * Register page actions for a NOO, through its request in the one approval
- * queue: AR sets code and limit at the commercial step, the final step
- * creates the customer. A used code is refused with the way out (redirect or
- * duplicate in Pengajuan Outlet); there is no -CB code and no override.
- */
 class NooApproval
 {
-    /** The pending NOO request of this register, without adopting anything (safe while rendering). */
     public static function pendingRequest(Register $register): ?OutletRequest
     {
         return OutletRequest::query()
@@ -94,7 +87,6 @@ class NooApproval
         return self::decision($register, 'REJECT') !== null;
     }
 
-    /** Whether this user sets code and limit now (the active step is the commercial one). */
     public static function setsTerms(?Register $register): bool
     {
         return self::decision($register)['commercial'] ?? false;
@@ -151,7 +143,6 @@ class NooApproval
             ->action(fn (Collection $records, array $data) => self::bulk($records, 'REJECT', $data['alasan']));
     }
 
-    /** Whether the user could decide some NOO step; each record is still checked on its own. */
     private static function mayDecide(): bool
     {
         $user = Auth::user();
@@ -241,7 +232,6 @@ class NooApproval
             ->send();
     }
 
-    /** Code and limit at the commercial step (checked again after a change), then the final approval when this user may give it. */
     public static function approve(Register $register, array $data): void
     {
         if (self::setsTerms($register) && trim((string) ($data['checked_kode_outlet'] ?? '')) !== trim((string) ($data['kode_outlet'] ?? ''))) {
@@ -299,7 +289,6 @@ class NooApproval
         }
     }
 
-    /** The NOO's request; a NOO pending since before the queue is adopted on its old path. */
     private static function adopted(Register $register): OutletRequest
     {
         return app(OutletRequestEngine::class)->nooRequestFor($register)

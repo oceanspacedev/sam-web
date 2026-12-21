@@ -4,10 +4,8 @@ namespace App\Enums;
 
 enum LimitMode: string
 {
-    /** One approved amount on the master, shared by every point. */
     case Shared = 'SHARED';
 
-    /** Each point carries its own approved amount. */
     case PerDetail = 'PER_DETAIL';
 
     public function label(): string

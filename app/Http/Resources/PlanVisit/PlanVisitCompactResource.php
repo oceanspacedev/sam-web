@@ -52,7 +52,6 @@ class PlanVisitCompactResource extends JsonResource
         $targetType = $isRegisterVisit ? 'register' : 'outlet';
         $targetTypeLabel = $isRegisterVisit ? 'REGISTER' : 'OUTLET';
         $targetBadgeLabel = $isRegisterVisit ? $registerType : 'OUTLET';
-        // An outlet's location is a point the viewer covers (its first visitable one when loaded).
         $place = ! $isRegisterVisit && $this->visitable instanceof Outlet
             ? $this->visitable->pointFor($request->user())
             : $this->visitable;
@@ -86,7 +85,6 @@ class PlanVisitCompactResource extends JsonResource
                 'nama_lengkap' => $this->creator->nama_lengkap,
             ] : null),
             'can_delete' => $this->canBeDeletedFromApp(),
-            // Set when the plan waits for the supervisor (no visitable point, merged prospect).
             'review_reason' => $this->review_reason,
             'can_check_in' => $this->review_reason === null,
             'visitable' => $this->whenLoaded('visitable', function () use ($systemSettings, $targetType, $targetTypeLabel, $registerType, $targetBadgeLabel, $place, $isRegisterVisit) {

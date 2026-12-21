@@ -64,9 +64,6 @@ class RegisterPolicy
         return $authUser->can('DeleteAny:Register');
     }
 
-    // Deciding a NOO needs the capability and the register's organisation in
-    // scope; seeing a register (creator or TM) is a different right. The
-    // outlet request engine checks the active step on top of this.
     public function approve(AuthUser $authUser, Register $register): bool
     {
         return $authUser->can('Approve:Register') && $this->coversRegister($authUser, $register);

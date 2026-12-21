@@ -142,7 +142,6 @@ test('bulk approve decides confirmed NOOs and skips those still waiting for code
     $this->actingAs($confirmOnly);
     NooApproval::approve($confirmed, ['kode_outlet' => 'BULK-1', 'checked_kode_outlet' => 'BULK-1', 'limit' => 1000]);
 
-    // Confirmed before the queue existed: no request until someone acts on it.
     $legacyConfirmed = $this->pendingNoo($this->unit, $this->sales, [
         'status' => 'CONFIRMED', 'kode_outlet' => 'LEGACY-1', 'limit' => 2000, 'confirmed_by_id' => $confirmOnly->id, 'confirmed_at' => now(),
     ]);

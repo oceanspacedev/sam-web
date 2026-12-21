@@ -50,15 +50,10 @@ function something()
     // ..
 }
 
-/**
- * A sales who submits NOOs. Requesters never decide their own request, so
- * approval tests use a requester other than the deciding user.
- */
 function nooRequesterId(): int
 {
     static $id = null;
 
-    // One requester per test: the database is rebuilt between tests.
     if ($id === null || ! User::query()->whereKey($id)->exists()) {
         $id = User::factory()->create()->id;
     }

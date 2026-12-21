@@ -9,11 +9,6 @@ use App\Models\OutletDetail;
 use App\Models\User;
 use Illuminate\Support\Collection;
 
-/**
- * Which point (gerai) of a master a sales visits. Plans stay on the master;
- * the visit records the point actually visited. The point must belong to the
- * master, be in the sales' scope, be active, and contain the check-in GPS.
- */
 class VisitPoints
 {
     /**
@@ -142,7 +137,6 @@ class VisitPoints
         return $coordinates !== null && OutletDetail::distanceMeters($from, $coordinates) <= $point->effectiveRadius();
     }
 
-    /** Explains why a named point cannot be visited, without revealing points outside the scope. */
     private function unavailable(Outlet $outlet, int $detailId): BadRequestException
     {
         $point = OutletDetail::query()->where('outlet_id', $outlet->id)->find($detailId);

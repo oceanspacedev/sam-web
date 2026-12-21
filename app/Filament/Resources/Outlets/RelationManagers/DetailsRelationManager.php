@@ -11,7 +11,6 @@ use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Auth;
 
-/** The customer's points the admin covers, with their media. Points change only through Pengajuan Outlet. */
 class DetailsRelationManager extends RelationManager
 {
     protected static ?string $title = 'Titik / Gerai';

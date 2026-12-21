@@ -13,10 +13,6 @@ use App\Models\Register;
 use App\Models\Role;
 use App\Models\User;
 
-/**
- * Organisation units, scoped users and customers with points, for outlet
- * lifecycle tests.
- */
 trait BuildsOutletLifecycle
 {
     /** @return array{bu: BadanUsaha, div: Division, reg: Region, clus: Cluster} */
@@ -105,7 +101,6 @@ trait BuildsOutletLifecycle
         return OutletDetail::query()->where('outlet_id', $outlet->id)->orderBy('id')->firstOrFail();
     }
 
-    /** A NOO as the sales app submits it; creating it opens its request. */
     protected function pendingNoo(array $unit, User $sales, array $attributes = []): Register
     {
         return Register::create([

@@ -167,7 +167,6 @@ class PlanVisitWeeklyReport
                     // The summary status and porsi colour are the viewer's rules.
                     $viewerSettings,
                 ),
-                // Coverage counts a customer once for the whole team, however many visited it.
                 'total_activities' => (int) $rows->sum('total_activities'),
                 'unique_outlets' => $this->uniqueOutlets($this->range($week), $scope),
             ],
@@ -239,7 +238,6 @@ class PlanVisitWeeklyReport
 
         // Status and porsi colour of the summed numbers, by each sales' own rules.
         $settingsOf = $this->settingsLookup(array_keys($merged));
-        // A customer visited in several weeks is one customer reached in the period.
         $range = [$period->first()->start()->toDateString(), $period->last()->endExclusive()->toDateString()];
         $reached = $this->uniqueOutletsPerUser($range, array_keys($merged));
 
@@ -513,7 +511,6 @@ class PlanVisitWeeklyReport
 
         $query = DB::table('plan_visits')
             ->whereNull('plan_visits.deleted_at')
-            // A prospect plan merged into its master's week is not a second target.
             ->whereNull('plan_visits.merged_at')
             ->where('plan_visits.period_start', '>=', $start)
             ->where('plan_visits.period_start', '<', $end)
@@ -547,11 +544,6 @@ class PlanVisitWeeklyReport
         return $query->where("{$table}.visitable_type", Outlet::class);
     }
 
-    /**
-     * Selects the dealer a plan or visit counts for: a prospect linked to a
-     * master (converted, redirected or matched) counts as that master, so its
-     * plan or visit and the master's in one week are one dealer.
-     */
     private function asDealer(Builder $query, string $table): Builder
     {
         $links = DB::table('registers')

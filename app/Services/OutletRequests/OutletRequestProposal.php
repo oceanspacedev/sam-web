@@ -14,15 +14,10 @@ use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\ValidationException;
 
-/**
- * What each request type may propose, and the target states it may start
- * from. The same checks run at submission and again at final approval.
- */
 class OutletRequestProposal
 {
     private const LATLONG = 'regex:/^-?\d+(\.\d+)?,\s*-?\d+(\.\d+)?$/';
 
-    /** Register fields a NOO correction may change. */
     public const NOO_FIELDS = ['nama_outlet', 'alamat_outlet', 'nama_pemilik_outlet', 'nomer_tlp_outlet', 'distric', 'latlong'];
 
     /**
@@ -63,7 +58,6 @@ class OutletRequestProposal
             $this->assertRegionInDivision($outlet, $proposal);
         }
 
-        // A correction carries only what differs from the current data; new files always count.
         $current = match ($type) {
             OutletRequestType::UpdateDetail => $detail,
             OutletRequestType::UpdateProfile => $outlet,
@@ -78,7 +72,6 @@ class OutletRequestProposal
                 ARRAY_FILTER_USE_BOTH,
             );
 
-            // A new region or cluster is kept as the full pair, so the destination is always known.
             if (isset($proposal['region_id']) || isset($proposal['cluster_id'])) {
                 $proposal = [...$proposal, ...$placement];
             }
@@ -108,10 +101,6 @@ class OutletRequestProposal
         return $proposal;
     }
 
-    /**
-     * The target must be in a state the type can change. Runs again at final
-     * approval, so a request does not apply to a point that changed meanwhile.
-     */
     public function assertTargetAllows(OutletRequestType $type, Outlet $outlet, ?OutletDetail $detail, array $payload): void
     {
         if ($outlet->trashed()) {
@@ -164,11 +153,6 @@ class OutletRequestProposal
         }
     }
 
-    /**
-     * Counts every active point of the customer, not only those the requester
-     * can see, from $outlet->details: at final approval those are the rows the
-     * engine read with FOR UPDATE, never an older snapshot.
-     */
     public function isLastActiveDetail(Outlet $outlet, OutletDetail $detail): bool
     {
         return $outlet->details
@@ -188,7 +172,6 @@ class OutletRequestProposal
             'distric' => ['sometimes', 'string', 'max:255'],
             'latlong' => ['sometimes', 'string', self::LATLONG],
             'radius' => ['sometimes', 'nullable', 'integer', 'min:10', 'max:5000'],
-            // Region and cluster move together: one without the other is refused.
             'region_id' => ['required_with:cluster_id', 'integer', 'exists:regions,id'],
             'cluster_id' => ['required_with:region_id', 'integer', 'exists:clusters,id'],
         ];

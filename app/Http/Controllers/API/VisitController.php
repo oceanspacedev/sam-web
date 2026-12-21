@@ -331,7 +331,6 @@ class VisitController extends Controller
 
         return [
             'visitable' => fn (MorphTo $morphTo) => $morphTo->morphWith([
-                // Only points the viewer covers: an outlet's physical data never comes from another region's point.
                 Outlet::class => [...$hierarchy, 'details' => Outlet::accessibleDetails($viewer)],
                 Register::class => [
                     ...$hierarchy,
@@ -349,11 +348,6 @@ class VisitController extends Controller
         ];
     }
 
-    /**
-     * A sales sees their own visits. A monitor sees a visit when they cover
-     * where it took place (as recorded at check-in, so history survives a
-     * sales' reassignment) or the sales who made it; never any other.
-     */
     private function canSeeVisit(User $user, Visit $visit): bool
     {
         if ((int) $visit->user_id === (int) $user->id) {
@@ -620,7 +614,6 @@ class VisitController extends Controller
         $rankByDistance = $context === 'extracall' && $hasCoordinates;
         $useNearestTargets = $rankByDistance && $search === '';
 
-        // A master is a target once, while it and one of the user's points are active.
         $outletsQuery = Outlet::with(['badanusaha:id,name', 'divisi:id,name'])
             ->withAccessibleDetails($user, activeOnly: true)
             ->visibleTo($user)
@@ -781,10 +774,6 @@ class VisitController extends Controller
         return $target;
     }
 
-    /**
-     * Narrows outlets to those with an accessible active point near the user,
-     * nearest first, in SQL where it can. Distances are refined per point in PHP.
-     */
     private function nearOutlets(Builder $outlets, User $user, float $lat, float $lng, ?float $radiusKm, ?int $limit): Builder
     {
         $points = OutletDetail::query()

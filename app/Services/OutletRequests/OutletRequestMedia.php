@@ -9,11 +9,6 @@ use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
 use Throwable;
 
-/**
- * Stores the files sent with a request before it is decided. Nothing reaches
- * an outlet or point until the final approval copies these paths there.
- * Validation (type, size, signature) happens in the form request first.
- */
 class OutletRequestMedia
 {
     public const DIRECTORY = 'outlet-requests';

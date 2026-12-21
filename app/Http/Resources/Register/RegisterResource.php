@@ -106,7 +106,6 @@ class RegisterResource extends JsonResource
             'created_at' => Carbon::parse($this->created_at)->getPreciseTimestamp(3),
             'updated_at' => Carbon::parse($this->updated_at)->getPreciseTimestamp(3),
 
-            // Outlet request deciding this register, and the customer it was matched to.
             'outlet_request_id' => $this->whenLoaded('latestOutletRequest', fn () => $this->latestOutletRequest?->id),
             'outlet_request_status' => $this->whenLoaded('latestOutletRequest', fn () => $this->latestOutletRequest?->status->value),
             'outlet_request_step' => $this->whenLoaded('latestOutletRequest', fn () => $this->latestOutletRequest?->activeStep()?->role_name),
@@ -159,8 +158,6 @@ class RegisterResource extends JsonResource
             return $flags;
         }
 
-        // The request decides what can happen now: its active step, the
-        // viewer's fit for it, and scope. Permissions alone are not enough.
         $outletRequest = $this->latestOutletRequest;
         $engine = $outletRequest->status->isOpen()
             ? app(OutletRequestAuthority::class)->actions($user, $outletRequest)

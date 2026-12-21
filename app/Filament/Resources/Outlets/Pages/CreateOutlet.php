@@ -12,12 +12,6 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Validation\ValidationException;
 
-/**
- * A master entered by an admin (Create:Outlet) for a customer that already
- * exists outside SAM. It goes through the writer like every other path: a
- * code free in the divisi (normalized, closed masters included) and an
- * organization the admin covers.
- */
 class CreateOutlet extends CreateRecord
 {
     protected static string $resource = OutletResource::class;

@@ -15,20 +15,10 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Support\Collection;
 
-/**
- * One request for one action on the customer data (NOO or a change of an
- * existing master or point). State changes only through OutletRequestEngine.
- *
- * `before` is the target as the requester saw it, `payload` the proposal,
- * `target_versions` the versions of the rows the final approval will write.
- * `badanusaha_id`..`cluster_id` is the scope of the target (the point, or the
- * register for NOO) used for queue listing.
- */
 class OutletRequest extends Model
 {
     public const ROUTE_WORKFLOW = 'WORKFLOW';
 
-    /** NOO that was pending before the queue existed: keeps its confirm-then-approve path. */
     public const ROUTE_LEGACY = 'LEGACY';
 
     protected $guarded = ['id'];
@@ -89,7 +79,6 @@ class OutletRequest extends Model
         return $this->belongsTo(OutletObservation::class);
     }
 
-    /** Steps of every revision, oldest first. */
     public function allSteps(): HasMany
     {
         return $this->hasMany(ApprovalRequestStep::class)->orderBy('revision')->orderBy('position');
@@ -100,7 +89,6 @@ class OutletRequest extends Model
         return $this->hasMany(OutletRequestEvent::class)->orderBy('id');
     }
 
-    /** Steps of the current revision, in order. */
     public function currentSteps(): Collection
     {
         return $this->allSteps->where('revision', $this->revision)->sortBy('position')->values();
@@ -120,18 +108,12 @@ class OutletRequest extends Model
         return $step->position === $this->currentSteps()->max('position');
     }
 
-    /**
-     * Pending requests of others whose active step matches the user's role or
-     * one of the user's permissions, within the user's listing scope. A
-     * narrowing query: OutletRequestAuthority makes the exact decision.
-     */
     public function scopeAwaitingDecisionBy(Builder $query, User $user): Builder
     {
         $superAdmin = $user->role?->name === config('filament-shield.super_admin.name');
         $permissions = $user->getAllPermissions()->pluck('name')->all();
 
         if (in_array(OutletRequestAuthority::REJECT_NOO, $permissions, true)) {
-            // Whoever may reject registers sees NOOs waiting at either NOO step.
             $permissions = [...$permissions, ...ApprovalRouteResolver::NOO_PERMISSIONS];
         }
 
@@ -152,7 +134,6 @@ class OutletRequest extends Model
         return $query->whereIn('status', array_map(fn (OutletRequestStatus $status) => $status->value, OutletRequestStatus::open()));
     }
 
-    /** Requests whose target scope the user covers. */
     public function scopeVisibleTo(Builder $query, User $user): Builder
     {
         if (! $user->role) {
@@ -179,7 +160,6 @@ class OutletRequest extends Model
             ])));
     }
 
-    /** Display name of the customer the request is about. */
     public function subjectName(): ?string
     {
         return $this->payload['nama_outlet'] ?? $this->outlet?->nama_outlet ?? $this->register?->nama_outlet;

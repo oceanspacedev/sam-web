@@ -86,7 +86,6 @@ test('ADD_DETAIL goes from submission to an applied point, with files, history a
         ->assertJsonPath('data.history.0.event', 'SUBMITTED')
         ->assertJsonPath('data.history.1.event', 'APPROVED');
 
-    // The same decision again returns the same result and writes nothing.
     $this->actingAs($this->ar, 'sanctum')
         ->postJson("/api/outlet-requests/{$id}/decision", ['action' => 'APPROVE', 'step_id' => $step->id])
         ->assertOk()
@@ -291,7 +290,6 @@ test('a configured route runs its steps in order; revision without change keeps 
         ->assertJsonPath('data.current_role', $arRole->name)
         ->assertJsonPath('data.steps.0.status', 'APPROVED');
 
-    // A changed proposal goes back to the first step.
     $this->actingAs($ar, 'sanctum')->postJson("/api/outlet-requests/{$id}/decision", ['action' => 'REVISE', 'reason' => 'Nama salah']);
     $this->actingAs($this->sales, 'sanctum')->postJson("/api/outlet-requests/{$id}/resubmit", ['payload' => ['nama_pemilik_outlet' => 'Budi Santoso']])
         ->assertOk()

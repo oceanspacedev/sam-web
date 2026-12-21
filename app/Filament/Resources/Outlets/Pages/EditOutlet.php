@@ -18,7 +18,6 @@ class EditOutlet extends EditRecord
 {
     protected static string $resource = OutletResource::class;
 
-    /** Saves the code and MAINTAIN status through the writer, which keeps the code unique and archives the change. */
     protected function handleRecordUpdate(Model $record, array $data): Model
     {
         try {

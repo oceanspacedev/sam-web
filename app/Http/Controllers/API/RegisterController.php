@@ -259,7 +259,6 @@ class RegisterController extends Controller
             $lead['type'] = 'NOO';
             $previousAttributeImages = $this->registerAttributes->imagePaths($lead->custom_attributes);
             $lead['custom_attributes'] = $customAttributes;
-            // Saving the NOO opens its request (RegisterObserver), in this transaction.
             $upgraded = DB::transaction(fn (): bool => $lead->update());
 
             // Images replaced during the upgrade are no longer referenced.
@@ -715,7 +714,6 @@ class RegisterController extends Controller
                 ]);
             }
 
-            // Creating the NOO opens its request (RegisterObserver), in this transaction.
             $register = DB::transaction(fn (): Register => Register::create($data));
 
             if ($register) {
@@ -764,7 +762,6 @@ class RegisterController extends Controller
     public function confirmNoo(ConfirmNooRequest $request)
     {
         try {
-            // Authorized by the form request (capability and scope), not register visibility.
             $register = Register::query()->findOrFail($request->id);
 
             // Only NOO can be confirmed.
@@ -780,8 +777,6 @@ class RegisterController extends Controller
             $outletRequest = $this->outletRequests->nooRequestFor($register)
                 ?? throw new BadRequestException('Register sudah diproses sebelumnya');
 
-            // AR's confirmation is the NOO's commercial step: code and limit,
-            // checked for uniqueness in the divisi, and the step decided.
             $this->outletRequests->setCommercialTerms(
                 $outletRequest,
                 Auth::user(),
@@ -871,7 +866,6 @@ class RegisterController extends Controller
     public function approveNoo(ApproveNooRequest $request)
     {
         try {
-            // Authorized by the form request (capability and scope), not register visibility.
             $register = Register::query()->findOrFail($request->id);
 
             // Only NOO can be approved.
@@ -893,8 +887,6 @@ class RegisterController extends Controller
             $outletRequest = $this->outletRequests->nooRequestFor($register)
                 ?? throw new BadRequestException('Register sudah diproses sebelumnya');
 
-            // A used code is refused (422 duplicate_code) with the actions AR can
-            // take instead; no -CB code and no overwrite of an existing master.
             $outletRequest = $this->outletRequests->decide($outletRequest, Auth::user(), ['action' => 'APPROVE']);
             $register->refresh();
             $result = $outletRequest->result ?? [];
@@ -935,7 +927,6 @@ class RegisterController extends Controller
     public function rejectNoo(RejectNooRequest $request)
     {
         try {
-            // Authorized by the form request (capability and scope), not register visibility.
             $register = Register::query()->findOrFail($request->id);
 
             // Only NOO can be rejected.

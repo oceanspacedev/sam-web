@@ -216,8 +216,6 @@ test('outlet change archives endpoint returns paginated history', function (): v
 });
 
 test('legacy outlet update becomes requests and changes nothing before approval', function (): void {
-    // Replaces "manual outlet update creates change archive": the old endpoint
-    // wrote the outlet directly and reactivated it to MAINTAIN.
     $user = outletArchiveUser();
     $user->role->givePermissionTo(Permission::firstOrCreate(['name' => 'Create:OutletRequest', 'guard_name' => 'web']));
     app(PermissionRegistrar::class)->forgetCachedPermissions();

@@ -6,12 +6,6 @@ use App\Models\Register;
 use App\Services\OutletRequests\OutletRequestEngine;
 use Illuminate\Console\Command;
 
-/**
- * Puts NOOs that were pending before the outlet request queue existed into
- * the queue, on their old confirm-then-approve path. Safe to run again: a
- * register that already has a request is skipped. Register endpoints adopt
- * such a NOO on first use too, so running this is for the web inbox.
- */
 class AdoptLegacyNooRequests extends Command
 {
     protected $signature = 'outlet-requests:adopt-legacy-noos {--dry-run : Hitung saja tanpa membuat pengajuan}';

@@ -33,11 +33,6 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\HtmlString;
 
-/**
- * Pengajuan Outlet: the one queue of NOO and changes of existing customers.
- * Lists what the user may decide now, what they submitted, and (for admins)
- * requests stuck because no one can decide the active step.
- */
 class OutletRequestResource extends Resource
 {
     protected static ?string $model = OutletRequest::class;
@@ -238,10 +233,6 @@ class OutletRequestResource extends Resource
         ]);
     }
 
-    /**
-     * Requests in the user's scope. Users who neither decide nor monitor
-     * requests see their own, plus NOOs when they hold a NOO step permission.
-     */
     public static function getEloquentQuery(): Builder
     {
         $user = Auth::user();
@@ -285,7 +276,6 @@ class OutletRequestResource extends Resource
         ];
     }
 
-    /** Pending, and no user could decide the active step now. */
     public static function isStuck(OutletRequest $record): bool
     {
         return $record->status === OutletRequestStatus::Pending

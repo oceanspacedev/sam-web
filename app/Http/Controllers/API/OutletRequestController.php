@@ -94,7 +94,6 @@ class OutletRequestController extends Controller
         }
 
         if (! $outletRequest->wasRecentlyCreated) {
-            // A retry of a request already stored: the first files stay, these go.
             $this->media->discard(OutletRequestMedia::paths($staged));
         }
 
@@ -130,11 +129,6 @@ class OutletRequestController extends Controller
         return $this->respond($outletRequest->load([...self::RELATIONS, 'events']), 'Pengajuan dikirim ulang');
     }
 
-    /**
-     * Requests whose active step this user may decide now. The SQL narrows by
-     * status, step and listing scope; the authority then checks each request
-     * exactly (whole-outlet requests need every point in scope).
-     */
     private function inbox($query, User $user, int $perPage, int $page): LengthAwarePaginator
     {
         $decidable = $query->awaitingDecisionBy($user)
@@ -152,7 +146,6 @@ class OutletRequestController extends Controller
         );
     }
 
-    /** Not found unless the user may see the request; existence is not disclosed. */
     private function viewable(User $user, int $id): OutletRequest
     {
         $outletRequest = OutletRequest::query()->with(self::RELATIONS)->find($id);

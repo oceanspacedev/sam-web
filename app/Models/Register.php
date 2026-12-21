@@ -173,29 +173,21 @@ class Register extends Model
         return $this->hasMany(OutletRequest::class)->orderBy('id');
     }
 
-    /** The newest request about this register (NOO or the request it was redirected to). */
     public function latestOutletRequest(): HasOne
     {
         return $this->hasOne(OutletRequest::class)->latestOfMany();
     }
 
-    /** Existing master this register was matched to (redirected or duplicate). */
     public function matchedOutlet(): BelongsTo
     {
         return $this->belongsTo(Outlet::class, 'matched_outlet_id')->withTrashed();
     }
 
-    /** Master this prospect became or was matched to, if any. */
     public function linkedOutletId(): ?int
     {
         return $this->matched_outlet_id ?? $this->outlet?->id;
     }
 
-    /**
-     * Registers that can still be a prospect target (search, plan, visit): not
-     * approved, not rejected, and not yet a customer or matched to one. The
-     * others stay readable as history.
-     */
     public function scopeOpenProspect(Builder $query): Builder
     {
         return $query
@@ -204,7 +196,6 @@ class Register extends Model
             ->whereDoesntHave('outlet');
     }
 
-    /** Why this register can no longer be planned or visited as a prospect, or null while it can. */
     public function prospectRefusal(): ?string
     {
         return match (true) {

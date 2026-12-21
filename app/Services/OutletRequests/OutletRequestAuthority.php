@@ -14,11 +14,6 @@ use App\Models\Role;
 use App\Models\User;
 use App\Support\OrganizationalEffectiveGrants;
 
-/**
- * Who may submit and who may decide, re-checked on every call (rights can
- * change while a request waits). Deny by default: a capability permission,
- * the right step, and scope over every organisation the request touches.
- */
 class OutletRequestAuthority
 {
     public const SUBMIT = 'Create:OutletRequest';
@@ -95,7 +90,6 @@ class OutletRequestAuthority
             $scopes[] = self::scopeOf($detail);
         }
 
-        // Where the point would be: proposed placement, completed by its current one.
         if ($type->carriesDetailData() && (isset($payload['region_id']) || isset($payload['cluster_id']))) {
             $scopes[] = [
                 ...$master,
@@ -112,7 +106,6 @@ class OutletRequestAuthority
         return $this->scopesOf($request->type, $request->outlet, $request->detail, $request->payload ?? [], $request->register);
     }
 
-    /** A draft that names no point or region yet needs only the capability; sending it checks scope in full. */
     public function canSubmit(User $user, OutletRequestType $type, ?Outlet $outlet, ?OutletDetail $detail, array $payload, bool $draft = false): bool
     {
         $scopes = $this->scopesOf($type, $outlet, $detail, $payload);
@@ -133,7 +126,6 @@ class OutletRequestAuthority
             return [];
         }
 
-        // Whole-outlet scope needs every point, not only the ones a caller loaded.
         $outlet = Outlet::withTrashed()->with('details')->findOrFail($outlet->id);
         $reachable = $outlet->details->filter(fn (OutletDetail $detail): bool => $this->covers($user, [self::scopeOf($detail)]));
 
@@ -165,7 +157,6 @@ class OutletRequestAuthority
             return false;
         }
 
-        // A permanent closure is the most permissive probe: a temporarily closed target may still close for good.
         $probe = in_array($type, [OutletRequestType::CloseDetail, OutletRequestType::CloseOutlet], true)
             ? ['closure_type' => 'PERMANENT']
             : [];
@@ -179,7 +170,6 @@ class OutletRequestAuthority
         return true;
     }
 
-    /** The step this user may take $action on now, or null. */
     public function decidableStep(User $user, OutletRequest $request, string $action = 'APPROVE'): ?ApprovalRequestStep
     {
         $step = $request->activeStep();
@@ -191,11 +181,6 @@ class OutletRequestAuthority
         return $this->fitsStep($user, $step, $action) && $this->covers($user, $this->scopesOfRequest($request)) ? $step : null;
     }
 
-    /**
-     * A role step needs that role and the capability to decide requests. A
-     * permission step (NOO confirm or approve) needs that permission; whoever
-     * may reject registers may still reject the NOO at either step.
-     */
     public function fitsStep(User $user, ApprovalRequestStep $step, string $action = 'APPROVE'): bool
     {
         if ($step->permission !== null) {
@@ -210,10 +195,6 @@ class OutletRequestAuthority
             && $user->can(self::DECIDE);
     }
 
-    /**
-     * The NOO step where AR sets code and limit: the confirm step when the
-     * route has one, otherwise the last step.
-     */
     public function isCommercialStep(OutletRequest $request, ApprovalRequestStep $step): bool
     {
         if ($request->type !== OutletRequestType::Noo) {
@@ -227,10 +208,6 @@ class OutletRequestAuthority
             : $request->isFinalStep($step);
     }
 
-    /**
-     * The requester, or someone in scope who monitors requests, may decide
-     * requests, fits one of this request's steps, or already decided one.
-     */
     public function canView(User $user, OutletRequest $request): bool
     {
         if ((int) $request->requested_by_id === (int) $user->id) {
@@ -246,12 +223,6 @@ class OutletRequestAuthority
         return $involved && $this->covers($user, $this->scopesOfRequest($request));
     }
 
-    /**
-     * Whether the viewer may see the customer behind the request: the
-     * request's scope (a requester always sees their own NOO data) and the
-     * master it is about, which a requester whose NOO was matched to another
-     * region's customer does not cover.
-     */
     public function canSeeTarget(User $user, OutletRequest $request): bool
     {
         $ownNoo = $request->type === OutletRequestType::Noo && (int) $request->requested_by_id === (int) $user->id;
@@ -283,7 +254,6 @@ class OutletRequestAuthority
             'can_set_code' => $step !== null && $this->isCommercialStep($request, $step),
             'can_cancel' => $isRequester && $request->status->isOpen(),
             'can_resubmit' => $isRequester && in_array($request->status, [OutletRequestStatus::Draft, OutletRequestStatus::Revision], true),
-            // Sent again as a new request; only once, and only while the requester may still submit it.
             'can_reapply' => $isRequester && ! $isNoo
                 && in_array($request->status, [OutletRequestStatus::Rejected, OutletRequestStatus::Cancelled], true)
                 && $request->outlet !== null
@@ -292,7 +262,6 @@ class OutletRequestAuthority
         ];
     }
 
-    /** Whether anyone could decide the active step now. False means the request is stuck: the admin must act. */
     public function hasEligibleDecider(OutletRequest $request): bool
     {
         $step = $request->activeStep();

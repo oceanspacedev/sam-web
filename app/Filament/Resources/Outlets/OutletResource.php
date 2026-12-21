@@ -58,7 +58,6 @@ class OutletResource extends Resource
 
     protected static ?int $navigationSort = 1;
 
-    /** Points, profile and limit change through an approved request; the form edits only the code and MAINTAIN status. */
     private const REQUEST_NOTE = 'Data fisik, profil, organisasi, dan limit diubah melalui Pengajuan Outlet.';
 
     public static function form(Schema $schema): Schema
@@ -685,7 +684,6 @@ class OutletResource extends Resource
             ])
             ->toolbarActions([
                 BulkActionGroup::make([
-                    // Each record needs every one of its points in scope (OutletPolicy).
                     DeleteBulkAction::make()
                         ->authorize('deleteAny')
                         ->authorizeIndividualRecords('delete'),
@@ -710,20 +708,12 @@ class OutletResource extends Resource
             return parent::getEloquentQuery()->whereRaw('1 = 0');
         }
 
-        // A master is listed once when the user covers one of its points, and
-        // its physical data comes only from those points (shownPoint).
         return parent::getEloquentQuery()
             ->visibleTo($user)
             ->withAccessibleDetails($user)
             ->with(FilamentTableEagerLoad::hierarchy('badanusaha', 'divisi'));
     }
 
-    /**
-     * The point whose address, GPS, photos, region and status this viewer
-     * sees: the first of their points loaded with the record. The master's
-     * own physical columns mirror its primary point, which a branch-only
-     * admin does not cover.
-     */
     public static function shownPoint(Outlet $record): OutletDetail|Outlet|null
     {
         return $record->pointFor(Auth::user());

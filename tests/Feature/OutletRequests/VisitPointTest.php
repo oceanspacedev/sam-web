@@ -19,7 +19,6 @@ beforeEach(function (): void {
 
     $this->jakarta = $this->orgUnit('JKT');
     $this->bandung = $this->orgUnit('BDG', $this->jakarta['bu'], $this->jakarta['div']);
-    // Primary point in Jakarta at -6.2,106.8; a second point in Bandung at -6.9,107.6.
     $this->outlet = $this->customer($this->jakarta, ['kode_outlet' => 'SJ001', 'nama_outlet' => 'Toko Sejahtera']);
     $this->primary = $this->primaryPoint($this->outlet);
     $this->branch = $this->point($this->outlet, $this->bandung, ['name' => 'Sejahtera Bandung', 'latlong' => '-6.900000,107.600000', 'radius' => 50]);
@@ -45,7 +44,6 @@ test('check-in binds the chosen point inside its radius and keeps a snapshot of 
         ->assertJsonPath('data.outlet_detail_snapshot.name', 'Sejahtera Bandung')
         ->assertJsonPath('data.outlet_detail_snapshot.latlong', '-6.900000,107.600000');
 
-    // A later move does not rewrite where the visit was.
     $this->branch->update(['alamat_outlet' => 'Alamat baru', 'latlong' => '-6.95,107.65']);
     $visit = Visit::query()->sole();
 
@@ -117,7 +115,6 @@ test('an older app without a point checks in only when exactly one visitable poi
         ->assertStatus(400)
         ->assertJsonPath('data.reason', 'out_of_radius');
 
-    // A second point at the same place as the Bandung one: no guessing.
     $twin = $this->point($this->outlet, $this->bandung, ['latlong' => '-6.900100,107.600100']);
     checkIn($this, $this->sales, ['outlet_id' => $this->outlet->id, 'latlong_in' => '-6.9,107.6'])
         ->assertStatus(400)
@@ -202,7 +199,6 @@ test('a sales who covers only the branch never sees the primary point in visit d
     $list = $this->getJson('/api/visit?compact=0&period=today')->assertOk();
     expect($list->json('data.0.outlet.latlong'))->toBe('-6.900000,107.600000');
 
-    // Without loaded points, an outlet resource still picks a point the viewer covers.
     $resource = (new OutletResource(Outlet::query()->find($this->outlet->id)))
         ->toArray(request()->setUserResolver(fn () => $branchOnly));
     expect($resource['latlong'])->toBe('-6.900000,107.600000')
@@ -225,7 +221,6 @@ test('a monitor sees visits of sales in scope, and the visited point only where 
     $elsewhere = $this->scopedUser([$this->orgUnit('SBY')], ['ViewAny:Outlet', 'View:Outlet', 'ViewAny:Visit'], level: 'region');
     $this->actingAs($elsewhere, 'sanctum')->getJson("/api/visit/{$visitId}")->assertNotFound();
 
-    // The sales keeps the full historical snapshot of their own visit.
     $this->actingAs($this->sales, 'sanctum')->getJson("/api/visit/{$visitId}")
         ->assertJsonPath('data.outlet_detail_snapshot.latlong', '-6.900000,107.600000');
 });

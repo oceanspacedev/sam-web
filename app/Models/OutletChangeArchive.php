@@ -20,7 +20,6 @@ class OutletChangeArchive extends Model
 
     public const ACTION_APPROVAL_OVERRIDE = 'approval_override';
 
-    /** A change applied by the final approval of an outlet request. */
     public const ACTION_REQUEST = 'request';
 
     protected $guarded = [

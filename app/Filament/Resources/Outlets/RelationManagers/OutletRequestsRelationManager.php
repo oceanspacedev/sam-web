@@ -13,7 +13,6 @@ use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Auth;
 
-/** Requests on this customer the admin may see; decisions happen on the request page. */
 class OutletRequestsRelationManager extends RelationManager
 {
     protected static ?string $title = 'Pengajuan';

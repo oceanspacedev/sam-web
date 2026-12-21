@@ -161,7 +161,6 @@ class OperationalDashboardData
      */
     private function planSummary(User $viewer, array $range): array
     {
-        // A merged prospect plan is history, not a target.
         $query = $this->scopedQuery(PlanVisit::class, $viewer)->whereNull('plan_visits.merged_at');
         $dueRange = (clone $query)->whereBetween('plan_visits.tanggal_visit', [
             $range['currentStart'],

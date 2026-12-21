@@ -49,7 +49,6 @@ class PlanVisit extends Model
     /** Columns that record who made a plan; kept when an existing active plan is updated. */
     public const ORIGIN_COLUMNS = ['created_by', 'source'];
 
-    /** Columns that place a plan: one sales, one target, one period. */
     public const PERIOD_KEY = ['user_id', 'visitable_type', 'visitable_id', 'schedule_scope', 'period_start'];
 
     /**
@@ -68,13 +67,11 @@ class PlanVisit extends Model
         ];
     }
 
-    /** The master plan a converted prospect plan was merged into, if the week had one. */
     public function mergedInto(): BelongsTo
     {
         return $this->belongsTo(self::class, 'merged_into_plan_id')->withTrashed();
     }
 
-    /** Plans that count as their own target: not merged into another. */
     public function scopeNotMerged(Builder $query): Builder
     {
         return $query->whereNull($query->qualifyColumn('merged_at'));
@@ -246,12 +243,6 @@ class PlanVisit extends Model
         return $this;
     }
 
-    /**
-     * A plan stays on the master, and only for a master that can be visited:
-     * the outlet is active and has an active point. Plans whose sales lose
-     * every accessible point are flagged for review instead (PlanFollowUp).
-     * A prospect is planned only while it is still an open prospect.
-     */
     public function assertTargetVisitable(): void
     {
         if ($this->trashed() || ! $this->visitable_id) {
@@ -380,14 +371,6 @@ class PlanVisit extends Model
         });
     }
 
-    /**
-     * A write that places a plan (new, moved, re-assigned, re-targeted or
-     * restored) runs in a transaction that first locks the row of each sales
-     * it touches, and the placement rules then read current rows. So the web,
-     * the import, the app and register conversion cannot both place the same
-     * target in one ISO week for one sales, even at the same moment. Other
-     * writes (review flags, realization) take no lock.
-     */
     public function save(array $options = []): bool
     {
         if ($this->exists && ! $this->isDirty([...self::PERIOD_KEY, 'deleted_at'])) {

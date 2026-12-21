@@ -50,7 +50,6 @@ class VisitResource extends JsonResource
             // Backward compatibility
             'outlet_id' => $this->outlet_id,
             'register_id' => $this->register_id,
-            // The point visited and how it looked then; null for prospects and older visits.
             'outlet_detail_id' => $this->outlet_detail_id,
             'outlet_detail_snapshot' => $this->resource->snapshotFor($request->user()),
             'tipe_visit' => $this->tipe_visit,

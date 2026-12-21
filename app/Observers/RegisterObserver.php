@@ -6,13 +6,6 @@ use App\Exceptions\Api\OutletRequestRuleException;
 use App\Models\Register;
 use App\Services\OutletRequests\OutletRequestEngine;
 
-/**
- * A register's decision status is written by OutletRequestEngine only (it
- * saves registers without events). Any other path that tries to confirm,
- * approve or reject a NOO, or to create a customer from it, is refused, and a
- * NOO that comes into being on any path opens its request. A NOO matched to
- * an existing customer is history: it cannot become a LEAD or a NOO again.
- */
 class RegisterObserver
 {
     private const DECIDED = ['CONFIRMED', 'APPROVED', 'REJECTED'];

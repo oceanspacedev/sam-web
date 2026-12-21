@@ -14,10 +14,6 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\HtmlString;
 
-/**
- * "Toko tutup saat dikunjungi" notes on the points the admin covers, with the
- * closure request that followed, if any. A note never closes a point itself.
- */
 class ObservationsRelationManager extends RelationManager
 {
     protected static ?string $title = 'Catatan Kunjungan';

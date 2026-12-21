@@ -5,18 +5,6 @@ use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
-/**
- * Outlet lifecycle (Skema-Outlet-SAM.md): one customer master, many points
- * (outlet_details), and one approval queue for every change (outlet_requests).
- *
- * Additive only. Every existing master keeps its id and columns, and gets one
- * detail built from its own physical data, with the same id-free history.
- * Codes are reserved per division through `code_key`. A legacy duplicate
- * code keeps its row and data; only the oldest row of the group reserves the
- * code, the others are flagged DUPLICATE_CODE for review. Codes with a -CBn
- * suffix are flagged BRANCH_CODE and never merged automatically.
- * Old visits keep outlet_detail_id null: the point they were made at is unknown.
- */
 return new class extends Migration
 {
     public function up(): void
@@ -245,7 +233,6 @@ return new class extends Migration
         });
     }
 
-    /** One detail per master that has none yet, copied from the master's own columns. */
     private function backfillDetails(): void
     {
         DB::table('outlets')
@@ -280,11 +267,6 @@ return new class extends Migration
             });
     }
 
-    /**
-     * Reserves each code once per division, soft-deleted masters included.
-     * The oldest row of a duplicate group keeps the code; the others keep their
-     * data and are flagged for review instead of being renamed or merged.
-     */
     private function backfillCodeKeys(): void
     {
         $taken = [];

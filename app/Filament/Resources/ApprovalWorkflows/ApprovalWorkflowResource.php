@@ -27,13 +27,6 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 
-/**
- * Approver roles, in order, per request type, badan usaha and divisi. Empty
- * badan usaha or divisi means "every"; the most specific active rule wins
- * (ApprovalRouteResolver). A request copies its route when submitted, so an
- * edit here only affects later requests. Without a rule a NOO goes to AR
- * (confirm, then approve) and other requests to roles with Approve:OutletRequest.
- */
 class ApprovalWorkflowResource extends Resource
 {
     protected static ?string $model = ApprovalWorkflow::class;
@@ -139,7 +132,6 @@ class ApprovalWorkflowResource extends Resource
             ]);
     }
 
-    /** The rule and its ordered steps in one transaction; positions are rewritten from 1. */
     public static function save(array $data, ?ApprovalWorkflow $workflow = null): ApprovalWorkflow
     {
         return DB::transaction(function () use ($data, $workflow): ApprovalWorkflow {
@@ -169,7 +161,6 @@ class ApprovalWorkflowResource extends Resource
             return $query;
         }
 
-        // Rules for every badan usaha belong to full-access admins only.
         return $query->whereIn('badanusaha_id', OrganizationalHierarchyOptions::badanUsahaQuery(self::user(), false)->select('badan_usahas.id'));
     }
 
@@ -180,7 +171,6 @@ class ApprovalWorkflowResource extends Resource
         ];
     }
 
-    /** One rule per type, badan usaha and divisi; "every" (empty) counts as a value. */
     private static function uniqueRule(Get $get, ?ApprovalWorkflow $record): Closure
     {
         return function (string $attribute, mixed $value, Closure $fail) use ($get, $record): void {
@@ -200,7 +190,6 @@ class ApprovalWorkflowResource extends Resource
         };
     }
 
-    /** A step whose role cannot decide requests would leave every request stuck there. */
     private static function deciderRoleRule(): Closure
     {
         return function (string $attribute, mixed $value, Closure $fail): void {

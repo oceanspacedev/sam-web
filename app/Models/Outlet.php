@@ -49,10 +49,6 @@ class Outlet extends Model
         'status_changed_at' => 'datetime',
     ];
 
-    /**
-     * Master columns whose change makes a pending request about the master stale.
-     * The legacy physical columns are a mirror of the primary point and are not here.
-     */
     public const VERSIONED_FIELDS = [
         'kode_outlet', 'nama_outlet', 'nama_pemilik_outlet', 'nomer_tlp_outlet', 'badanusaha_id', 'divisi_id',
         'limit', 'limit_mode', 'operational_status',
@@ -61,8 +57,6 @@ class Outlet extends Model
     protected static function booted(): void
     {
         static::saving(function (self $outlet): void {
-            // Every write path reserves the code; the unique (divisi_id, code_key) index refuses a duplicate.
-            // A legacy duplicate keeps a null key until its code changes.
             if (! $outlet->exists || $outlet->isDirty('kode_outlet')) {
                 $outlet->code_key = self::codeKey($outlet->kode_outlet);
             }
@@ -80,7 +74,6 @@ class Outlet extends Model
         return $key === '' ? null : $key;
     }
 
-    /** A master (soft-deleted ones included) already holding this code in the divisi. */
     public static function findByCode(int $divisiId, ?string $kodeOutlet, ?int $exceptId = null): ?self
     {
         $key = self::codeKey($kodeOutlet);
@@ -102,7 +95,6 @@ class Outlet extends Model
         return $this->hasMany(OutletDetail::class)->orderBy('id');
     }
 
-    /** The point the master's legacy physical columns mirror: the oldest one. */
     public function primaryDetail(): HasOne
     {
         return $this->hasOne(OutletDetail::class)->oldestOfMany();
@@ -325,10 +317,6 @@ class Outlet extends Model
             ->limit($limit);
     }
 
-    /**
-     * A master is visible once, when the user can access at least one of its
-     * points, closed points included (history stays searchable).
-     */
     public function scopeVisibleTo(Builder $query, User $user): Builder
     {
         if (! $user->role) {
@@ -342,11 +330,6 @@ class Outlet extends Model
         return $query->whereHas('details', fn (Builder $details) => $details->visibleTo($user));
     }
 
-    /**
-     * Loads `details` with only the points this user can access, active ones
-     * only for visiting. Resources then present these points and take the
-     * compatibility fields from the first of them.
-     */
     public function scopeWithAccessibleDetails(Builder $query, User $user, bool $activeOnly = false): Builder
     {
         return $query->with(['details' => self::accessibleDetails($user, $activeOnly)]);
@@ -361,13 +344,6 @@ class Outlet extends Model
             ->with(['region', 'cluster']);
     }
 
-    /**
-     * The point whose physical data (address, GPS, photos, region) a viewer
-     * sees: $preferredId or the first of the loaded `details` (loaded as the
-     * viewer's accessible points), else the first point the viewer covers.
-     * Never the master's mirror of a point outside the viewer's scope. Without
-     * a viewer (console, jobs) the master itself.
-     */
     public function pointFor(?User $viewer, ?int $preferredId = null): OutletDetail|self|null
     {
         if (! $this->relationLoaded('details') && ! $viewer) {
@@ -402,11 +378,6 @@ class Outlet extends Model
         ));
     }
 
-    /**
-     * Whether the user covers every point of this customer, closed ones
-     * included, read fresh rather than from a loaded (scoped) relation.
-     * Whole-master actions (delete, restore, master edits and archives) need it.
-     */
     public function isWhollyCoveredBy(User $user): bool
     {
         if (! $user->role) {

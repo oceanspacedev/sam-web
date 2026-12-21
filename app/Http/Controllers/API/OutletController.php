@@ -95,8 +95,6 @@ class OutletController extends Controller
             ]);
         }
 
-        // A master is listed once when the user can access one of its points;
-        // its points, closed ones included, are the accessible ones only.
         $query->visibleTo($user)->withAccessibleDetails($user);
 
         // Apply search filter
@@ -114,7 +112,6 @@ class OutletController extends Controller
             }
         }
 
-        // Region and cluster belong to points: match a point the user can access there.
         foreach (['region_id', 'cluster_id'] as $field) {
             if ($request->filled($field)) {
                 $query->whereHas('details', fn (Builder $details) => $details->visibleTo($user)->where($field, $request->integer($field)));
@@ -264,7 +261,6 @@ class OutletController extends Controller
         ])->response()->setStatusCode(202);
     }
 
-    /** One legacy change as a request; null when it changes nothing (the other half may). */
     private function submitLegacy(User $user, Outlet $outlet, array $submission, array $media, ?string $clientRequestId)
     {
         [$type, $detailId, $payload] = $submission;
@@ -274,7 +270,6 @@ class OutletController extends Controller
                 'type' => $type->value,
                 'outlet_id' => $outlet->id,
                 'outlet_detail_id' => $detailId,
-                // A retried old-app call with an id maps to the same request per type.
                 'client_request_id' => $clientRequestId
                     ? Uuid::uuid5(Uuid::NAMESPACE_URL, 'legacy-outlet-update:'.$clientRequestId.':'.$type->value)->toString()
                     : (string) Str::uuid(),
@@ -517,7 +512,6 @@ class OutletController extends Controller
             ->when($seesPrimary, fn (Builder $query) => $query->orWhereNull('outlet_detail_id'));
     }
 
-    /** The master, with only the points this user can access (closed ones included). */
     private function visibleOutlet(User $user, int $id, bool $lock = false): Outlet
     {
         return Outlet::query()

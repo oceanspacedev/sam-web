@@ -5,17 +5,6 @@ namespace App\Services\OutletRequests;
 use App\Enums\OutletRequestType;
 use App\Models\ApprovalWorkflow;
 
-/**
- * The ordered approver steps for a request type in a badan usaha and divisi.
- * Most specific active rule first: (BU, divisi), (BU, any divisi), (any, any).
- * A configured step names a role. A step whose role no longer exists stays in
- * the route under its name, so nobody can skip it and the admin sees why the
- * request is stuck.
- *
- * Without a rule the request goes to AR, decided by AR's capability rather
- * than the role's name: NOO keeps its confirm (code and limit) then approve
- * steps, every other type has one step.
- */
 class ApprovalRouteResolver
 {
     public const DEFAULT_LABEL = 'AR';

@@ -21,12 +21,6 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\ValidationException;
 
-/**
- * Reset and restore from SAM Web, through the same OutletMaintenance the API
- * uses: a reset clears one point the admin covers (a single-point customer
- * keeps its master archive), never reopens it, and keeps the yearly limits;
- * a master archive is restored only by someone who covers every point.
- */
 class OutletMaintenanceActions
 {
     public static function reset(bool $locationOnly): Action
@@ -53,7 +47,6 @@ class OutletMaintenanceActions
             }));
     }
 
-    /** Bulk reset: an outlet where the admin covers several points is skipped (choose the point on its page). */
     public static function bulkReset(bool $locationOnly): BulkAction
     {
         return BulkAction::make($locationOnly ? 'resetLocation' : 'reset')
@@ -121,7 +114,6 @@ class OutletMaintenanceActions
             }));
     }
 
-    /** Archives of points the user covers; master archives only with the primary point. */
     public static function visibleArchives(Builder $query, Outlet $outlet): Builder
     {
         $points = self::points($outlet)->modelKeys();

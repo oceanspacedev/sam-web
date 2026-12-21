@@ -6,12 +6,6 @@ use App\Enums\ApprovalStepStatus;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
-/**
- * A request's copy of one approval step, per revision. The copy is taken when
- * the request is submitted, so later workflow edits only affect later requests.
- * A step names either a role (configured route) or a permission (legacy NOO
- * route kept for registers that were pending before the queue existed).
- */
 class ApprovalRequestStep extends Model
 {
     protected $guarded = ['id'];

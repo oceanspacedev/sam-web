@@ -9,10 +9,6 @@ use App\Models\Region;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Str;
 
-/**
- * The request's proposal next to the target as it was when submitted
- * (`before`), field by field, for the reviewer.
- */
 class OutletRequestComparison
 {
     private const LABELS = [
@@ -78,7 +74,6 @@ class OutletRequestComparison
             ->all();
     }
 
-    /** The target's fields as submitted: the point's own values over the customer's. */
     private static function current(OutletRequest $request): array
     {
         $before = $request->before ?? [];

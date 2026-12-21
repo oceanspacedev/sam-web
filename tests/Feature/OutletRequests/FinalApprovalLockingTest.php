@@ -44,7 +44,6 @@ function closePoint($test, OutletDetail $point): OutletRequest
 test('the last-active-point rule counts the rows the engine locked, not a fresh read', function () {
     $outlet = $this->outlet->fresh();
     $locked = OutletDetail::query()->where('outlet_id', $outlet->id)->orderBy('id')->get();
-    // What the second approval reads with FOR UPDATE once the first committed.
     $locked->firstWhere('id', $this->first->id)->operational_status = OperationalStatus::Closed;
     $outlet->setRelation('details', $locked);
 
@@ -66,7 +65,6 @@ test('closing the last two active points: the second final approval is refused, 
     expect(fn () => $engine->decide($closeSecond->fresh(), $this->ar, ['action' => 'APPROVE']))
         ->toThrow(fn (OutletRequestRuleException $refused) => expect($refused->getData()['reason'] ?? null)->toBe('last_active_detail'));
 
-    // The final approval read the points once, as one locked set: no separate existence check.
     $pointReads = collect($queries)->filter(fn (string $sql): bool => str_contains($sql, 'from "outlet_details"'));
     expect($pointReads->filter(fn (string $sql): bool => str_contains($sql, 'exists'))->all())->toBe([]);
 

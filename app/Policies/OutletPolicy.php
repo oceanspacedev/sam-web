@@ -78,7 +78,6 @@ class OutletPolicy
         return $authUser->can('ResetLocation:Outlet');
     }
 
-    /** Master-level actions need every point of the customer in the user's scope. */
     private static function wholeMaster(AuthUser $authUser, Outlet $outlet): bool
     {
         return $authUser instanceof User && $outlet->isWhollyCoveredBy($authUser);

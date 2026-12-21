@@ -5,6 +5,7 @@ use App\Http\Middleware\RateLimitUploads;
 use App\Http\Resources\Outlet\OutletResource;
 use App\Models\Outlet;
 use App\Models\Visit;
+use App\Services\FileUploadService;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Tests\Concerns\BuildsOutletLifecycle;
@@ -51,6 +52,40 @@ test('check-in binds the chosen point inside its radius and keeps a snapshot of 
     expect($visit->visitable_id)->toBe($this->outlet->id)
         ->and($visit->outlet_detail_snapshot['alamat_outlet'])->toBe('Jl. Titik')
         ->and($visit->outlet_detail_snapshot['region']['name'])->toBe('REG BDG');
+});
+
+test('a store closed during the photo upload no longer accepts a check-in', function () {
+    $uploads = app(FileUploadService::class);
+    $this->mock(FileUploadService::class, function ($mock) use ($uploads) {
+        $mock->shouldReceive('temporaryDisk')->andReturn($uploads->temporaryDisk());
+        $mock->shouldReceive('storeTemporary')->once()->andReturnUsing(function ($file, $folder) use ($uploads) {
+            $this->branch->update(['operational_status' => OperationalStatus::Closed]);
+
+            return $uploads->storeTemporary($file, $folder);
+        });
+    });
+
+    checkIn($this, $this->sales, [
+        'outlet_id' => $this->outlet->id, 'outlet_detail_id' => $this->branch->id, 'latlong_in' => '-6.9,107.6',
+    ])->assertStatus(400)->assertJsonPath('data.reason', 'detail_inactive');
+
+    expect(Visit::count())->toBe(0);
+});
+
+test('a nearby search limits the number of masters, even if the first has ten closer points', function () {
+    for ($i = 0; $i < 9; $i++) {
+        $this->point($this->outlet, $this->bandung, ['latlong' => '-6.9001,107.6001']);
+    }
+    $other = $this->customer($this->bandung, [
+        'kode_outlet' => 'SJ002', 'nama_outlet' => 'Toko Sejahtera Dua', 'latlong' => '-6.91,107.61',
+    ]);
+
+    $this->actingAs($this->sales, 'sanctum');
+    foreach (['&search=Sejahtera', ''] as $search) {
+        $rows = $this->getJson('/api/visit/targets?lat=-6.9&lng=107.6&limit=2'.$search)
+            ->assertOk()->json('data');
+        expect(array_column($rows, 'id'))->toBe([$this->outlet->id, $other->id]);
+    }
 });
 
 test('check-in refuses a point outside the radius, closed, of another outlet, or out of scope', function () {

@@ -551,6 +551,8 @@ Query:
 | `nearby_radius_km` | no | numeric, between 5 and 10, default 10 |
 | `limit` | no | integer, min 1, max 100, default 10 |
 
+Order: with `context=extracall` and both `lat` and `lng`, targets come nearest first. Without `search`, the list holds only targets within `nearby_radius_km`. With `search`, it holds the nearest matches at any distance, and matches without a usable `latlong` come last, by name. Otherwise targets are ordered by name.
+
 Output `200`: `meta.message = "berhasil mendapatkan target visit"`, `data = target[]`.
 
 Outlet target fields:

@@ -21,6 +21,7 @@ use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\MorphTo;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -614,7 +615,8 @@ class VisitController extends Controller
         $limit = min((int) $request->input('limit', 10), 100);
         $nearbyRadiusKm = (float) $request->input('nearby_radius_km', 10);
         $hasCoordinates = $request->filled(['lat', 'lng']);
-        $useNearestTargets = $context === 'extracall' && $search === '' && $hasCoordinates;
+        $rankByDistance = $context === 'extracall' && $hasCoordinates;
+        $useNearestTargets = $rankByDistance && $search === '';
 
         $outletsQuery = Outlet::with(['badanusaha:id,name', 'divisi:id,name', 'region:id,name', 'cluster:id,name'])
             ->visibleTo($user)
@@ -678,26 +680,43 @@ class VisitController extends Controller
                 ->filter(fn (?array $target): bool => $target !== null)
                 ->values();
 
-            $targets = $outlets->concat($registers)
-                ->filter(fn (array $target): bool => ($target['_distance'] ?? INF) <= $nearbyRadiusKm)
-                ->sort(function (array $first, array $second): int {
-                    $distanceCompare = ($first['_distance'] ?? INF) <=> ($second['_distance'] ?? INF);
-                    if ($distanceCompare !== 0) {
-                        return $distanceCompare;
-                    }
-
-                    return strcasecmp((string) ($first['nama'] ?? ''), (string) ($second['nama'] ?? ''));
-                })
-                ->map(function (array $target): array {
-                    unset($target['_distance']);
-
-                    return $target;
-                })
-                ->values();
+            $targets = $this->sortTargetsByDistance(
+                $outlets->concat($registers)
+                    ->filter(fn (array $target): bool => ($target['_distance'] ?? INF) <= $nearbyRadiusKm)
+            );
 
             if ($hasLimit) {
                 $targets = $targets->take($limit)->values();
             }
+        } elseif ($rankByDistance) {
+            // A search lists the nearest matches first, at any distance; matches without a
+            // usable latlong follow them, by name.
+            $lat = (float) $request->input('lat');
+            $lng = (float) $request->input('lng');
+
+            $outlets = $this->orderByDistance($outletsQuery, $lat, $lng, $limit)
+                ->get()
+                ->map(function (Outlet $outlet) use ($lat, $lng): array {
+                    $target = $this->formatOutletTarget($outlet);
+                    $target['_distance'] = $this->distanceFromLatlong($outlet->latlong, $lat, $lng);
+
+                    return $target;
+                });
+
+            $registers = $this->orderByDistance($registersQuery, $lat, $lng, $limit)
+                ->get()
+                ->filter(fn (Register $register): bool => $this->systemSettings->allowsRegisterVisitForModel($register))
+                ->values()
+                ->map(function (Register $register) use ($lat, $lng): array {
+                    $target = $this->formatRegisterTarget($register);
+                    $target['_distance'] = $this->distanceFromLatlong($register->latlong, $lat, $lng);
+
+                    return $target;
+                });
+
+            $targets = $this->sortTargetsByDistance($outlets->concat($registers))
+                ->take($limit)
+                ->values();
         } else {
             $outlets = $outletsQuery
                 ->orderBy('nama_outlet')
@@ -790,6 +809,32 @@ class VisitController extends Controller
                 $register->cluster_id ? (int) $register->cluster_id : null,
             ),
         ];
+    }
+
+    /**
+     * Nearest first, then by name; targets without a usable latlong (`_distance` null) go last.
+     * Drops the internal `_distance` key.
+     *
+     * @param  Collection<int, array<string, mixed>>  $targets
+     * @return Collection<int, array<string, mixed>>
+     */
+    private function sortTargetsByDistance(Collection $targets): Collection
+    {
+        return $targets
+            ->sort(function (array $first, array $second): int {
+                $distanceCompare = ($first['_distance'] ?? INF) <=> ($second['_distance'] ?? INF);
+                if ($distanceCompare !== 0) {
+                    return $distanceCompare;
+                }
+
+                return strcasecmp((string) ($first['nama'] ?? ''), (string) ($second['nama'] ?? ''));
+            })
+            ->map(function (array $target): array {
+                unset($target['_distance']);
+
+                return $target;
+            })
+            ->values();
     }
 
     private function distanceFromLatlong(?string $latlong, float $userLat, float $userLng): ?float
@@ -885,17 +930,7 @@ class VisitController extends Controller
             return $query;
         }
 
-        $distanceFormula = "
-            (
-                6371 * acos(
-                    cos(radians(?))
-                    * cos(radians(CAST(SUBSTRING_INDEX(latlong, ',', 1) AS DECIMAL(10, 8))))
-                    * cos(radians(CAST(SUBSTRING_INDEX(latlong, ',', -1) AS DECIMAL(11, 8))) - radians(?))
-                    + sin(radians(?))
-                    * sin(radians(CAST(SUBSTRING_INDEX(latlong, ',', 1) AS DECIMAL(10, 8))))
-                )
-            )
-        ";
+        $distanceFormula = $this->latlongDistanceSql();
         $distanceBindings = [$latitude, $longitude, $latitude];
         $existingColumns = $query->getQuery()->columns;
 
@@ -914,6 +949,44 @@ class VisitController extends Controller
         }
 
         return $query;
+    }
+
+    /**
+     * Ranks a search by distance in SQL and keeps the nearest `$limit`, so a broad keyword still
+     * returns the matches around the user instead of the first ones by name. Rows without a
+     * usable latlong rank last. Without SQL distance support every match is ranked in PHP.
+     */
+    private function orderByDistance(Builder $query, float $latitude, float $longitude, int $limit): Builder
+    {
+        if (! $this->supportsSqlLatlongDistance($query)) {
+            return $query;
+        }
+
+        return $query
+            ->orderByRaw("CASE WHEN latlong IS NULL OR latlong IN ('', '-') THEN 1 ELSE 0 END")
+            ->orderByRaw($this->latlongDistanceSql(), [$latitude, $longitude, $latitude])
+            ->orderBy('nama_outlet')
+            ->limit($limit);
+    }
+
+    /**
+     * Distance in km from the point bound as (lat, lng, lat) to the row's "lat,lng". The cosine is
+     * clamped to [-1, 1]: for a row at, or within centimetres of, that point rounding can push it
+     * just past 1, where ACOS returns NULL and the nearest target would drop out of the list.
+     */
+    private function latlongDistanceSql(): string
+    {
+        return "
+            (
+                6371 * acos(LEAST(1, GREATEST(-1,
+                    cos(radians(?))
+                    * cos(radians(CAST(SUBSTRING_INDEX(latlong, ',', 1) AS DECIMAL(10, 8))))
+                    * cos(radians(CAST(SUBSTRING_INDEX(latlong, ',', -1) AS DECIMAL(11, 8))) - radians(?))
+                    + sin(radians(?))
+                    * sin(radians(CAST(SUBSTRING_INDEX(latlong, ',', 1) AS DECIMAL(10, 8))))
+                )))
+            )
+        ";
     }
 
     private function supportsSqlLatlongDistance(Builder $query): bool

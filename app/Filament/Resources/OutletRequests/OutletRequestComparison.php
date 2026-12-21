@@ -1,0 +1,107 @@
+<?php
+
+namespace App\Filament\Resources\OutletRequests;
+
+use App\Enums\OutletRequestType;
+use App\Models\Cluster;
+use App\Models\OutletRequest;
+use App\Models\Region;
+use Illuminate\Support\Arr;
+use Illuminate\Support\Str;
+
+/**
+ * The request's proposal next to the target as it was when submitted
+ * (`before`), field by field, for the reviewer.
+ */
+class OutletRequestComparison
+{
+    private const LABELS = [
+        'name' => 'Nama titik',
+        'nama_outlet' => 'Nama outlet',
+        'nama_pemilik_outlet' => 'Pemilik',
+        'nomer_tlp_outlet' => 'Telepon',
+        'ktp_outlet' => 'KTP/NPWP',
+        'alamat_outlet' => 'Alamat',
+        'distric' => 'Distrik',
+        'latlong' => 'Koordinat',
+        'radius' => 'Radius (m)',
+        'region_id' => 'Region',
+        'cluster_id' => 'Cluster',
+        'kode_outlet' => 'Kode outlet',
+        'limit' => 'Limit',
+        'limit_mode' => 'Mode limit',
+        'detail_limits' => 'Limit per titik',
+        'closure_type' => 'Jenis penutupan',
+        'reopen_on' => 'Rencana buka',
+        'detail_ids' => 'Titik yang dibuka',
+    ];
+
+    private const MEDIA_LABELS = [
+        'poto_shop_sign' => 'Shop sign',
+        'poto_depan' => 'Foto depan',
+        'poto_kiri' => 'Foto kiri',
+        'poto_kanan' => 'Foto kanan',
+        'poto_ktp' => 'Foto KTP',
+        'video' => 'Video',
+    ];
+
+    /** @return list<array{field: string, before: string, after: string, changed: bool}> */
+    public static function rows(OutletRequest $request): array
+    {
+        $current = self::current($request);
+
+        return collect(Arr::except($request->payload ?? [], [...OutletRequestType::FILE_FIELDS, 'evidence']))
+            ->map(function (mixed $value, string $key) use ($request, $current): array {
+                $before = $request->type === OutletRequestType::Noo ? '—' : self::format($key, $current[$key] ?? null, $request);
+                $after = self::format($key, $value, $request);
+
+                return ['field' => self::LABELS[$key] ?? Str::headline($key), 'before' => $before, 'after' => $after, 'changed' => $before !== $after];
+            })
+            ->values()
+            ->all();
+    }
+
+    /** @return list<array{field: string, label: string, before: string|null, after: string}> files the request proposes */
+    public static function media(OutletRequest $request): array
+    {
+        $current = self::current($request);
+
+        return collect(OutletRequestType::FILE_FIELDS)
+            ->filter(fn (string $field): bool => filled($request->payload[$field] ?? null))
+            ->map(fn (string $field): array => [
+                'field' => $field,
+                'label' => self::MEDIA_LABELS[$field],
+                'before' => filled($current[$field] ?? null) && $current[$field] !== '-' ? $current[$field] : null,
+                'after' => $request->payload[$field],
+            ])
+            ->values()
+            ->all();
+    }
+
+    /** The target's fields as submitted: the point's own values over the customer's. */
+    private static function current(OutletRequest $request): array
+    {
+        $before = $request->before ?? [];
+
+        return [...Arr::except($before, ['detail', 'details']), ...($before['detail'] ?? [])];
+    }
+
+    private static function format(string $key, mixed $value, OutletRequest $request): string
+    {
+        if (blank($value)) {
+            return '—';
+        }
+
+        $points = collect($request->before['details'] ?? [])->keyBy('id');
+
+        return match ($key) {
+            'region_id' => Region::withTrashed()->find($value)?->name ?? '#'.$value,
+            'cluster_id' => Cluster::withTrashed()->find($value)?->name ?? '#'.$value,
+            'limit' => number_format((float) $value, 0, ',', '.'),
+            'closure_type' => $value === 'PERMANENT' ? 'Permanen' : 'Sementara',
+            'detail_ids' => collect($value)->map(fn ($id) => $points[$id]['name'] ?? 'Titik #'.$id)->implode(', '),
+            'detail_limits' => collect($value)->map(fn ($limit, $id) => ($points[$id]['name'] ?? 'Titik #'.$id).': '.number_format((float) $limit, 0, ',', '.'))->implode('; '),
+            default => is_array($value) ? json_encode($value, JSON_UNESCAPED_UNICODE) : (string) $value,
+        };
+    }
+}

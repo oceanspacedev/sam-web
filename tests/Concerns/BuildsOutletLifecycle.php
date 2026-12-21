@@ -9,6 +9,7 @@ use App\Models\Outlet;
 use App\Models\OutletDetail;
 use App\Models\Permission;
 use App\Models\Region;
+use App\Models\Register;
 use App\Models\Role;
 use App\Models\User;
 
@@ -102,5 +103,35 @@ trait BuildsOutletLifecycle
     protected function primaryPoint(Outlet $outlet): OutletDetail
     {
         return OutletDetail::query()->where('outlet_id', $outlet->id)->orderBy('id')->firstOrFail();
+    }
+
+    /** A NOO as the sales app submits it; creating it opens its request. */
+    protected function pendingNoo(array $unit, User $sales, array $attributes = []): Register
+    {
+        return Register::create([
+            'nama_outlet' => 'Toko '.uniqid(),
+            'alamat_outlet' => 'Jl. Baru 1',
+            'nama_pemilik_outlet' => 'Pak Budi',
+            'nomer_tlp_outlet' => '0812',
+            'ktp_outlet' => '3201',
+            'distric' => 'D01',
+            'latlong' => '-6.200000,106.800000',
+            'oppo' => 0, 'vivo' => 0, 'samsung' => 0, 'xiaomi' => 0, 'realme' => 0, 'fl' => 0,
+            'poto_shop_sign' => 'register/sign.jpg',
+            'poto_depan' => 'register/front.jpg',
+            'poto_kiri' => 'register/left.jpg',
+            'poto_kanan' => 'register/right.jpg',
+            'poto_ktp' => 'register/ktp.jpg',
+            'video' => 'register/video.mp4',
+            'created_by_id' => $sales->id,
+            'tm_id' => $sales->id,
+            'type' => 'NOO',
+            'status' => 'PENDING',
+            'badanusaha_id' => $unit['bu']->id,
+            'divisi_id' => $unit['div']->id,
+            'region_id' => $unit['reg']->id,
+            'cluster_id' => $unit['clus']->id,
+            ...$attributes,
+        ]);
     }
 }

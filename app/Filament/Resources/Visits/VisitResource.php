@@ -148,7 +148,7 @@ class VisitResource extends Resource
         $sales = User::query()->with('role')->find($data['user_id'] ?? $record?->user_id);
         $pointId = filled($data['outlet_detail_id'] ?? null) ? (int) $data['outlet_detail_id'] : null;
         $sameTarget = $record && $record->visitable_type === $type && (int) $record->visitable_id === $targetId;
-        unset($data['outlet_detail_id'], $data['outlet_detail_snapshot']);
+        unset($data['outlet_detail_id']);
 
         if ($type !== Outlet::class) {
             return $sameTarget ? $data : [...$data, 'outlet_detail_id' => null, 'outlet_detail_snapshot' => null];

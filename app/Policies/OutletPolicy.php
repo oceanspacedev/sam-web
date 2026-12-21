@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Policies;
 
 use App\Models\Outlet;
+use App\Models\User;
 use Illuminate\Auth\Access\HandlesAuthorization;
 use Illuminate\Foundation\Auth\User as AuthUser;
 
@@ -29,22 +30,22 @@ class OutletPolicy
 
     public function update(AuthUser $authUser, Outlet $outlet): bool
     {
-        return $authUser->can('Update:Outlet');
+        return $authUser->can('Update:Outlet') && self::wholeMaster($authUser, $outlet);
     }
 
     public function delete(AuthUser $authUser, Outlet $outlet): bool
     {
-        return $authUser->can('Delete:Outlet');
+        return $authUser->can('Delete:Outlet') && self::wholeMaster($authUser, $outlet);
     }
 
     public function restore(AuthUser $authUser, Outlet $outlet): bool
     {
-        return $authUser->can('Restore:Outlet');
+        return $authUser->can('Restore:Outlet') && self::wholeMaster($authUser, $outlet);
     }
 
     public function forceDelete(AuthUser $authUser, Outlet $outlet): bool
     {
-        return $authUser->can('ForceDelete:Outlet');
+        return $authUser->can('ForceDelete:Outlet') && self::wholeMaster($authUser, $outlet);
     }
 
     public function forceDeleteAny(AuthUser $authUser): bool
@@ -75,5 +76,11 @@ class OutletPolicy
     public function resetLocation(AuthUser $authUser): bool
     {
         return $authUser->can('ResetLocation:Outlet');
+    }
+
+    /** Master-level actions need every point of the customer in the user's scope. */
+    private static function wholeMaster(AuthUser $authUser, Outlet $outlet): bool
+    {
+        return $authUser instanceof User && $outlet->isWhollyCoveredBy($authUser);
     }
 }

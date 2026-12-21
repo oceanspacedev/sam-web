@@ -52,9 +52,9 @@ class PlanVisitCompactResource extends JsonResource
         $targetType = $isRegisterVisit ? 'register' : 'outlet';
         $targetTypeLabel = $isRegisterVisit ? 'REGISTER' : 'OUTLET';
         $targetBadgeLabel = $isRegisterVisit ? $registerType : 'OUTLET';
-        // An outlet's location is its first visitable point when those are loaded.
-        $place = ! $isRegisterVisit && $this->visitable?->relationLoaded('details')
-            ? $this->visitable->details->first()
+        // An outlet's location is a point the viewer covers (its first visitable one when loaded).
+        $place = ! $isRegisterVisit && $this->visitable instanceof Outlet
+            ? $this->visitable->pointFor($request->user())
             : $this->visitable;
 
         return [

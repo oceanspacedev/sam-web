@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\OutletRequests\OutletRequestAuthority;
 use App\Traits\CleansUpMedia;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -9,6 +10,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\Relations\MorphTo;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Support\Arr;
 
 class Visit extends Model
 {
@@ -72,6 +74,40 @@ class Visit extends Model
             'weekly' => 'Weekly',
             default => '-',
         };
+    }
+
+    /**
+     * The point as it was at check-in. The sales who made the visit always
+     * sees it; anyone else only when they cover where the point was then,
+     * otherwise just its id and name.
+     */
+    public function snapshotFor(?User $viewer): ?array
+    {
+        $snapshot = $this->outlet_detail_snapshot;
+
+        if ($snapshot === null || ! $viewer || (int) $this->user_id === (int) $viewer->id) {
+            return $snapshot;
+        }
+
+        return $this->placeIsCoveredBy($viewer) ? $snapshot : Arr::only($snapshot, ['id', 'name']);
+    }
+
+    /**
+     * Whether the viewer covers the place as it was visited: the point's
+     * region and cluster at check-in (the snapshot), else the visited record's.
+     */
+    public function placeIsCoveredBy(User $viewer): bool
+    {
+        $snapshot = $this->outlet_detail_snapshot ?? [];
+        $regionId = $snapshot['region_id'] ?? $this->visitable?->region_id;
+        $clusterId = $snapshot['cluster_id'] ?? $this->visitable?->cluster_id;
+
+        return app(OutletRequestAuthority::class)->covers($viewer, [[
+            $this->visitable?->badanusaha_id ? (int) $this->visitable->badanusaha_id : null,
+            $this->visitable?->divisi_id ? (int) $this->visitable->divisi_id : null,
+            $regionId ? (int) $regionId : null,
+            $clusterId ? (int) $clusterId : null,
+        ]]);
     }
 
     public function isOutletVisit(): bool

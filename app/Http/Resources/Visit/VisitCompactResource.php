@@ -44,7 +44,7 @@ class VisitCompactResource extends JsonResource
             'register_id' => $this->register_id,
             // The point visited and how it looked then; null for prospects and older visits.
             'outlet_detail_id' => $this->outlet_detail_id,
-            'outlet_detail_snapshot' => $this->outlet_detail_snapshot,
+            'outlet_detail_snapshot' => $this->resource->snapshotFor($request->user()),
             'tipe_visit' => $this->tipe_visit,
             'check_in_time' => $this->check_in_time ? Carbon::parse($this->check_in_time)->getPreciseTimestamp(3) : null,
             'check_out_time' => $this->check_out_time ? Carbon::parse($this->check_out_time)->getPreciseTimestamp(3) : null,

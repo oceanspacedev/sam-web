@@ -26,7 +26,7 @@ class OutletCompactResource extends JsonResource
      */
     public function toArray(Request $request): array
     {
-        $point = $this->relationLoaded('details') ? $this->details->first() : $this->resource;
+        $point = $this->resource->pointFor($request->user());
 
         return [
             'id' => $this->id,

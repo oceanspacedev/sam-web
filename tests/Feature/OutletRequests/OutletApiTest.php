@@ -194,18 +194,54 @@ test('archives of points outside the user scope stay hidden', function () {
         ->assertJsonPath('meta.pagination.total', 2);
 });
 
-test('deleting an outlet needs the delete permission', function () {
+test('deleting an outlet needs the delete permission and every point in scope', function () {
     $this->actingAs($this->supervisor, 'sanctum')
         ->deleteJson("/api/outlet/{$this->outlet->id}")
         ->assertForbidden();
 
-    $deleter = $this->scopedUser([$this->jakarta], ['ViewAny:Outlet', 'Delete:Outlet']);
+    // A local admin who covers only the Bandung point cannot archive the whole master.
+    $branchAdmin = $this->scopedUser([$this->bandung], ['ViewAny:Outlet', 'View:Outlet', 'Delete:Outlet']);
+    $this->actingAs($branchAdmin, 'sanctum')
+        ->getJson("/api/outlet/{$this->outlet->id}")
+        ->assertOk()
+        ->assertJsonPath('data.actions.can_delete', false);
+    $this->actingAs($branchAdmin, 'sanctum')
+        ->deleteJson("/api/outlet/{$this->outlet->id}")
+        ->assertForbidden();
+    expect($this->outlet->fresh()->trashed())->toBeFalse();
 
+    $deleter = $this->scopedUser([$this->jakarta, $this->bandung], ['ViewAny:Outlet', 'View:Outlet', 'Delete:Outlet']);
+    $this->actingAs($deleter, 'sanctum')
+        ->getJson("/api/outlet/{$this->outlet->id}")
+        ->assertJsonPath('data.actions.can_delete', true);
     $this->actingAs($deleter, 'sanctum')
         ->deleteJson("/api/outlet/{$this->outlet->id}")
         ->assertOk();
 
     expect($this->outlet->fresh()->trashed())->toBeTrue();
+});
+
+test('a master archive is restored only by someone who covers every point', function () {
+    $archive = OutletChangeArchive::query()->create([
+        'outlet_id' => $this->outlet->id,
+        'outlet_detail_id' => null,
+        'kode_outlet' => 'SJ001',
+        'action' => OutletChangeArchive::ACTION_RESET_DATA,
+        'old_values' => ['nama_pemilik_outlet' => 'PEMILIK LAMA'],
+        'new_values' => ['nama_pemilik_outlet' => null],
+        'changed_fields' => ['nama_pemilik_outlet'],
+    ]);
+    $jakartaAdmin = $this->scopedUser([$this->jakarta], ['ViewAny:Outlet', 'View:Outlet', 'Reset:Outlet']);
+
+    $this->actingAs($jakartaAdmin, 'sanctum')
+        ->patchJson("/api/outlet/{$this->outlet->id}/archives/{$archive->id}/restore")
+        ->assertForbidden();
+    expect($this->outlet->fresh()->nama_pemilik_outlet)->toBe('PEMILIK');
+
+    $this->actingAs($this->supervisor, 'sanctum')
+        ->patchJson("/api/outlet/{$this->outlet->id}/archives/{$archive->id}/restore")
+        ->assertOk();
+    expect($this->outlet->fresh()->nama_pemilik_outlet)->toBe('PEMILIK LAMA');
 });
 
 test('an owner change carries the new KTP and applies it to the master on approval', function () {

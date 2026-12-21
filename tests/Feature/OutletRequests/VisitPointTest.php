@@ -2,6 +2,8 @@
 
 use App\Enums\OperationalStatus;
 use App\Http\Middleware\RateLimitUploads;
+use App\Http\Resources\Outlet\OutletResource;
+use App\Models\Outlet;
 use App\Models\Visit;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
@@ -137,4 +139,58 @@ test('visit targets list a master once, with its active accessible points and th
         ->getJson('/api/visit/targets?search=Sejahtera')
         ->assertOk()
         ->assertJsonCount(0, 'data');
+});
+
+test('a sales who covers only the branch never sees the primary point in visit detail, lists or plans', function () {
+    $branchOnly = $this->scopedUser([$this->bandung], ['ViewAny:Outlet', 'View:Outlet', 'Create:Visit']);
+    $visitId = checkIn($this, $branchOnly, [
+        'outlet_id' => $this->outlet->id,
+        'outlet_detail_id' => $this->branch->id,
+        'latlong_in' => '-6.90010,107.60010',
+    ])->assertOk()->json('data.id');
+
+    $this->post("/api/visit/{$visitId}/checkout", [
+        'latlong_out' => '-6.90010,107.60010',
+        'laporan_visit' => 'ok',
+        'transaksi' => 'NO',
+        'picture_visit' => UploadedFile::fake()->image('out.jpg'),
+    ], ['Accept' => 'application/json'])->assertOk();
+
+    $detail = $this->getJson("/api/visit/{$visitId}")->assertOk();
+
+    foreach (['data.visitable', 'data.outlet'] as $path) {
+        $detail->assertJsonPath("{$path}.latlong", '-6.900000,107.600000')
+            ->assertJsonPath("{$path}.region.name", 'REG BDG');
+        expect(collect($detail->json("{$path}.details"))->pluck('id')->all())->toBe([$this->branch->id]);
+    }
+
+    $list = $this->getJson('/api/visit?compact=0&period=today')->assertOk();
+    expect($list->json('data.0.outlet.latlong'))->toBe('-6.900000,107.600000');
+
+    // Without loaded points, an outlet resource still picks a point the viewer covers.
+    $resource = (new OutletResource(Outlet::query()->find($this->outlet->id)))
+        ->toArray(request()->setUserResolver(fn () => $branchOnly));
+    expect($resource['latlong'])->toBe('-6.900000,107.600000')
+        ->and($resource['alamat_outlet'])->toBe('Jl. Titik');
+});
+
+test('a monitor sees visits of sales in scope, and the visited point only where they cover it', function () {
+    $visitId = checkIn($this, $this->sales, [
+        'outlet_id' => $this->outlet->id,
+        'outlet_detail_id' => $this->branch->id,
+        'latlong_in' => '-6.90010,107.60010',
+    ])->assertOk()->json('data.id');
+
+    $jakartaMonitor = $this->scopedUser([$this->jakarta], ['ViewAny:Outlet', 'View:Outlet', 'ViewAny:Visit'], level: 'region');
+    $shown = $this->actingAs($jakartaMonitor, 'sanctum')->getJson("/api/visit/{$visitId}")->assertOk();
+
+    expect($shown->json('data.outlet_detail_snapshot'))->toBe(['id' => $this->branch->id, 'name' => 'Sejahtera Bandung'])
+        ->and($shown->json('data.visitable.latlong'))->toBe('-6.200000,106.800000');
+
+    $elsewhere = $this->scopedUser([$this->orgUnit('SBY')], ['ViewAny:Outlet', 'View:Outlet', 'ViewAny:Visit'], level: 'region');
+    $this->actingAs($elsewhere, 'sanctum')->getJson("/api/visit/{$visitId}")->assertNotFound();
+
+    // The sales keeps the full historical snapshot of their own visit.
+    $this->actingAs($this->sales, 'sanctum')->getJson("/api/visit/{$visitId}")
+        ->assertJsonPath('data.outlet_detail_snapshot.latlong', '-6.900000,107.600000');
 });

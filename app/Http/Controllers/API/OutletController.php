@@ -452,6 +452,10 @@ class OutletController extends Controller
                 ->first()
                 ?? throw new ResourceNotFoundException('Arsip perubahan outlet tidak ditemukan');
 
+            if ($sourceArchive->outlet_detail_id === null && ! $outlet->isWhollyCoveredBy($user)) {
+                abort(403, 'Memulihkan arsip master memerlukan akses ke semua titik outlet ini.');
+            }
+
             $restoreArchive = $this->maintenance->restore($outlet, $sourceArchive, $user, $this->archiveRequestMeta($request));
 
             return (new OutletResource($this->visibleOutlet($user, $id)))->additional([
@@ -476,8 +480,8 @@ class OutletController extends Controller
         $user = Auth::user();
         $outlet = $this->visibleOutlet($user, $id);
 
-        if (! $user->can('Delete:Outlet')) {
-            abort(403, 'Anda tidak memiliki akses untuk menghapus outlet ini.');
+        if (Gate::forUser($user)->denies('delete', $outlet)) {
+            abort(403, 'Menghapus outlet memerlukan izin hapus dan akses ke semua titik outlet ini.');
         }
 
         $outlet->delete();

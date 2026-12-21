@@ -361,6 +361,26 @@ class Outlet extends Model
             ->with(['region', 'cluster']);
     }
 
+    /**
+     * The point whose physical data (address, GPS, photos, region) a viewer
+     * sees: $preferredId or the first of the loaded `details` (loaded as the
+     * viewer's accessible points), else the first point the viewer covers.
+     * Never the master's mirror of a point outside the viewer's scope. Without
+     * a viewer (console, jobs) the master itself.
+     */
+    public function pointFor(?User $viewer, ?int $preferredId = null): OutletDetail|self|null
+    {
+        if (! $this->relationLoaded('details') && ! $viewer) {
+            return $this;
+        }
+
+        $points = $this->relationLoaded('details')
+            ? $this->details
+            : $this->details()->visibleTo($viewer)->with(['region', 'cluster'])->get();
+
+        return ($preferredId ? $points->firstWhere('id', $preferredId) : null) ?? $points->first();
+    }
+
     public function isVisibleTo(User $user): bool
     {
         if (! $user->role) {
@@ -374,6 +394,33 @@ class Outlet extends Model
         $grants = $user->getEffectiveOrganizationalGrants();
 
         return $this->details->contains(fn (OutletDetail $detail): bool => OrganizationalEffectiveGrants::coversRecord(
+            $grants,
+            $detail->badanusaha_id ? (int) $detail->badanusaha_id : null,
+            $detail->divisi_id ? (int) $detail->divisi_id : null,
+            $detail->region_id ? (int) $detail->region_id : null,
+            $detail->cluster_id ? (int) $detail->cluster_id : null,
+        ));
+    }
+
+    /**
+     * Whether the user covers every point of this customer, closed ones
+     * included, read fresh rather than from a loaded (scoped) relation.
+     * Whole-master actions (delete, restore, master edits and archives) need it.
+     */
+    public function isWhollyCoveredBy(User $user): bool
+    {
+        if (! $user->role) {
+            return false;
+        }
+
+        if ($user->role->hasFullAccess()) {
+            return true;
+        }
+
+        $grants = $user->getEffectiveOrganizationalGrants();
+        $points = $this->details()->get(['id', 'badanusaha_id', 'divisi_id', 'region_id', 'cluster_id']);
+
+        return $points->isNotEmpty() && $points->every(fn (OutletDetail $detail): bool => OrganizationalEffectiveGrants::coversRecord(
             $grants,
             $detail->badanusaha_id ? (int) $detail->badanusaha_id : null,
             $detail->divisi_id ? (int) $detail->divisi_id : null,

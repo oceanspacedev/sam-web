@@ -76,11 +76,11 @@ class VisitController extends Controller
 
         $baseRelations = $compact
             ? [
-                'visitable:id,kode_outlet,nama_outlet',
+                'visitable:id,kode_outlet,nama_outlet,badanusaha_id,divisi_id',
                 'user:id,nama_lengkap,role_id',
             ]
             : [
-                ...$this->detailRelations(),
+                ...$this->detailRelations($user),
             ];
 
         // Get user's organizational assignments
@@ -217,13 +217,14 @@ class VisitController extends Controller
         ]);
 
         $compact = $request->boolean('compact', true);
+        $user = $request->user();
 
         $query = Visit::with($compact ? [
-            'visitable:id,kode_outlet,nama_outlet',
+            'visitable:id,kode_outlet,nama_outlet,badanusaha_id,divisi_id',
             'user:id,nama_lengkap,role_id',
         ] : [
-            ...$this->detailRelations(),
-        ])->where('user_id', Auth::id());
+            ...$this->detailRelations($user),
+        ])->where('user_id', $user->id);
 
         if ($compact) {
             $query->select([
@@ -324,13 +325,14 @@ class VisitController extends Controller
      *
      * @return array<int|string, mixed>
      */
-    private function detailRelations(): array
+    private function detailRelations(User $viewer): array
     {
         $hierarchy = ['badanusaha', 'region', 'divisi', 'cluster'];
 
         return [
             'visitable' => fn (MorphTo $morphTo) => $morphTo->morphWith([
-                Outlet::class => $hierarchy,
+                // Only points the viewer covers: an outlet's physical data never comes from another region's point.
+                Outlet::class => [...$hierarchy, 'details' => Outlet::accessibleDetails($viewer)],
                 Register::class => [
                     ...$hierarchy,
                     'createdBy:id,nama_lengkap',
@@ -347,6 +349,21 @@ class VisitController extends Controller
         ];
     }
 
+    /**
+     * A sales sees their own visits. A monitor sees a visit when they cover
+     * where it took place (as recorded at check-in, so history survives a
+     * sales' reassignment) or the sales who made it; never any other.
+     */
+    private function canSeeVisit(User $user, Visit $visit): bool
+    {
+        if ((int) $visit->user_id === (int) $user->id) {
+            return true;
+        }
+
+        return $this->canMonitorVisitDetails($user)
+            && ($visit->placeIsCoveredBy($user) || User::query()->whereKey($visit->user_id)->visibleTo($user)->exists());
+    }
+
     public function show(Request $request, int $id)
     {
         $user = Auth::user();
@@ -355,18 +372,13 @@ class VisitController extends Controller
             throw new UnauthorizedException;
         }
 
-        $visitQuery = Visit::with([
-            ...$this->detailRelations(),
+        $visit = Visit::with([
+            ...$this->detailRelations($user),
         ])
-            ->whereKey($id);
+            ->whereKey($id)
+            ->first();
 
-        if (! $this->canMonitorVisitDetails($user)) {
-            $visitQuery->where('user_id', $user->id);
-        }
-
-        $visit = $visitQuery->first();
-
-        if (! $visit) {
+        if (! $visit || ! $this->canSeeVisit($user, $visit)) {
             throw new ResourceNotFoundException('Visit tidak ditemukan');
         }
 

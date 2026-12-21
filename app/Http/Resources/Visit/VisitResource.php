@@ -52,7 +52,7 @@ class VisitResource extends JsonResource
             'register_id' => $this->register_id,
             // The point visited and how it looked then; null for prospects and older visits.
             'outlet_detail_id' => $this->outlet_detail_id,
-            'outlet_detail_snapshot' => $this->outlet_detail_snapshot,
+            'outlet_detail_snapshot' => $this->resource->snapshotFor($request->user()),
             'tipe_visit' => $this->tipe_visit,
             'latlong_in' => $this->latlong_in,
             'latlong_out' => $this->latlong_out,
@@ -67,7 +67,7 @@ class VisitResource extends JsonResource
             // Relationships
             'visitable' => $this->whenLoaded('visitable', function () {
                 if ($this->isOutletVisit()) {
-                    return $this->visitable ? new OutletResource($this->visitable) : null;
+                    return $this->visitable ? (new OutletResource($this->visitable))->preferringPoint($this->outlet_detail_id) : null;
                 }
 
                 return $this->visitable ? new RegisterResource($this->visitable) : null;
@@ -75,7 +75,7 @@ class VisitResource extends JsonResource
             // Backward compatibility
             'outlet' => $this->whenLoaded('visitable', function () {
                 return $this->isOutletVisit() && $this->visitable
-                    ? new OutletResource($this->visitable)
+                    ? (new OutletResource($this->visitable))->preferringPoint($this->outlet_detail_id)
                     : null;
             }),
             'register' => $this->whenLoaded('visitable', function () {

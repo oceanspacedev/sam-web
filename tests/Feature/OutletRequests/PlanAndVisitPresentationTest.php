@@ -1,6 +1,9 @@
 <?php
 
 use App\Enums\OperationalStatus;
+use App\Exports\PlanVisit\PlanVisitDailyThisMonthSheet;
+use App\Exports\PlanVisit\PlanVisitWeeklyThisMonthSheet;
+use App\Exports\Visit\VisitsThisMonthSheet;
 use App\Filament\Resources\PlanVisits\Pages\EditPlanVisit;
 use App\Filament\Resources\PlanVisits\Pages\ListPlanVisits;
 use App\Filament\Resources\PlanVisits\PlanVisitResource;
@@ -107,6 +110,36 @@ test('a merged plan is shown as history: labelled, not editable, never matched b
 
     expect(PlanVisitMatcher::availablePlans($this->salesA->id, Outlet::class, '2026-12-21')->pluck('id')->all())->toBe([])
         ->and(app(OperationalDashboardData::class)->for($this->supervisor, 'today')['plan'])->due->toBe(0)->overdue->toBe(0)->upcoming->toBe([]);
+});
+
+test('plan exports never present the primary point as a destination', function () {
+    outletPlan($this, $this->salesAll);
+    PlanVisit::create([
+        'user_id' => $this->salesAll->id,
+        'visitable_type' => Outlet::class,
+        'visitable_id' => $this->outlet->id,
+        ...PlanVisit::schedulePayload('2026-12-28', 'weekly'),
+    ]);
+
+    foreach ([new PlanVisitDailyThisMonthSheet($this->salesAll), new PlanVisitWeeklyThisMonthSheet($this->salesAll)] as $sheet) {
+        expect($sheet->collection()->sole())->toMatchArray([
+            'Kode Outlet' => 'SJ001', 'Distrik' => '-', 'Region' => '-', 'Cluster' => '-',
+        ]);
+    }
+});
+
+test('visit exports leave an unknown outlet point blank and keep the recorded place when one exists', function () {
+    $this->actingAs($this->supervisor);
+    $legacy = Visit::factory()->create([
+        'user_id' => $this->salesAll->id, 'visitable_id' => $this->outlet->id, 'tipe_visit' => 'EXTRACALL',
+    ]);
+    $sheet = new VisitsThisMonthSheet($this->salesAll);
+    expect($sheet->collection()->sole())->toMatchArray([
+        'Kode Outlet' => 'SJ001', 'Distrik' => '-', 'Region' => '-', 'Cluster' => '-',
+    ]);
+
+    $legacy->forceFill(['outlet_detail_id' => $this->pointB->id, 'outlet_detail_snapshot' => $this->pointB->load('region', 'cluster')->snapshot()])->save();
+    expect($sheet->collection()->sole())->toMatchArray(['Distrik' => 'DIST-CABANG', 'Region' => 'REG CABANG']);
 });
 
 test('the visit view shows the point as it was visited, not the master, and only to viewers covering it', function () {

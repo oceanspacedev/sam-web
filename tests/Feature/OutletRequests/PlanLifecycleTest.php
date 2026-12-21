@@ -97,6 +97,23 @@ test('a closed outlet cannot be planned, by any path', function () {
     expect(PlanVisit::query()->count())->toBe(0);
 });
 
+test('an active point in another cluster cannot make a new or restored plan eligible', function () {
+    $this->point($this->outlet, $this->bandung);
+    $previous = lifecyclePlan($this->sales, Outlet::class, $this->outlet->id, 'daily', '2026-12-28');
+    $previous->delete();
+    $this->primaryPoint($this->outlet)->update(['operational_status' => OperationalStatus::Closed]);
+
+    $this->actingAs($this->sales, 'sanctum');
+    foreach (['2026-12-28', '2026-12-29'] as $date) {
+        $this->postJson('/api/planvisit', ['outlet_id' => $this->outlet->id, 'tanggal_visit' => $date])
+            ->assertStatus(400)
+            ->assertJsonPath('data.reason', 'no_visitable_point');
+    }
+
+    expect(PlanVisit::count())->toBe(0)
+        ->and(PlanVisit::onlyTrashed()->sole()->id)->toBe($previous->id);
+});
+
 test('a NOO redirected to a master the sales already plans this week merges its plan and counts one target', function () {
     $ar = $this->scopedUser([$this->jakarta], [
         'ViewAny:Outlet', 'View:Outlet', 'ViewAny:Register', 'View:Register', 'Confirm:Register', 'Approve:Register', 'Reject:Register',

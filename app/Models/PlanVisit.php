@@ -274,7 +274,16 @@ class PlanVisit extends Model
 
         $outlet = Outlet::query()->find($this->visitable_id);
 
-        if ($outlet && (! $outlet->isOperational() || ! $outlet->details()->active()->exists())) {
+        if (! $outlet || ! $outlet->isOperational()) {
+            throw PlanVisitRuleException::noVisitablePoint($this);
+        }
+
+        $points = $outlet->details()->active();
+        if ((! $this->exists && $this->source !== null) || $this->isDirty('deleted_at')) {
+            $points->visibleTo($this->user()->with('role')->firstOrFail());
+        }
+
+        if (! $points->exists()) {
             throw PlanVisitRuleException::noVisitablePoint($this);
         }
     }

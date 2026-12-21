@@ -66,7 +66,8 @@ class PlanVisitObserver
             $plan->assertTargetVisitable();
         }
 
-        if ($plan->isDirty(['user_id', 'visitable_type', 'visitable_id'])) {
+        if ($plan->isDirty(['user_id', 'visitable_type', 'visitable_id'])
+            || ($restoring && $plan->review_reason === PlanFollowUp::NO_ACTIVE_POINT)) {
             app(PlanFollowUp::class)->reviewPlacement($plan);
         }
 

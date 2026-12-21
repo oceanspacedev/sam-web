@@ -110,8 +110,39 @@ test('an active point in another cluster cannot make a new or restored plan elig
             ->assertJsonPath('data.reason', 'no_visitable_point');
     }
 
+    $this->postJson('/api/planvisit/bulk', [
+        'tanggal_visit' => '2026-12-29',
+        'targets' => [['id' => $this->outlet->id, 'type' => 'outlet']],
+    ])->assertOk()->assertJsonPath('data.failed.0.reason', 'no_visitable_point');
+
+    $plan = [
+        'user_id' => $this->sales->id,
+        'visitable_type' => Outlet::class,
+        'visitable_id' => $this->outlet->id,
+        ...PlanVisit::schedulePayload('2026-12-29', 'daily'),
+    ];
+    expect(fn () => PlanVisit::createOrRestoreForPeriod([...$plan, 'source' => PlanVisit::SOURCE_WEB]))
+        ->toThrow(PlanVisitRuleException::class);
+    expect(fn () => PlanVisit::updateOrCreateForPeriod([...$plan, 'source' => PlanVisit::SOURCE_IMPORT]))
+        ->toThrow(PlanVisitRuleException::class);
+
     expect(PlanVisit::count())->toBe(0)
         ->and(PlanVisit::onlyTrashed()->sole()->id)->toBe($previous->id);
+});
+
+test('recreating a deleted plan clears its old point warning once an accessible store is active', function () {
+    $old = lifecyclePlan($this->sales, Outlet::class, $this->outlet->id, 'daily', '2026-12-28');
+    $old->forceFill(['review_reason' => PlanFollowUp::NO_ACTIVE_POINT, 'review_flagged_at' => now()])->save();
+    $old->delete();
+
+    $this->actingAs($this->sales, 'sanctum')
+        ->postJson('/api/planvisit', ['outlet_id' => $this->outlet->id, 'tanggal_visit' => '2026-12-28'])
+        ->assertOk()
+        ->assertJsonPath('data.id', $old->id)
+        ->assertJsonPath('data.can_check_in', true)
+        ->assertJsonPath('data.review_reason', null);
+
+    expect($old->fresh()->review_flagged_at)->toBeNull();
 });
 
 test('a NOO redirected to a master the sales already plans this week merges its plan and counts one target', function () {

@@ -60,12 +60,11 @@ final class PlanVisitRuleException extends ValidationException
         return self::forReason('plan_week_conflict', $message, ['existing_plan' => self::planData($plan)]);
     }
 
-    /** The outlet, or every point of it, is closed. */
     public static function noVisitablePoint(PlanVisit $plan): self
     {
         return self::forReason(
             'no_visitable_point',
-            self::targetName($plan).' sedang tutup atau tidak punya gerai aktif, jadi tidak dapat direncanakan.',
+            self::targetName($plan).' sedang tutup atau tidak punya gerai aktif dalam akses sales, jadi tidak dapat direncanakan.',
             [],
         );
     }

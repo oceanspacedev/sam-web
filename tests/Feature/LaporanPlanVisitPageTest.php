@@ -86,6 +86,24 @@ test('the page shows the weekly numbers, the off-plan hint and how it counts', f
         ->assertDontSee('Minggu</th>', false);
 });
 
+test('the page shows activities and customers reached from the report', function (): void {
+    $org = $this->reportHierarchy();
+    $tedy = $this->reportSales($org, ['nama_lengkap' => 'TEDY BRAMASTA']);
+    $planned = $this->reportOutlet($org);
+    $this->planFor($tedy, $planned, '2026-12-07', 'weekly');
+    $this->visitFor($tedy, $planned, '2026-12-08');
+    $this->visitFor($tedy, $planned, '2026-12-09');
+    $this->visitFor($tedy, $this->reportOutlet($org), '2026-12-09');
+
+    $this->actingAs($this->reportAdmin());
+
+    Livewire::test(LaporanPlanVisit::class)
+        ->assertSee('Total Aktivitas')
+        ->assertSee('Toko Terjangkau')
+        ->assertTableColumnStateSet('total_activities', 3, (string) $tedy->id)
+        ->assertTableColumnStateSet('unique_outlets', 2, (string) $tedy->id);
+});
+
 test('week and cluster filters change the report and bad values fall back', function (): void {
     $org = $this->reportHierarchy();
     $otherOrg = $this->reportHierarchy();

@@ -161,7 +161,8 @@ class OperationalDashboardData
      */
     private function planSummary(User $viewer, array $range): array
     {
-        $query = $this->scopedQuery(PlanVisit::class, $viewer);
+        // A merged prospect plan is history, not a target.
+        $query = $this->scopedQuery(PlanVisit::class, $viewer)->whereNull('plan_visits.merged_at');
         $dueRange = (clone $query)->whereBetween('plan_visits.tanggal_visit', [
             $range['currentStart'],
             $range['currentEnd'],
@@ -433,6 +434,7 @@ class OperationalDashboardData
         return (clone $this->scopedQuery(PlanVisit::class, $viewer))
             ->join('users', 'users.id', '=', 'plan_visits.user_id')
             ->whereNull('plan_visits.realized_at')
+            ->whereNull('plan_visits.merged_at')
             ->where('plan_visits.tanggal_visit', '>=', Carbon::today()->startOfDay())
             ->select([
                 'plan_visits.id',

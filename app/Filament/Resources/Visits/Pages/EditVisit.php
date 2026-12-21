@@ -22,6 +22,6 @@ class EditVisit extends EditRecord
         VisitResource::assertTargetAvailable($data, $this->getRecord());
         VisitResource::assertPlannedIsBackedByPlan($data, $this->getRecord());
 
-        return $data;
+        return VisitResource::placeVisit($data, $this->getRecord());
     }
 }

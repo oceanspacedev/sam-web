@@ -88,6 +88,25 @@ class PlanFollowUp
         ])->save());
     }
 
+    /**
+     * A plan moved to another sales or target is reviewed afresh for the new
+     * pair: the old reason is dropped, and an outlet none of whose active
+     * points the sales reaches is flagged. Not saved; the caller saves.
+     */
+    public function reviewPlacement(PlanVisit $plan): void
+    {
+        $user = User::query()->with('role')->find($plan->user_id);
+        $reachable = $plan->visitable_type !== Outlet::class || ($user && $this->hasReachablePoint(
+            $user,
+            OutletDetail::query()->where('outlet_id', $plan->visitable_id)->active()->get(),
+        ));
+
+        $plan->forceFill([
+            'review_reason' => $reachable ? null : self::NO_ACTIVE_POINT,
+            'review_flagged_at' => $reachable ? null : now(),
+        ]);
+    }
+
     /** @param  Collection<int, OutletDetail>  $details */
     public function hasReachablePoint(User $user, $details): bool
     {
@@ -107,10 +126,11 @@ class PlanFollowUp
         ));
     }
 
-    /** Plans whose period has not ended, not realized and not deleted. */
+    /** Plans whose period has not ended, not realized, merged or deleted. */
     private function openPlans(string $visitableType, int $visitableId): Builder
     {
         return PlanVisit::query()
+            ->notMerged()
             ->where('visitable_type', $visitableType)
             ->where('visitable_id', $visitableId)
             ->whereNull('realized_at')

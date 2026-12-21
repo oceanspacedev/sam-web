@@ -14,6 +14,6 @@ class CreateVisit extends CreateRecord
         VisitResource::assertTargetAvailable($data);
         VisitResource::assertPlannedIsBackedByPlan($data);
 
-        return $data;
+        return VisitResource::placeVisit($data);
     }
 }

@@ -37,6 +37,19 @@ class VisitPoints
     }
 
     /**
+     * Points an admin may record a sales' visit at: visitable by the sales
+     * and visible to the admin.
+     *
+     * @return Collection<int, OutletDetail>
+     */
+    public function assignable(User $sales, User $admin, Outlet $outlet): Collection
+    {
+        $seenByAdmin = OutletDetail::query()->where('outlet_id', $outlet->id)->visibleTo($admin)->pluck('id');
+
+        return $this->visitable($sales, $outlet)->whereIn('id', $seenByAdmin)->values();
+    }
+
+    /**
      * The point a check-in binds to. With `outlet_detail_id` the point is
      * checked; without it (older apps) it is used only when exactly one
      * visitable point contains the GPS. Never a guess between several.

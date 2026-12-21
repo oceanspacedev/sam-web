@@ -68,7 +68,7 @@ class PlanVisitDailyThisMonthSheet implements FromCollection, WithColumnFormatti
                 'Cluster' => $p->visitable?->cluster?->name ?? '-',
                 'Badan Usaha' => $p->visitable?->badanusaha?->name ?? '-',
                 'Divisi' => $p->visitable?->divisi?->name ?? '-',
-                'Status Realisasi' => $p->realized_at ? 'Sudah Realisasi' : 'Belum Realisasi',
+                'Status Realisasi' => $p->merged_at ? 'Digabung' : ($p->realized_at ? 'Sudah Realisasi' : 'Belum Realisasi'),
                 'Tanggal Realisasi' => $p->realized_at ? Carbon::parse($p->realized_at)->format('Y-m-d H:i') : '-',
             ];
         });

@@ -93,6 +93,32 @@ class Visit extends Model
     }
 
     /**
+     * District, region and cluster of the place visited, for lists and
+     * exports: the point at check-in when recorded (as {@see snapshotFor()}
+     * lets the viewer see it), else the visited record for older visits.
+     *
+     * @return array{distric: ?string, region: ?string, cluster: ?string}
+     */
+    public function placeFor(?User $viewer): array
+    {
+        if ($this->outlet_detail_snapshot === null) {
+            return [
+                'distric' => $this->visitable?->distric,
+                'region' => $this->visitable?->region?->name,
+                'cluster' => $this->visitable?->cluster?->name,
+            ];
+        }
+
+        $snapshot = $this->snapshotFor($viewer);
+
+        return [
+            'distric' => $snapshot['distric'] ?? null,
+            'region' => $snapshot['region']['name'] ?? null,
+            'cluster' => $snapshot['cluster']['name'] ?? null,
+        ];
+    }
+
+    /**
      * Whether the viewer covers the place as it was visited: the point's
      * region and cluster at check-in (the snapshot), else the visited record's.
      */

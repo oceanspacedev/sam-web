@@ -25,6 +25,7 @@ use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\Hidden;
 use Filament\Forms\Components\Radio;
 use Filament\Forms\Components\Select;
+use Filament\Infolists\Components\TextEntry;
 use Filament\Notifications\Notification;
 use Filament\Resources\Resource;
 use Filament\Schemas\Components\Section;
@@ -51,6 +52,14 @@ class PlanVisitResource extends Resource
     {
         return $schema
             ->components([
+                Section::make('Perlu Tinjauan')
+                    ->visible(fn (?PlanVisit $record): bool => filled($record?->review_reason))
+                    ->schema([
+                        TextEntry::make('review_reason')
+                            ->hiddenLabel()
+                            ->color('danger')
+                            ->helperText('Pindahkan ke sales atau target yang masih memiliki gerai aktif, atau hapus rencana ini.'),
+                    ]),
                 Section::make('User Information')
                     ->schema([
                         Select::make('user_id')
@@ -272,9 +281,20 @@ class PlanVisitResource extends Resource
                 TextColumn::make('realized_at')
                     ->label('Status')
                     ->badge()
-                    ->formatStateUsing(fn ($state) => $state ? 'Realized' : 'Pending')
-                    ->color(fn ($state) => $state ? 'success' : 'warning')
-                    ->icon(fn ($state) => $state ? 'heroicon-o-check-circle' : 'heroicon-o-clock'),
+                    ->state(fn (PlanVisit $record): string => match (true) {
+                        $record->merged_at !== null => 'merged',
+                        $record->realized_at !== null => 'realized',
+                        default => 'pending',
+                    })
+                    ->formatStateUsing(fn (string $state): string => ['merged' => 'Digabung', 'realized' => 'Realized', 'pending' => 'Pending'][$state])
+                    ->color(fn (string $state): string => ['merged' => 'gray', 'realized' => 'success', 'pending' => 'warning'][$state])
+                    ->icon(fn (string $state): string => ['merged' => 'heroicon-o-arrows-pointing-in', 'realized' => 'heroicon-o-check-circle', 'pending' => 'heroicon-o-clock'][$state]),
+                TextColumn::make('review_reason')
+                    ->label('Perlu Tinjauan')
+                    ->color('danger')
+                    ->wrap()
+                    ->placeholder('-')
+                    ->tooltip(fn (PlanVisit $record): ?string => $record->review_flagged_at?->format('d M Y H:i')),
                 TextColumn::make('source')
                     ->label('Asal Plan')
                     ->badge()
@@ -319,6 +339,19 @@ class PlanVisitResource extends Resource
                         return $query
                             ->when($data['from'] ?? null, fn (Builder $builder, string $date): Builder => $builder->whereDate('period_start', '>=', $date))
                             ->when($data['until'] ?? null, fn (Builder $builder, string $date): Builder => $builder->whereDate('period_start', '<=', $date));
+                    }),
+                SelectFilter::make('review')
+                    ->label('Tinjauan')
+                    ->options([
+                        'flagged' => 'Perlu tinjauan',
+                        'merged' => 'Digabung',
+                        'live' => 'Aktif (tidak digabung)',
+                    ])
+                    ->query(fn (Builder $query, array $data): Builder => match ($data['value'] ?? null) {
+                        'flagged' => $query->whereNotNull('review_reason')->whereNull('merged_at'),
+                        'merged' => $query->whereNotNull('merged_at'),
+                        'live' => $query->whereNull('merged_at'),
+                        default => $query,
                     }),
                 SelectFilter::make('origin')
                     ->label('Asal Plan')

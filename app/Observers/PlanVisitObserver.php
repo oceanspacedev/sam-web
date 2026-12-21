@@ -4,6 +4,7 @@ namespace App\Observers;
 
 use App\Models\PlanVisit;
 use App\Models\Visit;
+use App\Services\OutletRequests\PlanFollowUp;
 use App\Support\PlanVisitMatcher;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Auth;
@@ -63,6 +64,10 @@ class PlanVisitObserver
 
         if ($restoring || $plan->isDirty(['user_id', 'visitable_type', 'visitable_id'])) {
             $plan->assertTargetVisitable();
+        }
+
+        if ($plan->isDirty(['user_id', 'visitable_type', 'visitable_id'])) {
+            app(PlanFollowUp::class)->reviewPlacement($plan);
         }
 
         if ($plan->isDirty(PlanVisit::PERIOD_KEY)) {

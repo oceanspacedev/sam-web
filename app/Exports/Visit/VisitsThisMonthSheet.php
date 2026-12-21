@@ -10,6 +10,7 @@ use App\Models\Visit;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Relations\MorphTo;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Auth;
 use Maatwebsite\Excel\Concerns\FromCollection;
 use Maatwebsite\Excel\Concerns\WithColumnFormatting;
 use Maatwebsite\Excel\Concerns\WithCustomValueBinder;
@@ -48,7 +49,10 @@ class VisitsThisMonthSheet implements FromCollection, WithColumnFormatting, With
             ->orderBy('tanggal_visit')
             ->get();
 
-        return $visits->map(function (Visit $v) {
+        $viewer = Auth::user();
+
+        return $visits->map(function (Visit $v) use ($viewer) {
+            $place = $v->placeFor($viewer);
             $targetType = '-';
             if ($v->isOutletVisit()) {
                 $targetType = 'Outlet';
@@ -62,9 +66,9 @@ class VisitsThisMonthSheet implements FromCollection, WithColumnFormatting, With
                 'Jenis Target' => $targetType,
                 'Kode Outlet' => $v->visitable?->kode_outlet ?? '-',
                 'Nama Outlet' => $v->visitable?->nama_outlet ?? '-',
-                'Distrik' => $v->visitable?->distric ?? '-',
-                'Region' => $v->visitable?->region?->name ?? '-',
-                'Cluster' => $v->visitable?->cluster?->name ?? '-',
+                'Distrik' => $place['distric'] ?? '-',
+                'Region' => $place['region'] ?? '-',
+                'Cluster' => $place['cluster'] ?? '-',
                 'Tipe Visit' => $v->tipe_visit,
                 'Jadwal' => $v->plannedScheduleLabel(),
                 'Durasi (mnt)' => $v->durasi_visit,

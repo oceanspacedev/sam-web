@@ -315,6 +315,20 @@ class LaporanPlanVisit extends Page implements HasTable
                         ->alignCenter()
                         ->sortable()
                         ->toggleable(isToggledHiddenByDefault: true),
+                    TextColumn::make('total_activities')
+                        ->wrapHeader()
+                        ->label('Total Aktivitas')
+                        ->tooltip('Semua kunjungan valid, terencana dan extracall.')
+                        ->numeric()
+                        ->alignCenter()
+                        ->sortable(),
+                    TextColumn::make('unique_outlets')
+                        ->wrapHeader()
+                        ->label('Toko Terjangkau')
+                        ->tooltip('Outlet berbeda yang benar-benar dikunjungi; beberapa gerai satu outlet dihitung satu.')
+                        ->numeric()
+                        ->alignCenter()
+                        ->sortable(),
                 ])
                     ->label(fn (): string => 'Kunjungan Minggu '.$this->period()->weekLabel())
                     ->alignment(Alignment::Center),
@@ -416,7 +430,7 @@ class LaporanPlanVisit extends Page implements HasTable
         return Section::make()
             ->contained(false)
             ->gridContainer()
-            ->columns(['default' => 1, 'sm' => 2, 'xl' => 5])
+            ->columns(['default' => 1, 'sm' => 2, 'xl' => 4])
             ->schema(fn (): array => $this->stats());
     }
 
@@ -463,6 +477,12 @@ class LaporanPlanVisit extends Page implements HasTable
                 ->icon('heroicon-o-bolt')
                 ->description(self::formatPercent($summary['persen_extracall']).' dari plan')
                 ->descriptionColor('info'),
+            Stat::make('Total Aktivitas', $number($summary['total_activities']))
+                ->icon('heroicon-o-map-pin')
+                ->description('Kunjungan valid, terencana dan extracall'),
+            Stat::make('Toko Terjangkau', $number($summary['unique_outlets']))
+                ->icon('heroicon-o-building-storefront')
+                ->description('Outlet berbeda yang dikunjungi'),
         ];
     }
 
@@ -635,6 +655,8 @@ class LaporanPlanVisit extends Page implements HasTable
                 'plan_tervisit' => (int) $row['plan_tervisit'],
                 'plan_tidak_tervisit' => (int) $row['plan_tidak_tervisit'],
                 'extracall' => (int) $row['extracall'],
+                'total_activities' => (int) $row['total_activities'],
+                'unique_outlets' => (int) $row['unique_outlets'],
                 'persen_plan_visit' => $row['persen_plan_visit'],
                 'persen_extracall' => $row['persen_extracall'],
                 'porsi_plan' => $row['porsi_plan'],

@@ -1,26 +1,28 @@
-# Outlet lifecycle: rollout notes
+# Outlet lifecycle rollout
 
-Applies to commits `9220a05` onward on `staging`. Requirements: `Skema-Outlet-SAM.md`. Wire contract: `.audit/sam-outlet/contract.md`.
+Deploy the SAM Web migrations and API before distributing the SAM App build with point selection.
 
 ## Before deploying
 
-1. Back up `outlets`, `registers`, `plan_visits`, `visits`, and `outlets_archives`. The migrations are additive and reversible, but the backfill writes new rows.
+1. Take a restorable backup of the entire database and media. Include the change history in `outlet_change_archives`, existing permissions and role grants.
 2. Run `php artisan plan-visits:week-conflicts --list` on production data. It counts sales who have more than one active plan for the same target in one ISO week. Legacy duplicates stay readable and are never deleted. New placements are refused (`plan_week_conflict`).
-3. Make sure the queue worker is running. Legacy `POST /outlet/{id}` edits now become pending requests and return 202.
+3. Pause writes, scheduled imports and queue workers during the backfill. Run `php artisan migrate:status` and check for unrelated pending migrations before running `php artisan migrate`. Restart workers with the new code before resuming traffic. Legacy `POST /outlet/{id}` edits now become pending requests and return 202.
 
 ## Migrations (in order)
 
-- `2026_12_21_000000_create_outlet_lifecycle_tables`: adds `outlet_details` (one point per existing master, copied from the master's physical columns), plus requests, steps, events, observations, approval workflows, and master columns (`operational_status`, `limit_mode`, `version`, `code_key`, `legacy_review`). Master IDs, files, PJP and history are kept.
+- `2026_12_21_000000_create_outlet_lifecycle_tables` adds `outlet_details` (one point per existing master, copied from the master's physical columns), plus requests, steps, events, observations, approval workflows, and master columns (`operational_status`, `limit_mode`, `version`, `code_key`, `legacy_review`). Master IDs, files, PJP and history are kept.
   - The unique index is `(divisi_id, code_key)`. Code keys are upper-cased and trimmed. When codes collide, the lowest ID keeps the key and the others get `legacy_review = DUPLICATE_CODE` with a null key. Codes ending in `-CBn` get `BRANCH_CODE` and are never merged automatically.
   - Visits made before the migration keep `outlet_detail_id = null`, which means "point unknown".
-- `2026_12_21_000100_add_outlet_request_permissions`: grants `Create/Approve/ViewAny:OutletRequest` and `*:ApprovalWorkflow` to roles that already hold the matching register or setting permissions.
-- `2026_12_21_000200_add_merged_into_plan_to_plan_visits`: links a prospect plan to the master plan it merged into after a NOO conversion.
+- `2026_12_21_000100_add_outlet_request_permissions` grants submission to outlet viewers, monitoring to register list viewers and workflow management to system settings editors. Only roles with `Approve:Register` inherit `Approve:OutletRequest`. Check existing permissions separately because the migration skips permissions that already exist.
+- `2026_12_21_000200_add_merged_into_plan_to_plan_visits` links a prospect plan to the master plan it merged into after a NOO conversion.
 
 ## After deploying
 
 1. `php artisan outlet-requests:adopt-legacy-noos --dry-run`, then run it without `--dry-run`. Pending and confirmed NOOs get a request on their old route (confirm, then approve). A legacy NOO is also adopted the first time someone acts on it, so this step is optional.
-2. Review masters where `legacy_review` is set (SAM Web shows "Tinjauan Data Lama" on the outlet page). Merge `-CB` customers by hand: use Tambah Titik requests, not code suffixes.
-3. In **Pengaturan → Jalur Persetujuan**, configure approver roles per request type, badan usaha, and divisi. Every step role needs `Approve:OutletRequest`. With no rule, a NOO goes to the permission holders (Confirm:Register, then Approve:Register) and other types go to `Approve:OutletRequest` holders.
+2. Review masters where `legacy_review` is set (SAM Web shows "Tinjauan Data Lama" on the outlet page). Verify each `-CB` record before requesting Tambah Titik on the correct master. The request does not merge old records or transfer history.
+3. In **Pengaturan → Jalur Persetujuan**, configure approver roles per request type, badan usaha and divisi. Every step role needs `Approve:OutletRequest`, including ASM in an ASM → AR route. Grant it explicitly where needed. Confirm that each approver covers the affected region and cluster. Check all request types that still use the default route before granting this permission.
+   - The default NOO route uses `Confirm:Register`, then `Approve:Register`. A reviewer with only `Reject:Register` may reject at either of these steps. This permission does not authorize decisions on configured role steps or other request types.
+   - Other default routes allow any holder of `Approve:OutletRequest` in scope to decide. Requesters cannot approve their own requests. New rules apply to new requests. Check pending requests against the steps saved when they were submitted.
 4. Check the "Kendala" tab of **Pengajuan Outlet** for pending requests that nobody in scope can decide.
 
 ## Behavior changes
@@ -30,7 +32,8 @@ Applies to commits `9220a05` onward on `staging`. Requirements: `Skema-Outlet-SA
 - Admin create and import go through `OutletWriter`, which enforces a free normalized code (archived masters included) and records an archive. Import updates of an existing master need the importer to cover every one of its points. They never change operational status. `Create:Outlet` and import remain privileged master-data paths. Revoke them from roles that should only submit NOOs.
 - Delete, force delete, restore of a master, and restore of a master archive (API and SAM Web) need the permission and coverage of every point. `actions.can_delete` follows the same rule.
 - Reset (API and SAM Web) acts on one point the caller covers. On a multi-point master the caller must name the point (`outlet_detail_id`). Bulk reset skips such masters. Cooldown and yearly limits are unchanged.
-- Check-in checks the point's status, scope, and radius on the server. Points without GPS refuse check-in until GPS is captured through a request.
+- Check-in checks the point's status, scope and radius on the server. Points without GPS refuse check-in until GPS is captured through a request. For clients that omit `outlet_detail_id`, exactly one eligible point must be in range. If several match, update SAM App and select the actual point.
+- A new or restored outlet plan needs at least one active point in the sales user's scope. A plan covers the master once per sales user per ISO week. Switching points does not create a second plan. Plan exports leave the outlet's destination blank. Visit exports show the recorded point and leave unknown historical locations blank.
 - Placing a plan locks the affected sales' user rows for the transaction (web, import, API, register conversion). Plans are never locked across a whole divisi.
 - Visit detail: monitors see a visit when they cover where it took place (the point recorded at check-in) or the sales who made it. Other viewers get the snapshot reduced to id and name.
 - `PlanVisit` reports add `unique_outlets` and `total_activities`, and Laporan Live Visit shows them as Toko Terjangkau and Total Aktivitas. KPIs that were already computed are not recalculated.
@@ -43,6 +46,8 @@ Applies to commits `9220a05` onward on `staging`. Requirements: `Skema-Outlet-SA
 
 ## Rollback
 
-Revert the code first, then run `php artisan migrate:rollback --step=3`. It drops `outlet_details`, the request, step, event, observation and workflow tables, the visit point columns, the plan review and merge columns, and the register match columns, and removes the permission grants the second migration added.
+1. Stop writes, imports and workers. Back up the current database and media, including every point, request, decision, visit snapshot, observation and plan link added since deployment. If the new API has accepted writes, reconcile these changes before restoring service on the old release.
+2. Keep the new release in place. Check `php artisan migrate:status` and the migration log. Only run `php artisan migrate:rollback --step=3` if the three migrations listed above are the last three applied in that order. Otherwise stop and prepare a rollback specific to the applied migrations.
+3. Verify that all three migrations were reversed and that legacy IDs and records remain intact. Restore the previous application code and compatible clients, restart workers and resume traffic after checking Register, PJP and check-in.
 
-Rolling back loses everything written to those tables and columns after the deploy: points added through requests, request and approval history, visit notes, the point each visit was made at, plan review flags and merge links, and NOO match results. A multi-point master keeps only the data of its primary point. Export these tables before rolling back if the data must be kept. Master and plan rows created after the deploy stay.
+Rollback drops the new tables and columns and removes the permissions created by the migration. A multi-point master keeps only its primary point in the legacy columns. Master and plan rows created after deployment remain. Running the migrations again cannot reconstruct the lost points, decisions, visit locations, notes, plan links or NOO matches.

@@ -15,6 +15,12 @@ function lifecycleMigration(): object
     return require database_path('migrations/2026_12_21_000000_create_outlet_lifecycle_tables.php');
 }
 
+/** Later migrations build on this one, so they are undone first, as a rollback does. */
+function undoLaterMigrations(): void
+{
+    (require database_path('migrations/2026_12_22_000100_let_field_work_start_before_approval.php'))->down();
+}
+
 function legacyOutletRow(array $unit, array $attributes): int
 {
     return DB::table('outlets')->insertGetId([
@@ -39,6 +45,7 @@ test('the upgrade gives every legacy master one point, keeps ids and files, and 
     $unit = $this->orgUnit('MIG');
     $otherDivision = $this->orgUnit('MIG2');
     $migration = lifecycleMigration();
+    undoLaterMigrations();
     $migration->down();
 
     $original = legacyOutletRow($unit, ['kode_outlet' => 'SJ001']);
@@ -81,6 +88,7 @@ test('the upgrade can be rolled back and applied again without losing legacy mas
     $outlet = $this->customer($unit, ['kode_outlet' => 'RB001']);
     $migration = lifecycleMigration();
 
+    undoLaterMigrations();
     $migration->down();
     expect(Schema::hasTable('outlet_details'))->toBeFalse()
         ->and(Schema::hasColumn('outlets', 'code_key'))->toBeFalse()

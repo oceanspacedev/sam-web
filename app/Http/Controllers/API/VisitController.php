@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\API;
 
 use App\Enums\OperationalStatus;
+use App\Enums\OutletRequestType;
 use App\Exceptions\Api\BadRequestException;
 use App\Exceptions\Api\ResourceNotFoundException;
 use App\Exceptions\Api\UnauthorizedException;
@@ -15,6 +16,7 @@ use App\Http\Resources\Visit\VisitCompactResource;
 use App\Http\Resources\Visit\VisitResource;
 use App\Models\Outlet;
 use App\Models\OutletDetail;
+use App\Models\OutletRequest;
 use App\Models\Register;
 use App\Models\User;
 use App\Models\Visit;
@@ -78,6 +80,7 @@ class VisitController extends Controller
             ? [
                 'visitable:id,kode_outlet,nama_outlet,badanusaha_id,divisi_id',
                 'user:id,nama_lengkap,role_id',
+                'outletRequest:id,type,status',
             ]
             : [
                 ...$this->detailRelations($user),
@@ -110,6 +113,7 @@ class VisitController extends Controller
                 'visitable_id',
                 'outlet_detail_id',
                 'outlet_detail_snapshot',
+                'outlet_request_id',
                 'tanggal_visit',
                 'tipe_visit',
                 'check_in_time',
@@ -222,6 +226,7 @@ class VisitController extends Controller
         $query = Visit::with($compact ? [
             'visitable:id,kode_outlet,nama_outlet,badanusaha_id,divisi_id',
             'user:id,nama_lengkap,role_id',
+            'outletRequest:id,type,status',
         ] : [
             ...$this->detailRelations($user),
         ])->where('user_id', $user->id);
@@ -234,6 +239,7 @@ class VisitController extends Controller
                 'visitable_id',
                 'outlet_detail_id',
                 'outlet_detail_snapshot',
+                'outlet_request_id',
                 'tanggal_visit',
                 'tipe_visit',
                 'check_in_time',
@@ -345,6 +351,7 @@ class VisitController extends Controller
             'user.divisis',
             'user.clusters',
             'user.role',
+            'outletRequest:id,type,status',
         ];
     }
 
@@ -417,9 +424,9 @@ class VisitController extends Controller
                     ?? throw new ResourceNotFoundException($visitableType === Outlet::class ? 'Outlet tidak ditemukan' : 'Register tidak ditemukan');
                 User::query()->whereKey($user->id)->lockForUpdate()->firstOrFail();
 
-                $point = null;
+                $place = null;
                 if ($target instanceof Outlet) {
-                    $point = $this->visitPoints->forCheckin($user, $target, $request->input('outlet_detail_id'), $request->latlong_in);
+                    $place = $this->visitPoints->forCheckin($user, $target, $request->input('outlet_detail_id'), $request->latlong_in);
                 } else {
                     if (! $this->systemSettings->allowsRegisterVisitForModel($target)) {
                         throw new BadRequestException('Setting sistem tidak mengizinkan visit ke LEAD/NOO untuk target ini');
@@ -449,15 +456,19 @@ class VisitController extends Controller
                 // Check max visit per day (for both outlet and register)
                 $this->enforceMaxVisitPerDay($user, $target);
 
-                // Check duplicate visit
+                // Once a day per place: a customer's stores are visited one by one. A visit that
+                // recorded no store (older data) counts for all of them.
                 $existingVisit = Visit::where('user_id', $user->id)
                     ->where('visitable_type', $visitableType)
                     ->where('visitable_id', $target->id)
+                    ->when($place, fn (Builder $query) => $query->where(fn (Builder $visited) => $visited
+                        ->where('outlet_detail_id', $place->point->id)
+                        ->orWhereNull('outlet_detail_id')))
                     ->tap(fn (Builder $query) => $this->whereDayRange($query, 'tanggal_visit', today()))
                     ->first();
 
                 if ($existingVisit) {
-                    $name = $target->nama_outlet ?? $target->kode_outlet ?? 'target';
+                    $name = $place?->point->name ?? $target->nama_outlet ?? $target->kode_outlet ?? 'target';
                     throw (new BadRequestException(
                         "Anda sudah pernah visit ke {$name} hari ini"
                     ))->withData(['existing_visit_id' => $existingVisit->id]);
@@ -469,8 +480,9 @@ class VisitController extends Controller
                     'user_id' => $user->id,
                     'visitable_type' => $visitableType,
                     'visitable_id' => $target->id,
-                    'outlet_detail_id' => $point?->id,
-                    'outlet_detail_snapshot' => $point?->snapshot(),
+                    'outlet_detail_id' => $place?->point->id,
+                    'outlet_detail_snapshot' => $place?->point->snapshot(),
+                    'outlet_request_id' => $place?->undecidedRequest()?->id,
                     'tipe_visit' => 'EXTRACALL',
                     'latlong_in' => $request->latlong_in,
                     'check_in_time' => now(),
@@ -642,7 +654,7 @@ class VisitController extends Controller
 
             $outlets = $this->nearOutlets($outletsQuery, $user, $lat, $lng, $nearbyRadiusKm, $hasLimit ? $limit : null)
                 ->get()
-                ->map(fn (Outlet $outlet): array => $this->formatOutletTarget($outlet, [$lat, $lng]))
+                ->map(fn (Outlet $outlet): array => $this->formatOutletTarget($outlet, [$lat, $lng], $user))
                 ->filter(fn (array $target): bool => $target['_distance'] !== null)
                 ->values();
 
@@ -680,7 +692,7 @@ class VisitController extends Controller
 
             $outlets = $this->nearOutlets($outletsQuery, $user, $lat, $lng, null, $limit)
                 ->get()
-                ->map(fn (Outlet $outlet): array => $this->formatOutletTarget($outlet, [$lat, $lng]));
+                ->map(fn (Outlet $outlet): array => $this->formatOutletTarget($outlet, [$lat, $lng], $user));
 
             $registers = $this->orderByDistance($registersQuery, $lat, $lng, $limit)
                 ->get()
@@ -701,7 +713,7 @@ class VisitController extends Controller
                 ->orderBy('nama_outlet')
                 ->limit($limit)
                 ->get()
-                ->map(fn (Outlet $outlet): array => $this->withoutDistance($this->formatOutletTarget($outlet, null)));
+                ->map(fn (Outlet $outlet): array => $this->withoutDistance($this->formatOutletTarget($outlet, null, $user)));
 
             $registers = $registersQuery
                 ->orderBy('nama_outlet')
@@ -735,9 +747,10 @@ class VisitController extends Controller
      *
      * @param  array{0: float, 1: float}|null  $from
      */
-    private function formatOutletTarget(Outlet $outlet, ?array $from): array
+    private function formatOutletTarget(Outlet $outlet, ?array $from, User $user): array
     {
-        [$point, $meters] = $this->visitPoints->nearest($outlet->details, $from);
+        [$place, $meters] = $this->visitPoints->nearest($outlet->details, $from, $user);
+        $point = $place?->point;
 
         return [
             'id' => $outlet->id,
@@ -785,8 +798,16 @@ class VisitController extends Controller
             return $outlets;
         }
 
+        $moves = OutletRequest::query()
+            ->where('type', OutletRequestType::MoveDetail->value)
+            ->undecided()
+            ->whereIn('outlet_detail_id', (clone $points)->select('outlet_details.id'))
+            ->select('outlet_id')
+            ->selectRaw("payload->>'$.latlong' AS latlong");
         $distance = $this->latlongDistanceSql();
-        $nearest = $points->select('outlet_id')
+        $nearest = DB::query()
+            ->fromSub($points->select('outlet_id', 'latlong')->unionAll($moves), 'places')
+            ->select('outlet_id')
             ->selectRaw("MIN(CASE WHEN latlong NOT IN ('', '-') THEN {$distance} END) AS nearest_km", [$lat, $lng, $lat])
             ->groupBy('outlet_id');
 

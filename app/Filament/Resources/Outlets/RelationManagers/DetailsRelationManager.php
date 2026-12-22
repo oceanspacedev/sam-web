@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\Outlets\RelationManagers;
 
 use App\Enums\OperationalStatus;
+use App\Enums\OutletRequestStatus;
 use App\Models\OutletDetail;
 use App\Support\StorageDisk;
 use Filament\Resources\RelationManagers\RelationManager;
@@ -34,7 +35,7 @@ class DetailsRelationManager extends RelationManager
     {
         return $table
             ->recordTitleAttribute('name')
-            ->modifyQueryUsing(fn (Builder $query) => $query->visibleTo(Auth::user())->with(['region', 'cluster']))
+            ->modifyQueryUsing(fn (Builder $query) => $query->visibleTo(Auth::user())->with(['region', 'cluster', 'sourceRequest']))
             ->columns([
                 TextColumn::make('name')->label('Nama Titik')->searchable(),
                 TextColumn::make('operational_status')
@@ -42,6 +43,13 @@ class DetailsRelationManager extends RelationManager
                     ->badge()
                     ->formatStateUsing(fn (OperationalStatus $state): string => $state->label())
                     ->color(fn (OperationalStatus $state): string => $state->color()),
+                TextColumn::make('approval')
+                    ->label('Persetujuan')
+                    ->badge()
+                    ->state(fn (OutletDetail $record): ?OutletRequestStatus => $record->approvalStatus())
+                    ->formatStateUsing(fn (OutletRequestStatus $state): string => $state->label())
+                    ->color(fn (OutletRequestStatus $state): string => $state->color())
+                    ->placeholder('Resmi'),
                 TextColumn::make('alamat_outlet')->label('Alamat')->limit(60)->wrap(),
                 TextColumn::make('distric')->label('Distrik')->toggleable(),
                 TextColumn::make('latlong')->label('GPS')->placeholder('Belum ada'),

@@ -4,6 +4,7 @@ namespace App\Filament\Resources\ApprovalWorkflows;
 
 use App\Enums\OutletRequestType;
 use App\Filament\Resources\ApprovalWorkflows\Pages\ManageApprovalWorkflows;
+use App\Models\ApprovalRequestStep;
 use App\Models\ApprovalWorkflow;
 use App\Models\Role;
 use App\Models\User;
@@ -72,7 +73,7 @@ class ApprovalWorkflowResource extends Resource
                     ->default(true),
                 Repeater::make('steps')
                     ->label('Urutan pemeriksa')
-                    ->helperText('Gunakan ApproveAssigned:OutletRequest untuk pemeriksa yang hanya memutuskan tahap yang ditugaskan. Approve:OutletRequest juga memberi hak keputusan pada jalur bawaan selain NOO. Cakupan wilayah tetap berlaku.')
+                    ->helperText('Gunakan ApproveAssigned:OutletRequest untuk pemeriksa yang hanya memutuskan tahap yang ditugaskan. Approve:OutletRequest juga memberi hak keputusan pada jalur bawaan selain NOO. Cakupan wilayah tetap berlaku. Tahap yang menunggu lebih dari '.ApprovalRequestStep::ESCALATION_DAYS.' hari juga bisa diputuskan role di atasnya (Parent Role) yang memegang salah satu izin itu.')
                     ->simple(
                         Select::make('role_id')
                             ->label('Role')

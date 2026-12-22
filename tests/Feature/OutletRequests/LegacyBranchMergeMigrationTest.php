@@ -230,7 +230,7 @@ test('visits, plans and registers follow the master without losing history or to
             'id' => $cb1Point->id, 'name' => $cb1Point->name, 'cluster_id' => $cb1Point->cluster_id, 'source' => 'LEGACY_BRANCH',
         ])
         ->and((int) $visits[$recorded]->outlet_detail_id)->toBe($cb1Point->id)
-        ->and($visits[$recorded]->outlet_detail_snapshot)->toBe($snapshot)
+        ->and(json_decode($visits[$recorded]->outlet_detail_snapshot, true))->toBe(json_decode($snapshot, true))
         ->and($visits[$deletedVisit]->deleted_at)->toBe('2026-11-04 10:00:00')
         ->and((int) $visits[$pointGone]->visitable_id)->toBe($base->id)
         ->and($visits[$pointGone]->outlet_detail_id)->toBeNull()
@@ -477,6 +477,7 @@ test('a database upgraded in one go converts its legacy branches right after the
     $unit = $this->orgUnit('BMU');
     $sales = User::factory()->create();
     $lifecycle = require database_path('migrations/2026_12_21_000000_create_outlet_lifecycle_tables.php');
+    (require database_path('migrations/2026_12_22_000100_let_field_work_start_before_approval.php'))->down();
     $lifecycle->down();
     $legacy = fn (string $code, string $alamat): int => DB::table('outlets')->insertGetId([
         'kode_outlet' => $code, 'nama_outlet' => 'Legacy '.$code, 'alamat_outlet' => $alamat, 'distric' => 'D01',

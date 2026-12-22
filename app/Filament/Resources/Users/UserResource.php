@@ -811,7 +811,7 @@ class UserResource extends Resource
             return $query;
         }
 
-        $descendantIds = \App\Filament\Resources\Roles\RoleResource::getAllDescendantIds($user->role);
+        $descendantIds = $user->role->descendantIds();
 
         if ($descendantIds === []) {
             return $query->whereRaw('1 = 0');

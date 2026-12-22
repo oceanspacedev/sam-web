@@ -170,12 +170,15 @@ test('prospects are registers visited in the period that are still no customer',
         ->and($summary['extracall'])->toBe(1);
 });
 
-test('active points are the points open now of active masters reached in the period, as far as the viewer may see', function () {
+test('active points are the approved points open now of active masters reached in the period, as far as the viewer may see', function () {
     $reached = $this->customer($this->jakarta, ['kode_outlet' => 'REACH']);
     $this->point($reached, $this->jakarta);
     $this->point($reached, $this->bandung);
     $this->point($reached, $this->jakarta, ['operational_status' => 'TEMPORARILY_CLOSED']);
     $this->point($reached, $this->jakarta, ['operational_status' => 'CLOSED']);
+    $this->point($reached, $this->jakarta, ['source_request_id' => OutletRequest::query()->create([
+        'type' => 'ADD_DETAIL', 'status' => 'PENDING', 'outlet_id' => $reached->id, 'requested_by_id' => $this->sales->id, 'client_request_id' => (string) Str::uuid(),
+    ])->id]);
     $closed = $this->customer($this->jakarta, ['operational_status' => 'CLOSED']);
     $archived = $this->customer($this->jakarta);
     $sharesIdWithRegister = $this->customer($this->jakarta);

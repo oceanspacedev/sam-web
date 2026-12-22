@@ -1,6 +1,7 @@
 <?php
 
 use App\Enums\OperationalStatus;
+use App\Enums\OutletRequestStatus;
 use App\Http\Middleware\RateLimitUploads;
 use App\Models\ApprovalWorkflow;
 use App\Models\Cluster;
@@ -23,7 +24,9 @@ beforeEach(function (): void {
 
     $this->jakarta = $this->orgUnit('JKT');
     $this->bandung = $this->orgUnit('BDG', $this->jakarta['bu'], $this->jakarta['div']);
-    $this->outlet = $this->customer($this->jakarta, ['kode_outlet' => 'SJ001', 'nama_outlet' => 'Toko Sejahtera']);
+    $this->outlet = $this->customer($this->jakarta, [
+        'kode_outlet' => 'SJ001', 'nama_outlet' => 'Toko Sejahtera', 'nama_pemilik_outlet' => 'PEMILIK', 'nomer_tlp_outlet' => '0800',
+    ]);
     $this->sales = $this->requester([$this->jakarta]);
     $this->ar = $this->approver([$this->jakarta, $this->bandung]);
 });
@@ -36,7 +39,7 @@ function submitRequest($test, $user, array $body)
     ], ['Accept' => 'application/json']);
 }
 
-test('ADD_DETAIL goes from submission to an applied point, with files, history and archive', function () {
+test('ADD_DETAIL goes from submission to an official point, with files, history and archive', function () {
     $response = submitRequest($this, $this->sales, [
         'type' => 'ADD_DETAIL',
         'outlet_id' => $this->outlet->id,
@@ -49,7 +52,7 @@ test('ADD_DETAIL goes from submission to an applied point, with files, history a
             'region_id' => $this->jakarta['reg']->id,
             'cluster_id' => $this->jakarta['clus']->id,
         ]),
-        'poto_depan' => UploadedFile::fake()->image('depan.jpg'),
+        ...$this->pointMedia(),
         'evidence' => [UploadedFile::fake()->create('bukti.pdf', 10, 'application/pdf')],
     ])->assertCreated()
         ->assertJsonPath('data.status', 'PENDING')
@@ -60,7 +63,7 @@ test('ADD_DETAIL goes from submission to an applied point, with files, history a
     $id = $response->json('data.id');
     expect($response->json('data.payload.poto_depan'))->toStartWith('outlet-requests/')
         ->and($response->json('data.evidence'))->toHaveCount(1)
-        ->and(OutletDetail::query()->where('outlet_id', $this->outlet->id)->count())->toBe(1);
+        ->and(OutletDetail::query()->where('source_request_id', $id)->sole()->approvalStatus())->toBe(OutletRequestStatus::Pending);
 
     $this->actingAs($this->ar, 'sanctum')->getJson('/api/outlet-requests?scope=inbox')
         ->assertOk()
@@ -77,6 +80,7 @@ test('ADD_DETAIL goes from submission to an applied point, with files, history a
     $point = OutletDetail::query()->where('outlet_id', $this->outlet->id)->where('name', 'Sejahtera Solo')->sole();
     expect($point->operational_status)->toBe(OperationalStatus::Active)
         ->and($point->source_request_id)->toBe($id)
+        ->and($point->approvalStatus())->toBeNull()
         ->and($point->poto_depan)->toStartWith('outlet-requests/')
         ->and($this->outlet->fresh()->kode_outlet)->toBe('SJ001')
         ->and(OutletChangeArchive::query()->where('outlet_request_id', $id)->where('outlet_detail_id', $point->id)->exists())->toBeTrue();
@@ -179,6 +183,7 @@ test('moving a point checks both the current and the proposed region', function 
             'region_id' => $this->bandung['reg']->id,
             'cluster_id' => $this->bandung['clus']->id,
         ],
+        ...$this->pointMedia(),
     ];
 
     submitRequest($this, $this->sales, $move)->assertForbidden();
@@ -208,6 +213,7 @@ test('a final approval on changed data refreshes the request and asks to decide 
         'outlet_detail_id' => $second->id,
         'reason' => 'Pindah',
         'payload' => ['alamat_outlet' => 'Alamat Baru', 'distric' => 'D09', 'latlong' => '-6.21,106.81'],
+        ...$this->pointMedia(),
     ])->assertCreated()->json('data.id');
     $close = submitRequest($this, $requester, [
         'type' => 'CLOSE_DETAIL',
@@ -330,11 +336,12 @@ test('a draft can be incomplete, is not in any inbox, and starts its route when 
 
     $this->actingAs($this->sales, 'sanctum')->postJson("/api/outlet-requests/{$id}/resubmit", ['payload' => ['alamat_outlet' => 'Jl. A']])
         ->assertStatus(422);
+    expect($this->outlet->details()->count())->toBe(1);
 
-    $this->actingAs($this->sales, 'sanctum')->postJson("/api/outlet-requests/{$id}/resubmit", ['payload' => [
+    $this->actingAs($this->sales, 'sanctum')->post("/api/outlet-requests/{$id}/resubmit", ['payload' => [
         'alamat_outlet' => 'Jl. A', 'distric' => 'D1', 'latlong' => '-6.1,106.1',
         'region_id' => $this->jakarta['reg']->id, 'cluster_id' => $this->jakarta['clus']->id,
-    ]])->assertOk()->assertJsonPath('data.status', 'PENDING')->assertJsonPath('data.payload.name', 'Cabang');
+    ], ...$this->pointMedia()], ['Accept' => 'application/json'])->assertOk()->assertJsonPath('data.status', 'PENDING')->assertJsonPath('data.payload.name', 'Cabang');
 
     $this->actingAs($this->sales, 'sanctum')->getJson('/api/outlet-requests?scope=mine&status=PENDING')
         ->assertOk()->assertJsonPath('meta.pagination.total', 1);

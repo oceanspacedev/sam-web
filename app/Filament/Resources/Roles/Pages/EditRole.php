@@ -6,6 +6,7 @@ use App\Filament\Resources\Roles\RoleResource;
 use App\Models\Permission;
 use App\Models\User;
 use App\Support\UserOrganizationalScopeCleanup;
+use BezhanSalleh\FilamentShield\Facades\FilamentShield;
 use Filament\Actions\DeleteAction;
 use Filament\Resources\Pages\EditRecord;
 use Illuminate\Support\Collection;
@@ -54,7 +55,7 @@ class EditRole extends EditRecord
         $permissionModels = $this->permissions
             ->map(fn (string $permission): Permission => $this->findOrRestorePermission($permission));
 
-        $this->record->syncPermissions($permissionModels);
+        $this->record->syncPermissions($permissionModels->merge($this->permissionsNotOffered()));
 
         // Saat scope level role di-coarsen (mis. cluster -> region), pivot
         // finer-level user lama harus di-prune agar tidak menyempitkan scope
@@ -67,6 +68,16 @@ class EditRole extends EditRecord
                     }
                 });
         }
+    }
+
+    /** Permissions the role holds that the form did not show, so saving it says nothing about them. */
+    private function permissionsNotOffered(): Collection
+    {
+        $offered = $this->record->can_access_web || $this->record->can_access_mobile
+            ? FilamentShield::getEntitiesPermissions()
+            : [];
+
+        return $this->record->permissions()->get()->whereNotIn('name', $offered)->toBase();
     }
 
     private function findOrRestorePermission(string $name): Permission

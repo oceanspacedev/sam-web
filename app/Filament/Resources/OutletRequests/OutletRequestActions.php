@@ -93,7 +93,12 @@ class OutletRequestActions
 
     public static function reject(): Action
     {
-        return self::decision('reject', 'Tolak', 'heroicon-o-x-circle', 'danger', 'can_reject', 'REJECT');
+        return self::decision('reject', 'Tolak', 'heroicon-o-x-circle', 'danger', 'can_reject', 'REJECT')
+            ->modalDescription(fn (OutletRequest $record): ?string => match (true) {
+                $record->type === OutletRequestType::AddDetail => 'Gerai baru ini ditutup dan tidak bisa dikunjungi lagi. Kunjungan yang sudah terjadi tetap tercatat dengan tanda ditolak.',
+                $record->visits()->exists() => 'Kunjungan di lokasi usulan tetap tercatat dengan tanda ditolak.',
+                default => null,
+            });
     }
 
     public static function redirect(): Action

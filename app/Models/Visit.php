@@ -2,6 +2,8 @@
 
 namespace App\Models;
 
+use App\Enums\OutletRequestStatus;
+use App\Enums\OutletRequestType;
 use App\Services\OutletRequests\OutletRequestAuthority;
 use App\Traits\CleansUpMedia;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -42,6 +44,12 @@ class Visit extends Model
         return $this->belongsTo(OutletDetail::class);
     }
 
+    /** The request this visit relied on when its point or address was not approved yet. */
+    public function outletRequest(): BelongsTo
+    {
+        return $this->belongsTo(OutletRequest::class);
+    }
+
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class)->withTrashed();
@@ -73,6 +81,24 @@ class Visit extends Model
             'weekly' => 'Weekly',
             default => '-',
         };
+    }
+
+    /** What to tell a reader about a visit whose point or address was never, or not yet, approved. */
+    public function approvalNote(): ?string
+    {
+        $request = $this->outletRequest;
+        $outcome = match ($request?->status) {
+            OutletRequestStatus::Pending, OutletRequestStatus::Revision => 'menunggu persetujuan',
+            OutletRequestStatus::Rejected => 'ditolak',
+            OutletRequestStatus::Cancelled => 'dibatalkan',
+            default => null,
+        };
+
+        if ($outcome === null) {
+            return null;
+        }
+
+        return ($request->type === OutletRequestType::MoveDetail ? 'Alamat baru ' : 'Gerai baru ').$outcome;
     }
 
     public function snapshotFor(?User $viewer): ?array

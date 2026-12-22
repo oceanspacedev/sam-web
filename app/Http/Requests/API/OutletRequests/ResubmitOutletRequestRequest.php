@@ -17,6 +17,7 @@ class ResubmitOutletRequestRequest extends FormRequest
     public function rules(): array
     {
         return [
+            'client_request_id' => ['sometimes', 'nullable', 'uuid'],
             ...$this->inputRules(),
         ];
     }

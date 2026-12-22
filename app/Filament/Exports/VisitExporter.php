@@ -20,6 +20,7 @@ class VisitExporter extends BaseExporter
         return $query->with([
             'user.role',
             'realizedPlanVisit',
+            'outletRequest:id,type,status',
             'visitable' => fn (MorphTo $morphTo) => $morphTo->morphWith([
                 Outlet::class => ['badanusaha', 'divisi'],
                 Register::class => ['badanusaha', 'divisi', 'region', 'cluster'],
@@ -129,6 +130,10 @@ class VisitExporter extends BaseExporter
             ExportColumn::make('laporan_visit')
                 ->label('Laporan')
                 ->default('-'),
+
+            ExportColumn::make('approval_note')
+                ->label('Catatan Persetujuan')
+                ->formatStateUsing(fn ($state, Visit $record): string => $record->approvalNote() ?? '-'),
         ];
     }
 

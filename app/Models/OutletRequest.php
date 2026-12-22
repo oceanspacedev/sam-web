@@ -64,6 +64,18 @@ class OutletRequest extends Model
         return $this->belongsTo(OutletDetail::class, 'outlet_detail_id');
     }
 
+    /** The point this request opened for visits when it was submitted. */
+    public function openedPoint(): HasOne
+    {
+        return $this->hasOne(OutletDetail::class, 'source_request_id');
+    }
+
+    /** Visits made on the strength of this request before it was decided. */
+    public function visits(): HasMany
+    {
+        return $this->hasMany(Visit::class);
+    }
+
     public function parent(): BelongsTo
     {
         return $this->belongsTo(self::class, 'parent_request_id');
@@ -126,7 +138,12 @@ class OutletRequest extends Model
                 ->when(! $superAdmin, fn (Builder $steps) => $steps->where(fn (Builder $fit) => $fit
                     ->whereIn('approval_request_steps.permission', $permissions)
                     ->when(array_intersect(OutletRequestAuthority::ROLE_STEP_PERMISSIONS, $permissions), fn (Builder $fit) => $fit
-                        ->orWhere('approval_request_steps.role_id', $user->role_id)))));
+                        ->orWhere(fn (Builder $assigned) => $assigned->assignedTo($user))))));
+    }
+
+    public function scopeUndecided(Builder $query): Builder
+    {
+        return $query->whereIn('status', array_map(fn (OutletRequestStatus $status) => $status->value, OutletRequestStatus::undecided()));
     }
 
     public function scopeOpen(Builder $query): Builder

@@ -358,7 +358,7 @@ class Outlet extends Model
         return fn (HasMany $details) => $details
             ->visibleTo($user)
             ->when($activeOnly, fn (Builder $points) => $points->active())
-            ->with(['region', 'cluster']);
+            ->with(OutletDetail::PLACE_RELATIONS);
     }
 
     /** @return Collection<int, OutletDetail> */
@@ -369,7 +369,7 @@ class Outlet extends Model
         }
 
         if (! $this->relationLoaded('details')) {
-            return $this->details()->visibleTo($viewer)->with(['region', 'cluster'])->get();
+            return $this->details()->visibleTo($viewer)->with(OutletDetail::PLACE_RELATIONS)->get();
         }
 
         return $this->details->filter(fn (OutletDetail $detail): bool => $detail->isVisibleTo($viewer))->values();

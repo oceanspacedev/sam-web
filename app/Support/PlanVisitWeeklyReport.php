@@ -668,8 +668,8 @@ class PlanVisitWeeklyReport
     }
 
     /**
-     * Points active now, of the active masters visited in the range, that the
-     * viewer may see (and in the cluster filter, when set).
+     * Approved points active now, of the active masters visited in the range,
+     * that the viewer may see (and in the cluster filter, when set).
      *
      * @param  array{0: string, 1: string}  $range
      * @param  array<int>|EloquentBuilder  $userIds
@@ -687,6 +687,7 @@ class PlanVisitWeeklyReport
 
         return OutletDetail::query()
             ->visibleTo($viewer)
+            ->approved()
             ->where('outlet_details.operational_status', OperationalStatus::Active->value)
             ->whereIn('outlet_details.outlet_id', $reached)
             ->whereIn('outlet_details.outlet_id', $activeMasters)

@@ -151,7 +151,7 @@ class VisitResource extends Resource
         unset($data['outlet_detail_id']);
 
         if ($type !== Outlet::class) {
-            return $sameTarget ? $data : [...$data, 'outlet_detail_id' => null, 'outlet_detail_snapshot' => null];
+            return $sameTarget ? $data : [...$data, 'outlet_detail_id' => null, 'outlet_detail_snapshot' => null, 'outlet_request_id' => null];
         }
 
         if ($sameTarget && ($pointId === null || $pointId === (int) $record->outlet_detail_id)) {
@@ -174,7 +174,12 @@ class VisitResource extends Resource
                 : 'Pilih gerai yang dikunjungi.']);
         }
 
-        return [...$data, 'outlet_detail_id' => $point->id, 'outlet_detail_snapshot' => $point->snapshot()];
+        return [
+            ...$data,
+            'outlet_detail_id' => $point->id,
+            'outlet_detail_snapshot' => $point->snapshot(),
+            'outlet_request_id' => $point->undecidedSource()?->id,
+        ];
     }
 
     /**
@@ -546,6 +551,11 @@ class VisitResource extends Resource
                                     : 'Data gerai saat kunjungan, bukan data outlet saat ini.')
                                 ->schema([
                                     TextEntry::make('visited_point')->label('Gerai')->state(self::visited('name'))->placeholder('-'),
+                                    TextEntry::make('approval_note')
+                                        ->label('Catatan persetujuan')
+                                        ->state(fn (Visit $record): ?string => $record->approvalNote())
+                                        ->color('warning')
+                                        ->visible(fn (Visit $record): bool => $record->approvalNote() !== null),
                                     TextEntry::make('visited_distric')->label('Distrik')->state(self::visited('distric'))->placeholder('-'),
                                     TextEntry::make('visited_alamat')->label('Alamat')->state(self::visited('alamat_outlet'))->placeholder('-')->columnSpanFull(),
                                     TextEntry::make('visited_latlong')
@@ -637,6 +647,7 @@ class VisitResource extends Resource
                 TextColumn::make('visitable.nama_outlet')
                     ->label('Target')
                     ->formatStateUsing(fn ($state) => $state ?? '-')
+                    ->description(fn (Visit $record): ?string => $record->approvalNote())
                     ->searchable(),
                 TextColumn::make('tipe_visit')
                     ->label('Tipe Visit')
@@ -769,6 +780,7 @@ class VisitResource extends Resource
             ->with([
                 ...FilamentTableEagerLoad::visitableTarget(),
                 'realizedPlanVisit',
+                'outletRequest:id,type,status',
             ]);
     }
 

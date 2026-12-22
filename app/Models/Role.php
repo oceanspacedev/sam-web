@@ -36,6 +36,28 @@ class Role extends SpatieRole
         return $this->hasMany(self::class, 'parent_role_id');
     }
 
+    /** @return list<int> the roles under this one, at every level */
+    public function descendantIds(): array
+    {
+        return once(function (): array {
+            $children = self::query()->whereNotNull('parent_role_id')->get(['id', 'parent_role_id'])->groupBy('parent_role_id');
+            $found = [];
+            $queue = [(int) $this->id];
+
+            while ($queue !== []) {
+                foreach ($children->get(array_shift($queue)) ?? [] as $child) {
+                    $id = (int) $child->id;
+
+                    if ($id !== (int) $this->id && ! in_array($id, $found, true)) {
+                        $found[] = $queue[] = $id;
+                    }
+                }
+            }
+
+            return $found;
+        });
+    }
+
     public function user(): HasMany
     {
         return $this->hasMany(User::class);

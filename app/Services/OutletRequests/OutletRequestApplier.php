@@ -26,30 +26,31 @@ class OutletRequestApplier
      * $request->outlet holds the master and every point as the engine read
      * them with FOR UPDATE at final approval; operations work on those rows.
      *
+     * @param  array<string, mixed>|null  $payload  the part to write, when not the whole proposal
      * @return array<string, mixed> stored as the request's result
      */
-    public function apply(OutletRequest $request, User $actor): array
+    public function apply(OutletRequest $request, User $actor, ?array $payload = null): array
     {
-        $payload = $request->payload ?? [];
+        $payload ??= $request->payload ?? [];
         $outlet = $request->outlet;
         $detail = $request->detail;
 
         return match ($request->type) {
             OutletRequestType::Noo => $this->createCustomer($request, $actor),
-            OutletRequestType::AddDetail => $this->addDetail($request, $outlet, $payload, $actor),
-            OutletRequestType::MoveDetail, OutletRequestType::UpdateDetail => [
+            OutletRequestType::AddDetail => $this->confirmPoint($request, $outlet, $payload, $actor),
+            OutletRequestType::MoveDetail, OutletRequestType::UpdateDetail => $this->maintained($request, $outlet, $actor, [
                 'outlet_id' => $outlet->id,
                 'outlet_detail_id' => $detail->id,
                 'archive_id' => $this->writer->updateDetail($detail, $this->pointAttributes($payload), $actor, $request)?->id,
-            ],
+            ]),
             OutletRequestType::CloseDetail => $this->closeDetail($request, $outlet, $detail, $payload, $actor),
             OutletRequestType::CloseOutlet => $this->closeOutlet($request, $outlet, $payload, $actor),
             OutletRequestType::ReopenDetail => $this->reopen($request, $outlet, [$detail->id], $actor, reopenMaster: false),
             OutletRequestType::ReopenOutlet => $this->reopen($request, $outlet, $payload['detail_ids'] ?? [], $actor, reopenMaster: true),
-            OutletRequestType::UpdateProfile => [
+            OutletRequestType::UpdateProfile => $this->maintained($request, $outlet, $actor, [
                 'outlet_id' => $outlet->id,
                 'archive_id' => $this->writer->updateMaster($outlet, Arr::only($payload, [...OutletRequestType::PROFILE_FIELDS, ...OutletRequestType::PROFILE_MEDIA_FIELDS]), $actor, $request)?->id,
-            ],
+            ]),
             OutletRequestType::UpdateLimit => $this->updateLimit($request, $outlet, $payload, $actor),
         };
     }
@@ -117,20 +118,87 @@ class OutletRequestApplier
         ];
     }
 
-    private function addDetail(OutletRequest $request, Outlet $outlet, array $payload, User $actor): array
+    /**
+     * Opens the point of an ADD_DETAIL request for visits while the request
+     * waits. A resubmitted request rewrites its point, a reapplied one takes
+     * over the point and the visits of the refused request. Radius and limit
+     * wait for the approval.
+     */
+    public function openPoint(OutletRequest $request, Outlet $outlet, User $actor): void
     {
-        $detail = $this->writer->addDetail($outlet, [
-            ...$this->pointAttributes($payload),
-            'radius' => $payload['radius'] ?? $this->defaultRadius($outlet->badanusaha_id, $outlet->divisi_id, $payload['region_id'] ?? null, $payload['cluster_id'] ?? null),
-            'limit' => $outlet->limit_mode === LimitMode::PerDetail ? ($payload['limit'] ?? null) : null,
-            'operational_status' => OperationalStatus::Active,
+        $payload = $request->payload ?? [];
+        $attributes = [
+            ...Arr::except($this->pointAttributes($payload), 'radius'),
+            'radius' => $this->defaultRadius($outlet->badanusaha_id, $outlet->divisi_id, $payload['region_id'] ?? null, $payload['cluster_id'] ?? null),
             'source_register_id' => $request->register_id,
             'source_request_id' => $request->id,
-        ], $actor, $request);
+        ];
+        $own = $this->pointOf($request->id, $outlet);
+        $source = $this->refusedSource($request, $outlet);
+
+        if ($own) {
+            $this->writer->updateDetail($own, $attributes, $actor, $request);
+        } elseif ($source) {
+            $this->writer->updateDetail($this->pointOf($source->id, $outlet), [...$attributes, ...$this->opening()], $actor, $request);
+            $source->visits()->update(['outlet_request_id' => $request->id]);
+        } else {
+            $this->writer->addDetail($outlet, [...$attributes, 'operational_status' => OperationalStatus::Active], $actor, $request);
+        }
 
         $this->plans->syncOutlet($outlet);
+    }
 
-        return ['outlet_id' => $outlet->id, 'outlet_detail_id' => $detail->id, 'new_customer' => false];
+    /** Takes the point of a rejected or cancelled ADD_DETAIL out of use. Its visits stay. */
+    public function withdrawPoint(OutletRequest $request, Outlet $outlet, User $actor, string $reason): void
+    {
+        $point = $this->pointOf($request->id, $outlet);
+
+        if ($point === null) {
+            return;
+        }
+
+        $this->writer->updateDetail($point, [
+            'operational_status' => OperationalStatus::Closed,
+            'status_reason' => $reason,
+            'reopen_on' => null,
+            'status_changed_at' => now(),
+        ], $actor, $request);
+        $this->plans->syncOutlet($outlet);
+    }
+
+    private function confirmPoint(OutletRequest $request, Outlet $outlet, array $payload, User $actor): array
+    {
+        $point = $this->pointOf($request->id, $outlet);
+        $this->writer->updateDetail($point, [
+            'radius' => $payload['radius'] ?? $point->radius,
+            'limit' => $outlet->limit_mode === LimitMode::PerDetail ? ($payload['limit'] ?? $point->limit) : null,
+        ], $actor, $request);
+
+        return ['outlet_id' => $outlet->id, 'outlet_detail_id' => $point->id, 'new_customer' => false];
+    }
+
+    /** The refused request that opened the point $request asks for again. A draft cancelled in between opened none. */
+    private function refusedSource(OutletRequest $request, Outlet $outlet): ?OutletRequest
+    {
+        $source = $request->parent;
+
+        return $source === null || $this->pointOf($source->id, $outlet) ? $source : $this->refusedSource($source, $outlet);
+    }
+
+    /** The point a request opened. */
+    private function pointOf(int $requestId, Outlet $outlet): ?OutletDetail
+    {
+        return $outlet->details->firstWhere('source_request_id', $requestId);
+    }
+
+    /** Fresh data puts an UNMAINTAIN or UNPRODUCTIVE outlet back in service. */
+    private function maintained(OutletRequest $request, Outlet $outlet, User $actor, array $result): array
+    {
+        if ($outlet->status_outlet !== 'MAINTAIN') {
+            $this->writer->updateMaster($outlet, ['status_outlet' => 'MAINTAIN'], $actor, $request);
+        }
+
+        return $result;
     }
 
     private function closeDetail(OutletRequest $request, Outlet $outlet, OutletDetail $detail, array $payload, User $actor): array
@@ -163,7 +231,7 @@ class OutletRequestApplier
 
     private function reopen(OutletRequest $request, Outlet $outlet, array $detailIds, User $actor, bool $reopenMaster): array
     {
-        $active = ['operational_status' => OperationalStatus::Active, 'status_reason' => null, 'reopen_on' => null, 'status_changed_at' => now()];
+        $active = $this->opening();
 
         if ($reopenMaster) {
             $this->writer->updateMaster($outlet, $active, $actor, $request);
@@ -204,6 +272,12 @@ class OutletRequestApplier
             'reopen_on' => $payload['reopen_on'] ?? null,
             'status_changed_at' => now(),
         ];
+    }
+
+    /** @return array<string, mixed> */
+    private function opening(): array
+    {
+        return ['operational_status' => OperationalStatus::Active, 'status_reason' => null, 'reopen_on' => null, 'status_changed_at' => now()];
     }
 
     /** @return array<string, mixed> */

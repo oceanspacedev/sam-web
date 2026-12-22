@@ -195,6 +195,9 @@ return [
                 'restore', 'forceDelete', 'forceDeleteAny', 'restoreAny',
                 'export', 'reset', 'resetLocation',
             ],
+            \App\Filament\Resources\OutletRequests\OutletRequestResource::class => [
+                'viewAny', 'create', 'approve', 'approveAssigned',
+            ],
             \App\Filament\Resources\PlanVisits\PlanVisitResource::class => [
                 'viewAny', 'view', 'create', 'update', 'delete', 'deleteAny',
                 'restore', 'forceDelete', 'forceDeleteAny', 'restoreAny',

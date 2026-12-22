@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\API;
 
+use App\Enums\OutletRequestStatus;
 use App\Enums\OutletRequestType;
 use App\Exceptions\Api\OutletRequestRuleException;
 use App\Exceptions\Api\ResourceNotFoundException;
@@ -12,6 +13,7 @@ use App\Http\Resources\Outlet\OutletCompactResource;
 use App\Http\Resources\Outlet\OutletResource;
 use App\Models\Outlet;
 use App\Models\OutletDetail;
+use App\Models\OutletRequest;
 use App\Models\User;
 use App\Services\OutletRequests\OutletMaintenance;
 use App\Services\OutletRequests\OutletRequestAuthority;
@@ -190,10 +192,10 @@ class OutletController extends Controller
 
     /**
      * Older app versions update an outlet directly. That write now becomes
-     * requests in the one approval queue: address, GPS and photos as Koreksi
-     * Data Titik on the chosen point (`outlet_detail_id`, or the only point the
-     * user can access), owner and KTP as Ubah Profil. Nothing changes, and a
-     * closed outlet never reopens, until the requests are approved.
+     * requests: address, GPS and photos as Koreksi Data Titik on the chosen
+     * point (`outlet_detail_id`, or the only point the user can access), owner
+     * and KTP as Ubah Profil. Missing data is saved at once (200); changing a
+     * set value waits for approval (202). A closed outlet never reopens here.
      */
     public function update(UpdateOutletRequest $request, int $id): JsonResponse
     {
@@ -224,44 +226,57 @@ class OutletController extends Controller
         $staged = $this->media->stageFiles($files);
 
         try {
-            $created = DB::transaction(fn (): array => array_values(array_filter(array_map(
-                fn (array $submission) => $this->submitLegacy($user, $outlet, $submission, $staged['media'], $request->input('client_request_id')),
-                $submissions,
-            ))));
+            $outcomes = DB::transaction(function () use ($user, $outlet, $submissions, $staged, $request): array {
+                // Before any plain read, which would hide what another transaction commits while this one waits.
+                Outlet::query()->whereKey($outlet->id)->lockForUpdate()->value('id');
+
+                return array_map(
+                    fn (array $submission) => $this->submitLegacy($user, $outlet, $submission, $staged['media'], $request->input('client_request_id')),
+                    $submissions,
+                );
+            });
         } catch (Throwable $e) {
             $this->media->discard(OutletRequestMedia::paths($staged));
 
             throw $e;
         }
 
-        if ($created === []) {
-            $this->media->discard(OutletRequestMedia::paths($staged));
+        [$created, $refusals] = collect($outcomes)->partition(fn ($outcome): bool => $outcome instanceof OutletRequest);
+        $used = $created
+            ->filter(fn (OutletRequest $outletRequest): bool => $outletRequest->wasRecentlyCreated)
+            ->flatMap(fn (OutletRequest $outletRequest): array => Arr::only($staged['media'], $outletRequest->type->mediaFields()));
+        $this->media->discard(array_values(array_diff($staged['media'], $used->all())));
 
-            throw OutletRequestRuleException::because('no_change', 'Tidak ada data yang berubah dari data saat ini.');
+        if ($created->isEmpty()) {
+            throw $refusals->sortByDesc(fn (OutletRequestRuleException $refusal): bool => $refusal->reason() === 'already_requested')->first();
         }
 
-        $used = collect($created)->flatMap(fn ($outletRequest) => Arr::only($outletRequest->payload ?? [], OutletRequestType::FILE_FIELDS))->values()->all();
-        $this->media->discard(array_values(array_diff($staged['media'], $used)));
+        $ids = $created->pluck('id')->values()->all();
+        $saved = $refusals->every(fn (OutletRequestRuleException $refusal): bool => $refusal->reason() === 'no_change')
+            && $created->every(fn (OutletRequest $outletRequest): bool => $outletRequest->status === OutletRequestStatus::Approved);
 
         Log::channel('outlet')->info('Pembaruan outlet versi lama diteruskan sebagai pengajuan', [
             'user_id' => $user->id,
             'outlet_id' => $outlet->id,
-            'outlet_request_ids' => array_map(fn ($outletRequest) => $outletRequest->id, $created),
+            'outlet_request_ids' => $ids,
         ]);
 
-        return (new OutletResource($outlet))->additional([
+        return (new OutletResource($this->visibleOutlet($user, $id)))->additional([
             'meta' => [
-                'code' => 202,
+                'code' => $saved ? 200 : 202,
                 'status' => 'success',
-                'message' => 'Perubahan dikirim sebagai pengajuan dan berlaku setelah disetujui.',
-                'archive_id' => null,
-                'outlet_request_ids' => array_map(fn ($outletRequest) => $outletRequest->id, $created),
+                'message' => $saved
+                    ? 'Data outlet tersimpan.'
+                    : 'Data yang masih kosong langsung tersimpan. Perubahan data yang sudah terisi berlaku setelah disetujui.',
+                'archive_id' => $created->pluck('result.archive_id')->filter()->first(),
+                'outlet_request_ids' => $ids,
             ],
             'errors' => null,
-        ])->response()->setStatusCode(202);
+        ])->response()->setStatusCode($saved ? 200 : 202);
     }
 
-    private function submitLegacy(User $user, Outlet $outlet, array $submission, array $media, ?string $clientRequestId)
+    /** The request, or the refusal when there is nothing new to send for this part. */
+    private function submitLegacy(User $user, Outlet $outlet, array $submission, array $media, ?string $clientRequestId): OutletRequest|OutletRequestRuleException
     {
         [$type, $detailId, $payload] = $submission;
 
@@ -277,8 +292,8 @@ class OutletController extends Controller
                 'payload' => $payload,
             ], Arr::only($media, $type->mediaFields()));
         } catch (OutletRequestRuleException $refusal) {
-            if ($refusal->reason() === 'no_change') {
-                return null;
+            if (in_array($refusal->reason(), ['no_change', 'already_requested'], true)) {
+                return $refusal;
             }
 
             throw $refusal;

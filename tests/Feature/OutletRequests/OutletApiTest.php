@@ -22,6 +22,8 @@ beforeEach(function (): void {
         'kode_outlet' => 'SJ001',
         'nama_outlet' => 'Toko Sejahtera',
         'nama_pemilik_outlet' => 'PEMILIK',
+        'nomer_tlp_outlet' => '0800',
+        'poto_ktp' => 'outlets/ktp.jpg',
         'alamat_outlet' => 'Jl. Jakarta',
     ]);
     $this->primary = $this->primaryPoint($this->outlet);

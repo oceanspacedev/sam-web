@@ -161,24 +161,10 @@ class RoleResource extends Resource
                     return;
                 }
 
-                // Get all descendant role IDs
-                $descendantIds = self::getAllDescendantIds($user->role);
-
-                $query->whereIn('roles.id', $descendantIds);
+                $query->whereIn('roles.id', $user->role->descendantIds());
             })
             ->with(['parent:id,name'])
             ->withCount(['permissions', 'user']);
-    }
-
-    public static function getAllDescendantIds(Role $role): array
-    {
-        $ids = [];
-        foreach ($role->children as $child) {
-            $ids[] = $child->id;
-            $ids = array_merge($ids, self::getAllDescendantIds($child));
-        }
-
-        return $ids;
     }
 
     /**

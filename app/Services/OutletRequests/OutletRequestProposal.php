@@ -4,11 +4,13 @@ namespace App\Services\OutletRequests;
 
 use App\Enums\LimitMode;
 use App\Enums\OperationalStatus;
+use App\Enums\OutletRequestStatus;
 use App\Enums\OutletRequestType;
 use App\Exceptions\Api\OutletRequestRuleException;
 use App\Models\Cluster;
 use App\Models\Outlet;
 use App\Models\OutletDetail;
+use App\Models\OutletRequest;
 use App\Models\Region;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Validator;
@@ -17,6 +19,23 @@ use Illuminate\Validation\ValidationException;
 class OutletRequestProposal
 {
     private const LATLONG = 'regex:/^-?\d+(\.\d+)?,\s*-?\d+(\.\d+)?$/';
+
+    /** Data a sales may complete without approval while the outlet has none. A set value only changes by approval. */
+    private const COMPLETABLE_FIELDS = [
+        'alamat_outlet', 'distric', 'latlong', 'nama_pemilik_outlet', 'nomer_tlp_outlet', ...OutletRequestType::FILE_FIELDS,
+    ];
+
+    /** What a new point is submitted with. The approver judges it on these, after the first visits. */
+    private const NEW_PLACE_MEDIA = [
+        'poto_shop_sign' => 'Foto shop sign',
+        'poto_depan' => 'Foto depan',
+        'poto_kiri' => 'Foto kiri',
+        'poto_kanan' => 'Foto kanan',
+        'video' => 'Video toko',
+    ];
+
+    /** Two GPS readings of one place, taken with a phone, differ less than this. */
+    private const SAME_PLACE_METERS = 50;
 
     public const NOO_FIELDS = ['nama_outlet', 'alamat_outlet', 'nama_pemilik_outlet', 'nomer_tlp_outlet', 'distric', 'latlong'];
 
@@ -58,11 +77,7 @@ class OutletRequestProposal
             $this->assertRegionInDivision($outlet, $proposal);
         }
 
-        $current = match ($type) {
-            OutletRequestType::UpdateDetail => $detail,
-            OutletRequestType::UpdateProfile => $outlet,
-            default => null,
-        };
+        $current = $this->corrected($type, $outlet, $detail);
 
         if ($current) {
             $placement = Arr::only($proposal, ['region_id', 'cluster_id']);
@@ -101,6 +116,69 @@ class OutletRequestProposal
         return $proposal;
     }
 
+    /**
+     * The part of a proposal that completes missing data of its target. A move
+     * completes only photos: its address and GPS are those of another place.
+     *
+     * @param  array<string, mixed>  $proposal
+     * @return array<string, mixed>
+     */
+    public function completions(OutletRequestType $type, Outlet $outlet, ?OutletDetail $detail, array $proposal): array
+    {
+        $isMove = $type === OutletRequestType::MoveDetail;
+        $current = $isMove ? $detail : $this->corrected($type, $outlet, $detail);
+        $fields = $isMove ? OutletRequestType::MEDIA_FIELDS : self::COMPLETABLE_FIELDS;
+
+        return $current === null ? [] : array_filter(
+            $proposal,
+            fn (mixed $value, string $field): bool => in_array($field, $fields, true)
+                && filled($value)
+                && $this->isMissing($field, $current->getAttribute($field)),
+            ARRAY_FILTER_USE_BOTH,
+        );
+    }
+
+    public function ownerDataIsMissing(Outlet $outlet): bool
+    {
+        return collect([...OutletRequestType::PROFILE_FIELDS, ...OutletRequestType::PROFILE_MEDIA_FIELDS])
+            ->contains(fn (string $field): bool => $this->isMissing($field, $outlet->getAttribute($field)));
+    }
+
+    /** @param  array<string, mixed>  $proposal */
+    public function assertNewPlaceHasMedia(OutletRequestType $type, array $proposal): void
+    {
+        $place = $type === OutletRequestType::MoveDetail ? 'alamat baru' : 'gerai baru';
+        $missing = array_filter(self::NEW_PLACE_MEDIA, fn (string $field): bool => blank($proposal[$field] ?? null), ARRAY_FILTER_USE_KEY);
+
+        if ($missing !== []) {
+            throw ValidationException::withMessages(array_map(fn (string $label): string => "{$label} wajib diisi untuk {$place}.", $missing));
+        }
+    }
+
+    /**
+     * Whether an undecided request for the same target already asks for all of
+     * this. A photo taken again of a photo still waiting counts as the same.
+     *
+     * @param  array<string, mixed>  $proposal
+     */
+    public function repeats(OutletRequest $undecided, array $proposal): bool
+    {
+        $type = $undecided->type;
+
+        if ($type === OutletRequestType::UpdateLimit) {
+            return $undecided->payload == $proposal;
+        }
+
+        if (! $type->carriesDetailData() && $type !== OutletRequestType::UpdateProfile) {
+            return true;
+        }
+
+        $fields = $type === OutletRequestType::AddDetail ? ['name', 'latlong'] : array_keys($proposal);
+
+        return Arr::has($undecided->payload ?? [], $fields)
+            && collect($fields)->every(fn (string $field): bool => $this->sameValue($field, $undecided->payload[$field], $proposal[$field] ?? null));
+    }
+
     public function assertTargetAllows(OutletRequestType $type, Outlet $outlet, ?OutletDetail $detail, array $payload): void
     {
         if ($outlet->trashed()) {
@@ -121,6 +199,10 @@ class OutletRequestProposal
             OutletRequestType::MoveDetail, OutletRequestType::UpdateDetail => match (true) {
                 $master === OperationalStatus::Closed => ['outlet_closed', 'Outlet sudah tutup permanen.'],
                 $point === OperationalStatus::Closed => ['detail_closed', 'Titik sudah tutup permanen. Ajukan Buka Kembali bila beroperasi lagi.'],
+                $type === OutletRequestType::MoveDetail && $detail->undecidedSource() !== null => [
+                    'detail_pending',
+                    'Gerai ini masih menunggu persetujuan. Batalkan pengajuannya, lalu ajukan ulang dengan alamat yang baru.',
+                ],
                 default => null,
             },
             OutletRequestType::CloseDetail => match (true) {
@@ -138,12 +220,19 @@ class OutletRequestProposal
                 default => null,
             },
             OutletRequestType::ReopenDetail => match (true) {
+                $this->wasTurnedDown($detail) => ['detail_rejected', 'Pengajuan gerai ini tidak disetujui. Ajukan ulang Tambah Titik.'],
                 $point === OperationalStatus::Active => ['detail_active', 'Titik sudah aktif.'],
                 $master !== OperationalStatus::Active => ['outlet_closed', 'Outlet sedang tutup. Ajukan Buka Kembali Outlet dan pilih titik yang aktif.'],
                 default => null,
             },
-            OutletRequestType::ReopenOutlet => $master === OperationalStatus::Active
-                ? ['outlet_active', 'Outlet sudah aktif. Ajukan Buka Kembali Titik untuk titik yang tutup.'] : null,
+            OutletRequestType::ReopenOutlet => match (true) {
+                $master === OperationalStatus::Active => ['outlet_active', 'Outlet sudah aktif. Ajukan Buka Kembali Titik untuk titik yang tutup.'],
+                $outlet->details->whereIn('id', $payload['detail_ids'] ?? [])->contains(fn (OutletDetail $chosen): bool => $this->wasTurnedDown($chosen)) => [
+                    'detail_rejected',
+                    'Ada gerai pilihan yang pengajuannya tidak disetujui. Ajukan ulang Tambah Titik setelah outlet dibuka.',
+                ],
+                default => null,
+            },
             OutletRequestType::UpdateProfile, OutletRequestType::UpdateLimit => $master === OperationalStatus::Closed
                 ? ['outlet_closed', 'Outlet sudah tutup permanen.'] : null,
         };
@@ -153,12 +242,52 @@ class OutletRequestProposal
         }
     }
 
+    /** A point still waiting for approval may yet be turned down, so it never keeps an outlet open on its own. */
     public function isLastActiveDetail(Outlet $outlet, OutletDetail $detail): bool
     {
-        return $outlet->details
-            ->where('id', '!=', $detail->id)
-            ->where('operational_status', OperationalStatus::Active)
-            ->isEmpty();
+        return ! $outlet->details->contains(fn (OutletDetail $other): bool => (int) $other->id !== (int) $detail->id
+            && $other->isActive()
+            && $other->approvalStatus() === null);
+    }
+
+    private function wasTurnedDown(OutletDetail $detail): bool
+    {
+        return in_array($detail->approvalStatus(), [OutletRequestStatus::Rejected, OutletRequestStatus::Cancelled], true);
+    }
+
+    /** The record whose set values a correction replaces; null for types that are no correction. */
+    private function corrected(OutletRequestType $type, Outlet $outlet, ?OutletDetail $detail): Outlet|OutletDetail|null
+    {
+        return match ($type) {
+            OutletRequestType::UpdateDetail => $detail,
+            OutletRequestType::UpdateProfile => $outlet,
+            default => null,
+        };
+    }
+
+    private function isMissing(string $field, mixed $value): bool
+    {
+        return in_array(trim((string) $value), ['', '-', '0'], true)
+            || ($field === 'latlong' && OutletDetail::parseLatlong($value) === null);
+    }
+
+    private function sameValue(string $field, mixed $asked, mixed $proposed): bool
+    {
+        if (blank($asked) || blank($proposed)) {
+            return blank($asked) && blank($proposed);
+        }
+
+        if (in_array($field, OutletRequestType::FILE_FIELDS, true)) {
+            return true;
+        }
+
+        if ($field === 'latlong') {
+            $places = array_filter([OutletDetail::parseLatlong($asked), OutletDetail::parseLatlong($proposed)]);
+
+            return count($places) === 2 && OutletDetail::distanceMeters(...$places) <= self::SAME_PLACE_METERS;
+        }
+
+        return mb_strtolower(trim((string) $asked)) === mb_strtolower(trim((string) $proposed));
     }
 
     /** @return array<string, list<mixed>> */

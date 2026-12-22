@@ -52,6 +52,7 @@ class VisitResource extends JsonResource
             'register_id' => $this->register_id,
             'outlet_detail_id' => $this->outlet_detail_id,
             'outlet_detail_snapshot' => $this->resource->snapshotFor($request->user()),
+            'approval_note' => $this->resource->approvalNote(),
             'tipe_visit' => $this->tipe_visit,
             'latlong_in' => $this->latlong_in,
             'latlong_out' => $this->latlong_out,

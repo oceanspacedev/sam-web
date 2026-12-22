@@ -19,6 +19,9 @@ Deploy the SAM Web migrations and API before distributing the SAM App build with
   - The lowest detail ID remains the primary point. An older branch point is copied with a new ID to preserve that ordering. Other branch points retain their IDs. The master keeps its profile and shared credit limit. The old outlet is archived with `BRANCH_MERGED` and cannot be restored through regular outlet actions.
   - Existing Register links, visits, plans and supported history follow the master. The original registration code stays in the Register history. Visits with no point or snapshot get the branch ID and a `LEGACY_BRANCH` snapshot of its scope, without inventing GPS evidence. Existing check-in snapshots are preserved.
   - Review blocks include ambiguous or missing parents, incompatible ownership or identity, different shared limits, per-point limits, conflicting Register links, closed or archived records, active requests and plan or planned-visit conflicts. Inspect every reason before deciding whether to consolidate. The migration never drops a conflicting plan or combines credit limits.
+- `2026_12_22_000100_let_field_work_start_before_approval` links a visit to the undecided request it was made on, and records since when an approval step waits.
+- `2026_12_22_000200_grant_outlet_requests_to_field_roles` gives `Create:OutletRequest` to every role whose users have recorded visits, and marks these roles as mobile roles. Rolling back keeps the grants.
+- `2026_12_22_000300_add_client_request_id_to_registers_table` lets a registration be sent again after a lost answer without being stored twice.
 
 ## After deploying
 
@@ -52,6 +55,21 @@ Deploy the SAM Web migrations and API before distributing the SAM App build with
 - `actions.can_reapply` is true on the requester's own rejected or cancelled non-NOO request that has not been sent again and that they can still submit. `source_request_id` must name such a request with the same type, outlet and point. A request is reapplied once (`already_reapplied`, 409).
 - `observation_id` is accepted only on CLOSE_DETAIL of the noted point or on CLOSE_OUTLET (`invalid_observation`). A note has one live follow-up (`observation_followed_up`, 409); after a rejection or cancellation it can be followed up again, and a reapplication keeps its source's note. A note never closes a point by itself.
 
+## Field work before approval
+
+- A new point (Tambah Titik) can be visited as soon as it is submitted, and a moving point (Pindah Toko) at its old and its new address. Such a visit keeps a link to the request. A rejected point takes no more visits.
+- Data the outlet does not have yet (address, district, GPS, owner, phone, photos, video) is stored at once. Changing a value that is already set waits for approval. A move only completes photos and video this way, and its approver still sees them in the request.
+- Tambah Titik and Pindah Toko need four photos (shop sign, front, left, right) and a video of the new place. Drafts may lack them.
+- LEAD, NOO, an upgrade without a stored video, and the SAM Web register form need a store video. SAM App releases up to 2.8.2 cannot record one and are exempt.
+- A role's approval step that waits longer than two days can also be decided by the roles above it.
+- The daily visit limit counts per point, so two points of one outlet can be visited on the same day.
+
+Release in this order:
+
+1. Allow requests of at least 64 MB in PHP (`upload_max_filesize`, `post_max_size`) and the web server. Then deploy SAM Web and run the migrations.
+2. Distribute SAM App 2.9.0.
+3. Raise `MOBILE_MIN_APP_VERSION` to 2.9.0 once it is in the stores. Until then older releases can register without a video.
+
 ## Verify the branch conversion
 
 Compare the original outlet, register, visit and plan IDs against the backup. Count active outlets separately from archived rows. Check the original media paths, GPS, ownership, credit limits and the weekly plan per sales and master. Retry a partially interrupted migration only with writes paused. Each successful branch is recorded once.
@@ -69,7 +87,7 @@ SELECT ref_table, COUNT(*) AS changed_rows FROM outlet_branch_merge_refs GROUP B
 ## Rollback
 
 1. Stop writes, imports and workers. Back up the current database and media, including every point, request, decision, visit snapshot, observation and plan link added since deployment. If the new API has accepted writes, reconcile these changes before restoring service on the old release.
-2. Keep the new release in place. Check `php artisan migrate:status` and the migration log. For the branch migration alone, use `php artisan migrate:rollback --step=1` only if it is the last migration. This restores the old associations from the mapping tables. It refuses to remove a point referenced by later visits, requests, observations or change history. If blocked, reconcile the newer data first. For the complete lifecycle release, use `php artisan migrate:rollback --step=4` only if the four migrations above are the last four applied in that order. Otherwise prepare a rollback specific to the applied migrations.
+2. Keep the new release in place. Check `php artisan migrate:status` and the migration log. For the branch migration alone, use `php artisan migrate:rollback --step=1` only if it is the last migration. This restores the old associations from the mapping tables. It refuses to remove a point referenced by later visits, requests, observations or change history. If blocked, reconcile the newer data first. For the complete lifecycle release, use `php artisan migrate:rollback --step=7` only if the seven migrations above are the last seven applied in that order. Otherwise prepare a rollback specific to the applied migrations.
 3. Verify that the intended migrations were reversed and that legacy IDs and records remain intact. Restore the previous application code and compatible clients, restart workers and resume traffic after checking Register, PJP and check-in.
 
 A full rollback drops the new tables and columns and removes the permissions created by the migration. A multi-point master keeps only its primary point in the legacy columns. Master and plan rows created after deployment remain. Running the migrations again cannot reconstruct the lost points, decisions, visit locations, notes, plan links or NOO matches.

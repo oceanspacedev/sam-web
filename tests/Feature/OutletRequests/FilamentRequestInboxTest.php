@@ -36,7 +36,7 @@ beforeEach(function (): void {
     $this->approver = $this->approver([$this->unit]);
 });
 
-function moveRequest($test): OutletRequest
+function moveRequest($test, string $address = 'Jl. Baru 9'): OutletRequest
 {
     return app(OutletRequestEngine::class)->submit($test->sales, [
         'type' => 'UPDATE_DETAIL',
@@ -44,7 +44,7 @@ function moveRequest($test): OutletRequest
         'outlet_detail_id' => $test->point->id,
         'reason' => 'Alamat salah ketik',
         'client_request_id' => (string) Str::uuid(),
-        'payload' => ['alamat_outlet' => 'Jl. Baru 9'],
+        'payload' => ['alamat_outlet' => $address],
     ]);
 }
 
@@ -87,7 +87,7 @@ test('a fresh ASM role cannot decide a closure that defaults to AR', function ()
 
 test('an assigned approver sees the configured step in both inboxes and cannot skip AR', function () {
     $asm = $this->scopedUser([$this->unit], ['ApproveAssigned:OutletRequest']);
-    $unassigned = moveRequest($this);
+    $unassigned = moveRequest($this, 'Jl. Baru 8');
     $route = ApprovalWorkflow::create(['request_type' => 'UPDATE_DETAIL', 'is_active' => true]);
     $route->steps()->create(['position' => 1, 'role_id' => $asm->role_id]);
     $route->steps()->create(['position' => 2, 'role_id' => $this->approver->role_id]);
@@ -152,7 +152,7 @@ test('reject and revise need a reason; the requester cancels their own request',
 
     expect($revised->fresh()->status)->toBe(OutletRequestStatus::Revision);
 
-    $cancelled = moveRequest($this);
+    $cancelled = moveRequest($this, 'Jl. Baru 10');
     $this->actingAs($this->sales);
 
     Livewire::test(ViewOutletRequest::class, ['record' => $cancelled->id])
@@ -191,7 +191,7 @@ test('a NOO for an existing customer is redirected to Add Point or marked duplic
         ->assertHasNoActionErrors();
 
     expect($second->fresh()->status)->toBe(OutletRequestStatus::Duplicate)
-        ->and($this->outlet->details()->count())->toBe(1);
+        ->and($this->outlet->details()->pluck('source_request_id')->all())->toBe([null, $replacement->id]);
 });
 
 test('an approval route is configured per type, badan usaha and divisi with decider roles only', function () {

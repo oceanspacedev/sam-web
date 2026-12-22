@@ -70,12 +70,20 @@ class OutletRequestEngine
         }
 
         $proposal = $this->proposal->normalize($type, $outlet, $detail, $payload, $media, $draft);
-        $this->assertSubmittable($actor, $type, $outlet, $detail, $proposal, $draft);
         $observation = $this->observationFor($type, $outlet, $detail, $input['observation_id'] ?? null, $source);
 
         try {
             return DB::transaction(function () use ($actor, $input, $type, $outlet, $detail, $proposal, $evidence, $draft, $source, $observation): OutletRequest {
+                if (! $draft) {
+                    [$outlet, $detail] = $this->lockedTarget($outlet->id, $detail?->id);
+                }
+
+                $this->assertSubmittable($actor, $type, $outlet, $detail, $proposal, $draft);
                 $this->claimLinks($source, $observation);
+
+                if (! $draft) {
+                    $proposal = $this->withoutRepeats($type, $outlet, $detail, $proposal);
+                }
 
                 $request = new OutletRequest([
                     'type' => $type,
@@ -98,7 +106,7 @@ class OutletRequestEngine
                 $observation?->forceFill(['follow_up_request_id' => $request->id])->save();
                 $this->record($request, $draft ? 'DRAFT_SAVED' : 'SUBMITTED', null, $request->status, $actor, $request->reason, $source ? ['source_request_id' => $source->id] : null);
 
-                if (! $draft) {
+                if (! $draft && $this->launch($request, $outlet, $detail, $actor)) {
                     $this->startRoute($request, $this->routes->stepsFor($type, $outlet->badanusaha_id, $outlet->divisi_id));
                 }
 
@@ -154,8 +162,7 @@ class OutletRequestEngine
                         'actor_name' => $register->confirmedBy?->nama_lengkap,
                         'decided_at' => $register->confirmed_at,
                     ])->save();
-                    ApprovalRequestStep::query()->where('outlet_request_id', $request->id)->where('position', 2)
-                        ->update(['status' => ApprovalStepStatus::Pending->value]);
+                    $request->allSteps()->where('position', 2)->first()?->forceFill(['status' => ApprovalStepStatus::Pending])->save();
                     $this->record($request, 'LEGACY_CONFIRMED', Status::Pending, Status::Pending, $register->confirmedBy, null, ['kode_outlet' => $register->kode_outlet, 'limit' => $register->limit]);
                 }
 
@@ -198,7 +205,7 @@ class OutletRequestEngine
 
         $stale = null;
         $result = DB::transaction(function () use ($request, $actor, $action, $reason, $decision, &$stale): OutletRequest {
-            $request = $this->locked($request);
+            $request = $this->locked($request, $decision['outlet_id'] ?? null);
 
             if ($replay = $this->replayed($request, $actor, $action, $decision['step_id'] ?? null)) {
                 return $replay;
@@ -253,7 +260,8 @@ class OutletRequestEngine
             throw OutletRequestRuleException::because('invalid_transition', 'Pengajuan hanya dapat dikirim ulang saat Draf atau Perlu Perbaikan.');
         }
 
-        $draft = (bool) ($input['draft'] ?? false) && $request->status === Status::Draft;
+        $from = $request->status;
+        $draft = (bool) ($input['draft'] ?? false) && $from === Status::Draft;
         $current = $request->payload ?? [];
         $registerMedia = [];
 
@@ -271,16 +279,24 @@ class OutletRequestEngine
                 [...Arr::only($current, Type::FILE_FIELDS), ...$media],
                 $draft,
             );
-            $this->assertSubmittable($actor, $request->type, $outlet, $detail, $proposal, $draft);
         }
 
-        return DB::transaction(function () use ($request, $actor, $input, $proposal, $evidence, $draft, $current, $registerMedia): OutletRequest {
+        return DB::transaction(function () use ($request, $actor, $input, $proposal, $evidence, $draft, $from, $current, $registerMedia): OutletRequest {
             $request = $this->locked($request);
-            $from = $request->status;
+
+            if ($request->status !== $from) {
+                throw OutletRequestRuleException::because('invalid_transition', 'Status pengajuan sudah berubah. Muat ulang pengajuan.', ['status' => $request->status->value], 409);
+            }
+
             $changed = $proposal != $current || $registerMedia !== [];
+            $outlet = $detail = null;
 
             if ($request->type === Type::Noo) {
                 $this->correctRegister($request, $proposal, $registerMedia);
+            } else {
+                [$outlet, $detail] = $this->lockedTarget($request->outlet_id, $request->outlet_detail_id);
+                $this->assertSubmittable($actor, $request->type, $outlet, $detail, $proposal, $draft);
+                $proposal = $draft ? $proposal : $this->withoutRepeats($request->type, $outlet, $detail, $proposal, $request);
             }
 
             $request->fill([
@@ -297,7 +313,7 @@ class OutletRequestEngine
             }
 
             if ($request->type !== Type::Noo) {
-                $request->fill($this->targetState($request->type, $request->outlet, $request->detail, $proposal));
+                $request->fill($this->targetState($request->type, $outlet, $detail, $proposal));
             }
 
             $request->status = Status::Pending;
@@ -305,10 +321,15 @@ class OutletRequestEngine
             $this->record($request, $from === Status::Draft ? 'SUBMITTED' : 'RESUBMITTED', $from, Status::Pending, $actor, $request->reason, [
                 'previous_payload' => $current,
                 'substance_changed' => $changed,
+                'client_request_id' => $input['client_request_id'] ?? null,
             ]);
 
+            if ($outlet && ! $this->launch($request, $outlet, $detail, $actor)) {
+                return $request->refresh();
+            }
+
             if ($from === Status::Draft) {
-                $this->startRoute($request, $this->routes->stepsFor($request->type, $request->badanusaha_id, $request->divisi_id));
+                $this->startRoute($request, $this->routes->stepsFor($request->type, $outlet->badanusaha_id, $outlet->divisi_id));
             } else {
                 $this->restartRoute($request, keepApprovals: ! $changed);
             }
@@ -389,13 +410,14 @@ class OutletRequestEngine
             $this->markStep($step, $stepStatus, $actor, $reason);
         }
 
-        ApprovalRequestStep::query()
-            ->where('outlet_request_id', $request->id)
-            ->where('revision', $request->revision)
-            ->whereIn('status', [ApprovalStepStatus::Waiting->value, ApprovalStepStatus::Pending->value])
-            ->update(['status' => ApprovalStepStatus::Cancelled->value]);
+        $this->cancelOpenSteps($request);
         $request->forceFill(['status' => $to, 'open_key' => null, 'closed_at' => now()])->save();
         $this->record($request, $event, $from, $to, $actor, $reason, $data ?: null);
+
+        if ($request->type === Type::AddDetail) {
+            [$outlet] = $this->lockedTarget($request->outlet_id);
+            $this->applier->withdrawPoint($request, $outlet, $actor, 'Pengajuan gerai '.mb_strtolower($to->label()).($reason ? ': '.$reason : '.'));
+        }
 
         if ($request->type === Type::Noo && $to === Status::Rejected) {
             Register::withoutEvents(fn () => $request->register->forceFill([
@@ -440,6 +462,7 @@ class OutletRequestEngine
         }
 
         [$outlet, $detail] = $this->matchedTarget($request, $actor, $decision, $type->targetsDetail());
+        [$outlet, $detail] = $this->lockedTarget($outlet->id, $detail?->id);
         $register = $request->register;
         $fromRegister = $this->payloadFromRegister($type, $register, $detail);
 
@@ -452,6 +475,7 @@ class OutletRequestEngine
             false,
         );
         $this->proposal->assertTargetAllows($type, $outlet, $detail, $proposal);
+        $proposal = $this->withoutRepeats($type, $outlet, $detail, $proposal);
 
         if (! $this->authority->covers($actor, $this->authority->scopesOf($type, $outlet, $detail, $proposal))) {
             throw new ForbiddenException('Tindakan pengganti menyentuh titik atau wilayah di luar akses Anda.');
@@ -473,7 +497,10 @@ class OutletRequestEngine
             ...$this->listingScope($type, $outlet, $detail, $proposal),
         ]);
         $this->record($replacement, 'SUBMITTED', null, Status::Pending, $actor, $reason, ['redirected_from' => $request->id]);
-        $this->startRoute($replacement, $this->routes->stepsFor($type, $outlet->badanusaha_id, $outlet->divisi_id));
+
+        if ($this->launch($replacement, $outlet, $detail, $actor)) {
+            $this->startRoute($replacement, $this->routes->stepsFor($type, $outlet->badanusaha_id, $outlet->divisi_id));
+        }
 
         $this->matchRegister($register, $outlet, 'REDIRECTED');
         $request->forceFill([
@@ -545,12 +572,7 @@ class OutletRequestEngine
      */
     private function refreshIfStale(OutletRequest $request, User $actor): ?OutletRequestRuleException
     {
-        $outlet = Outlet::withTrashed()->whereKey($request->outlet_id)->lockForUpdate()->firstOrFail();
-        $points = OutletDetail::query()->where('outlet_id', $outlet->id)->orderBy('id')->lockForUpdate()->get()
-            ->each(fn (OutletDetail $point) => $point->setRelation('outlet', $outlet));
-        $outlet->setRelation('details', $points);
-        $detail = $request->outlet_detail_id ? $points->firstWhere('id', (int) $request->outlet_detail_id) : null;
-
+        [$outlet, $detail] = $this->lockedTarget($request->outlet_id, $request->outlet_detail_id);
         $current = $this->targetState($request->type, $outlet, $detail, $request->payload ?? []);
 
         if ($current['target_versions'] == ($request->target_versions ?? [])) {
@@ -572,6 +594,104 @@ class OutletRequestEngine
             'stale_target',
             'Data outlet berubah sejak pengajuan dibuat. Periksa data terbaru, lalu putuskan lagi.',
             ['outlet_request_id' => $request->id],
+            409,
+        );
+    }
+
+    /** @return array{0: Outlet, 1: OutletDetail|null} */
+    private function lockedTarget(int $outletId, ?int $detailId = null): array
+    {
+        $outlet = Outlet::withTrashed()->whereKey($outletId)->lockForUpdate()->firstOrFail();
+        $points = OutletDetail::query()->with('sourceRequest')->where('outlet_id', $outlet->id)->orderBy('id')->lockForUpdate()->get()
+            ->each(fn (OutletDetail $point) => $point->setRelation('outlet', $outlet));
+        $outlet->setRelation('details', $points);
+
+        return [$outlet, $detailId ? $points->firstWhere('id', $detailId) : null];
+    }
+
+    /**
+     * Field work never waits for a decision: a new point opens at once and
+     * missing data is written at once. True when the rest needs approvers.
+     */
+    private function launch(OutletRequest $request, Outlet $outlet, ?OutletDetail $detail, User $actor): bool
+    {
+        if ($request->type === Type::AddDetail) {
+            $this->applier->openPoint($request, $outlet, $actor);
+        }
+
+        return ! $this->complete($request, $outlet, $detail, $actor);
+    }
+
+    /** Writes the part of the proposal that fills missing data. True when that was all of it. */
+    private function complete(OutletRequest $request, Outlet $outlet, ?OutletDetail $detail, User $actor): bool
+    {
+        $proposal = $request->payload ?? [];
+        $completions = $this->proposal->completions($request->type, $outlet, $detail, $proposal);
+
+        if ($completions === []) {
+            return false;
+        }
+
+        $request->setRelation('outlet', $outlet)->setRelation('detail', $detail);
+        $result = $this->applier->apply($request, $actor, $completions);
+        $remaining = array_diff_key($proposal, $completions);
+
+        if ($remaining === []) {
+            $this->cancelOpenSteps($request);
+            $request->forceFill(['status' => Status::Approved, 'result' => $result, 'submitted_at' => now(), 'closed_at' => now()])->save();
+            $this->record($request, 'APPLIED_DIRECTLY', Status::Pending, Status::Approved, $actor, null, $result);
+
+            return true;
+        }
+
+        // A move is reviewed by its photos of the new place, so the request keeps the ones already written.
+        $isMove = $request->type === Type::MoveDetail;
+        $state = $this->targetState($request->type, $outlet, $detail, $remaining);
+
+        if ($isMove) {
+            $state['before']['detail'] = [...$state['before']['detail'], ...array_fill_keys(array_keys($completions), null)];
+        }
+
+        $request->forceFill(['payload' => $isMove ? $proposal : $remaining, ...$state])->save();
+        $this->record($request, 'BLANKS_FILLED', Status::Pending, Status::Pending, $actor, null, ['filled' => $completions]);
+
+        return false;
+    }
+
+    /**
+     * The proposal, or only the missing data it completes when an undecided
+     * request already asks for the rest. Refuses one with nothing new.
+     */
+    private function withoutRepeats(Type $type, Outlet $outlet, ?OutletDetail $detail, array $proposal, ?OutletRequest $self = null): array
+    {
+        $completions = $this->proposal->completions($type, $outlet, $detail, $proposal);
+        $asks = array_diff_key($proposal, $completions);
+
+        if ($completions !== [] && $asks === []) {
+            return $proposal;
+        }
+
+        $asked = OutletRequest::query()->undecided()
+            ->with('requestedBy:id,nama_lengkap')
+            ->whereKeyNot($self?->id)
+            ->where('type', $type->value)
+            ->where('outlet_id', $outlet->id)
+            ->where('outlet_detail_id', $detail?->id)
+            ->get()
+            ->first(fn (OutletRequest $undecided): bool => $this->proposal->repeats($undecided, $asks));
+
+        if ($asked === null) {
+            return $proposal;
+        }
+
+        if ($completions !== [] && $type !== Type::MoveDetail) {
+            return $completions;
+        }
+
+        throw OutletRequestRuleException::because(
+            'already_requested',
+            'Pengajuan yang sama sudah dikirim oleh '.($asked->requestedBy?->nama_lengkap ?? 'pengguna lain').' dan masih menunggu persetujuan.',
+            ['outlet_request_id' => $asked->id],
             409,
         );
     }
@@ -665,7 +785,11 @@ class OutletRequestEngine
 
     private function assertSubmittable(User $actor, Type $type, Outlet $outlet, ?OutletDetail $detail, array $proposal, bool $draft): void
     {
-        if (! $this->authority->canSubmit($actor, $type, $outlet, $detail, $proposal, $draft)) {
+        $completesOwner = $type === Type::UpdateProfile
+            && $this->authority->canCompleteOwner($actor, $outlet)
+            && array_diff_key($proposal, $this->proposal->completions($type, $outlet, $detail, $proposal)) === [];
+
+        if (! $completesOwner && ! $this->authority->canSubmit($actor, $type, $outlet, $detail, $proposal, $draft)) {
             throw new ForbiddenException($type->targetsWholeOutlet()
                 ? 'Tindakan seluruh outlet memerlukan akses ke semua titik outlet ini.'
                 : 'Anda tidak memiliki akses untuk mengajukan perubahan pada titik atau wilayah ini.');
@@ -673,6 +797,10 @@ class OutletRequestEngine
 
         if (! $draft) {
             $this->proposal->assertTargetAllows($type, $outlet, $detail, $proposal);
+        }
+
+        if (! $draft && in_array($type, [Type::AddDetail, Type::MoveDetail], true)) {
+            $this->proposal->assertNewPlaceHasMedia($type, $proposal);
         }
     }
 
@@ -868,9 +996,24 @@ class OutletRequestEngine
         }
     }
 
-    private function locked(OutletRequest $request): OutletRequest
+    /**
+     * Locks the outlet (for a NOO, the master it is matched with) before the
+     * request, the order a new request and a check-in take them in. No plain
+     * read comes first: it would hide what others commit during the wait.
+     */
+    private function locked(OutletRequest $request, mixed $matchedOutletId = null): OutletRequest
     {
+        Outlet::withTrashed()->whereKey($request->outlet_id ?? $matchedOutletId)->lockForUpdate()->value('id');
+
         return OutletRequest::query()->with('allSteps')->whereKey($request->id)->lockForUpdate()->firstOrFail();
+    }
+
+    private function cancelOpenSteps(OutletRequest $request): void
+    {
+        $request->allSteps()
+            ->where('revision', $request->revision)
+            ->whereIn('status', [ApprovalStepStatus::Waiting->value, ApprovalStepStatus::Pending->value])
+            ->update(['status' => ApprovalStepStatus::Cancelled->value]);
     }
 
     private function markStep(ApprovalRequestStep $step, ApprovalStepStatus $status, User $actor, ?string $reason): void

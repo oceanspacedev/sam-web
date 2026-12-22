@@ -52,6 +52,37 @@ test('check-in binds the chosen point inside its radius and keeps a snapshot of 
         ->and($visit->outlet_detail_snapshot['region']['name'])->toBe('REG BDG');
 });
 
+test('each store of a customer can be visited once a day', function () {
+    $at = fn ($point) => ['outlet_id' => $this->outlet->id, 'outlet_detail_id' => $point->id, 'latlong_in' => $point->latlong];
+    $checkOut = fn () => Visit::query()->latest('id')->first()->update(['check_out_time' => now()]);
+
+    checkIn($this, $this->sales, $at($this->primary))->assertOk();
+    checkIn($this, $this->sales, $at($this->branch))->assertStatus(400);
+    $checkOut();
+
+    checkIn($this, $this->sales, $at($this->branch))->assertOk()->assertJsonPath('data.outlet_detail_id', $this->branch->id);
+    $checkOut();
+
+    checkIn($this, $this->sales, $at($this->branch))->assertStatus(400)
+        ->assertJsonPath('meta.message', 'Anda sudah pernah visit ke Sejahtera Bandung hari ini');
+    checkIn($this, $this->sales, $at($this->primary))->assertStatus(400);
+
+    expect(Visit::count())->toBe(2);
+});
+
+test('a visit of today that names no store counts for the whole customer', function () {
+    Visit::factory()->create([
+        'user_id' => $this->sales->id, 'visitable_type' => Outlet::class, 'visitable_id' => $this->outlet->id,
+        'tanggal_visit' => today(), 'check_in_time' => now(), 'check_out_time' => now(), 'outlet_detail_id' => null,
+    ]);
+
+    checkIn($this, $this->sales, [
+        'outlet_id' => $this->outlet->id, 'outlet_detail_id' => $this->branch->id, 'latlong_in' => '-6.9,107.6',
+    ])->assertStatus(400);
+
+    expect(Visit::count())->toBe(1);
+});
+
 test('a store closed during the photo upload no longer accepts a check-in', function () {
     $uploads = app(FileUploadService::class);
     $this->mock(FileUploadService::class, function ($mock) use ($uploads) {

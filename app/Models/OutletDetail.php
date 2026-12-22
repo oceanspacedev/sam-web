@@ -3,6 +3,8 @@
 namespace App\Models;
 
 use App\Enums\OperationalStatus;
+use App\Enums\OutletRequestStatus;
+use App\Enums\OutletRequestType;
 use App\Traits\HasOrganizationalScope;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -23,6 +25,14 @@ class OutletDetail extends Model
     ];
 
     public const MEDIA_FIELDS = ['poto_shop_sign', 'poto_depan', 'poto_kiri', 'poto_kanan', 'video'];
+
+    /** What a listed point needs to say where it is and whether it is approved. */
+    public const PLACE_RELATIONS = [
+        'region',
+        'cluster',
+        'sourceRequest:id,type,status',
+        'moveRequests:id,outlet_detail_id,type,status,payload',
+    ];
 
     public const MASTER_MIRROR_FIELDS = [
         'region_id', 'cluster_id', 'distric', 'alamat_outlet', 'latlong', 'radius',
@@ -75,6 +85,21 @@ class OutletDetail extends Model
         return $this->belongsTo(Register::class, 'source_register_id')->withTrashed();
     }
 
+    /** The request that created this point; null for a point that came with an existing master. */
+    public function sourceRequest(): BelongsTo
+    {
+        return $this->belongsTo(OutletRequest::class, 'source_request_id');
+    }
+
+    /** Undecided requests to move this point. */
+    public function moveRequests(): HasMany
+    {
+        return $this->hasMany(OutletRequest::class)
+            ->where('type', OutletRequestType::MoveDetail->value)
+            ->undecided()
+            ->orderBy('id');
+    }
+
     public function visits(): HasMany
     {
         return $this->hasMany(Visit::class);
@@ -83,6 +108,26 @@ class OutletDetail extends Model
     public function scopeActive(Builder $query): Builder
     {
         return $query->where('operational_status', OperationalStatus::Active->value);
+    }
+
+    /** Points that are official: not opened by a request that is undecided or was turned down. */
+    public function scopeApproved(Builder $query): Builder
+    {
+        return $query->whereDoesntHave('sourceRequest', fn (Builder $request) => $request
+            ->where('status', '!=', OutletRequestStatus::Approved->value));
+    }
+
+    /** Where the point's own request stands, or null once the point is official. */
+    public function approvalStatus(): ?OutletRequestStatus
+    {
+        $status = $this->sourceRequest?->status;
+
+        return $status === OutletRequestStatus::Approved ? null : $status;
+    }
+
+    public function undecidedSource(): ?OutletRequest
+    {
+        return $this->sourceRequest?->status->isUndecided() ? $this->sourceRequest : null;
     }
 
     public function isActive(): bool

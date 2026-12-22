@@ -328,6 +328,26 @@ test('a NOO can be redirected to reopen a closed customer at the chosen point', 
         ->assertJsonPath('data.history.0.event', 'SUBMITTED');
 });
 
+test('a corrected request sent again after a lost answer is recognised, and its extra photo is not kept', function () {
+    $noo = OutletRequest::query()->where('register_id', nooRegister($this)->id)->sole();
+    $this->actingAs($this->ar, 'sanctum')->postJson("/api/outlet-requests/{$noo->id}/decision", ['action' => 'REVISE', 'reason' => 'Foto kurang jelas'])->assertOk();
+    $send = fn (string $id) => $this->actingAs($this->sales, 'sanctum')->post("/api/outlet-requests/{$noo->id}/resubmit", [
+        'client_request_id' => $id,
+        'reason' => 'Foto diganti',
+        'poto_depan' => UploadedFile::fake()->image('depan.jpg'),
+    ], ['Accept' => 'application/json']);
+
+    $first = $send('c0ffee00-0000-4000-8000-000000000001')->assertOk();
+    $files = Storage::disk('public')->allFiles();
+    $again = $send('c0ffee00-0000-4000-8000-000000000001')->assertOk();
+
+    expect($again->json('meta.message'))->toBe($first->json('meta.message'))
+        ->and($again->json('data.revision'))->toBe($first->json('data.revision'))
+        ->and(Storage::disk('public')->allFiles())->toBe($files);
+
+    $send('c0ffee00-0000-4000-8000-000000000002')->assertUnprocessable();
+});
+
 test('a NOO correction validates its fields on the server and ignores the rest', function () {
     $register = nooRegister($this);
     $noo = OutletRequest::query()->where('register_id', $register->id)->sole();
@@ -352,7 +372,7 @@ test('a requester does not see the data of a customer in another region their NO
     $noo = OutletRequest::query()->where('register_id', nooRegister($this)->id)->sole();
 
     $this->actingAs($ar, 'sanctum')->postJson("/api/outlet-requests/{$noo->id}/decision", [
-        'action' => 'REDIRECT', 'reason' => 'Pelanggan sama', 'outlet_id' => $existing->id, 'type' => 'ADD_DETAIL',
+        'action' => 'REDIRECT', 'reason' => 'Pelanggan sama', 'outlet_id' => $existing->id, 'type' => 'UPDATE_PROFILE',
     ])->assertOk();
     $replacement = OutletRequest::query()->where('parent_request_id', $noo->id)->sole();
 
@@ -373,7 +393,12 @@ test('a requester does not see the data of a customer in another region their NO
         ->assertJsonPath('data.nama_outlet', 'Toko Solo')
         ->assertJsonMissing(['nama_outlet' => 'Rahasia']);
 
-    $this->actingAs($ar, 'sanctum')->postJson("/api/outlet-requests/{$replacement->id}/decision", ['action' => 'APPROVE'])->assertOk();
-    $this->actingAs($this->sales, 'sanctum')->getJson("/api/outlet-requests/{$replacement->id}")
+    $second = OutletRequest::query()->where('register_id', nooRegister($this)->id)->sole();
+    $this->actingAs($ar, 'sanctum')->postJson("/api/outlet-requests/{$second->id}/decision", [
+        'action' => 'REDIRECT', 'reason' => 'Cabang di wilayah sales', 'outlet_id' => $existing->id, 'type' => 'ADD_DETAIL',
+    ])->assertOk();
+    $branch = OutletRequest::query()->where('parent_request_id', $second->id)->sole();
+    $this->actingAs($this->sales, 'sanctum')->getJson("/api/outlet-requests/{$branch->id}")
+        ->assertJsonPath('data.status', 'PENDING')
         ->assertJsonPath('data.kode_outlet', 'HID001');
 });

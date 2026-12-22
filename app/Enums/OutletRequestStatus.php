@@ -50,6 +50,22 @@ enum OutletRequestStatus: string
         return [self::Draft, self::Pending, self::Revision];
     }
 
+    /**
+     * Submitted and still without a final decision. Field work may already
+     * rely on such a request; a draft has not been sent, so it never counts.
+     *
+     * @return list<self>
+     */
+    public static function undecided(): array
+    {
+        return [self::Pending, self::Revision];
+    }
+
+    public function isUndecided(): bool
+    {
+        return in_array($this, self::undecided(), true);
+    }
+
     /** @return array<string, string> */
     public static function options(): array
     {

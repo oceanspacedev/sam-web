@@ -13,6 +13,7 @@ use App\Models\Register;
 use App\Models\Role;
 use App\Models\User;
 use App\Support\OrganizationalEffectiveGrants;
+use Illuminate\Database\Eloquent\Collection;
 
 class OutletRequestAuthority
 {
@@ -110,6 +111,13 @@ class OutletRequestAuthority
         return $this->scopesOf($request->type, $request->outlet, $request->detail, $request->payload ?? [], $request->register);
     }
 
+    /** Missing owner data blocks every check-in, so a sales of any one point may complete it. */
+    public function canCompleteOwner(User $user, Outlet $outlet): bool
+    {
+        return $user->can(self::SUBMIT)
+            && $outlet->details->contains(fn (OutletDetail $detail): bool => $this->covers($user, [self::scopeOf($detail)]));
+    }
+
     public function canSubmit(User $user, OutletRequestType $type, ?Outlet $outlet, ?OutletDetail $detail, array $payload, bool $draft = false): bool
     {
         $scopes = $this->scopesOf($type, $outlet, $detail, $payload);
@@ -130,7 +138,7 @@ class OutletRequestAuthority
             return [];
         }
 
-        $outlet = Outlet::withTrashed()->with('details')->findOrFail($outlet->id);
+        $outlet = Outlet::withTrashed()->with('details.sourceRequest')->findOrFail($outlet->id);
         $reachable = $outlet->details->filter(fn (OutletDetail $detail): bool => $this->covers($user, [self::scopeOf($detail)]));
 
         if ($reachable->isEmpty()) {
@@ -157,7 +165,9 @@ class OutletRequestAuthority
     {
         $scopes = $this->scopesOf($type, $outlet, $detail, []);
 
-        if ($scopes !== [] && ! $this->covers($user, $scopes)) {
+        $completesOwner = $type === OutletRequestType::UpdateProfile && $this->proposal->ownerDataIsMissing($outlet);
+
+        if ($scopes !== [] && ! $completesOwner && ! $this->covers($user, $scopes)) {
             return false;
         }
 
@@ -190,9 +200,7 @@ class OutletRequestAuthority
                     && $user->can(self::REJECT_NOO));
         }
 
-        return $step->role_id !== null
-            && (int) $user->role_id === (int) $step->role_id
-            && $user->canAny(self::ROLE_STEP_PERMISSIONS);
+        return $step->isAssignedTo($user) && $user->canAny(self::ROLE_STEP_PERMISSIONS);
     }
 
     public function isCommercialStep(OutletRequest $request, ApprovalRequestStep $step): bool
@@ -225,9 +233,11 @@ class OutletRequestAuthority
 
     public function canSeeTarget(User $user, OutletRequest $request): bool
     {
-        $ownNoo = $request->type === OutletRequestType::Noo && (int) $request->requested_by_id === (int) $user->id;
+        // Both can be sent without covering every point of the customer.
+        $own = in_array($request->type, [OutletRequestType::Noo, OutletRequestType::UpdateProfile], true)
+            && (int) $request->requested_by_id === (int) $user->id;
 
-        if (! $ownNoo && ! $this->covers($user, $this->scopesOfRequest($request))) {
+        if (! $own && ! $this->covers($user, $this->scopesOfRequest($request))) {
             return false;
         }
 
@@ -266,22 +276,26 @@ class OutletRequestAuthority
     {
         $step = $request->activeStep();
 
-        if (! $step) {
-            return false;
-        }
+        return $step !== null
+            && self::holdersOf($step->role_id !== null ? self::ROLE_STEP_PERMISSIONS : [$step->permission])
+                ->contains(fn (User $user): bool => $this->decidableStep($user, $request) !== null);
+    }
 
-        $roleIds = $step->role_id !== null
-            ? [$step->role_id]
-            : Role::query()
-                ->whereHas('permissions', fn ($query) => $query->where('name', $step->permission))
+    /**
+     * Users whose role holds one of the permissions. Read once per page: the
+     * request list asks for every row.
+     *
+     * @param  list<string>  $permissions
+     * @return Collection<int, User>
+     */
+    private static function holdersOf(array $permissions): Collection
+    {
+        return once(fn (): Collection => User::query()
+            ->whereIn('role_id', Role::query()
+                ->whereHas('permissions', fn ($query) => $query->whereIn('name', $permissions))
                 ->orWhere('name', config('filament-shield.super_admin.name'))
-                ->pluck('id')
-                ->all();
-
-        return User::query()
-            ->whereIn('role_id', $roleIds)
+                ->select('id'))
             ->with('role')
-            ->lazy()
-            ->contains(fn (User $user): bool => $this->decidableStep($user, $request) !== null);
+            ->get());
     }
 }

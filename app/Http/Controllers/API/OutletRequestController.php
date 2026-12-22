@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\API;
 
 use App\Enums\OutletRequestStatus;
+use App\Enums\OutletRequestType;
 use App\Exceptions\Api\ResourceNotFoundException;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\API\OutletRequests\DecideOutletRequestRequest;
@@ -99,7 +100,9 @@ class OutletRequestController extends Controller
 
         $outletRequest->load([...self::RELATIONS, 'events']);
 
-        return $this->respond($outletRequest, 'Pengajuan tersimpan', $outletRequest->wasRecentlyCreated ? 201 : 200);
+        $created = $outletRequest->wasRecentlyCreated;
+
+        return $this->respond($outletRequest, $this->outcome($outletRequest, 'Pengajuan tersimpan'), $created ? 201 : 200);
     }
 
     public function decide(DecideOutletRequestRequest $request, int $id): JsonResponse
@@ -112,6 +115,7 @@ class OutletRequestController extends Controller
     public function resubmit(ResubmitOutletRequestRequest $request, int $id): JsonResponse
     {
         $outletRequest = $this->viewable($request->user(), $id);
+        $clientRequestId = $request->validated('client_request_id');
         $staged = $this->media->stage($request);
 
         try {
@@ -119,14 +123,32 @@ class OutletRequestController extends Controller
                 'reason' => $request->validated('reason'),
                 'payload' => $request->validated('payload') ?? [],
                 'draft' => $request->boolean('draft'),
+                'client_request_id' => $clientRequestId,
             ], $staged['media'], $staged['evidence']);
         } catch (Throwable $e) {
             $this->media->discard(OutletRequestMedia::paths($staged));
 
-            throw $e;
+            // Refused because it was stored already: the same submission, sent again after its answer got lost.
+            if (! $clientRequestId || ! $outletRequest->events()->where('data->client_request_id', $clientRequestId)->exists()) {
+                throw $e;
+            }
+
+            $outletRequest->refresh();
         }
 
-        return $this->respond($outletRequest->load([...self::RELATIONS, 'events']), 'Pengajuan dikirim ulang');
+        return $this->respond($outletRequest->load([...self::RELATIONS, 'events']), $this->outcome($outletRequest, 'Pengajuan dikirim ulang'));
+    }
+
+    /** What the sender can do now, which differs from a plain wait for approval. */
+    private function outcome(OutletRequest $outletRequest, string $otherwise): string
+    {
+        return match (true) {
+            $outletRequest->status === OutletRequestStatus::Approved => 'Data outlet tersimpan.',
+            $outletRequest->status !== OutletRequestStatus::Pending => $otherwise,
+            $outletRequest->type === OutletRequestType::AddDetail => 'Gerai baru sudah bisa dikunjungi. Persetujuan menyusul.',
+            $outletRequest->type === OutletRequestType::MoveDetail => 'Gerai sudah bisa dikunjungi di alamat baru. Persetujuan menyusul.',
+            default => $otherwise,
+        };
     }
 
     private function inbox($query, User $user, int $perPage, int $page): LengthAwarePaginator

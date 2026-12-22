@@ -44,6 +44,7 @@ class VisitCompactResource extends JsonResource
             'register_id' => $this->register_id,
             'outlet_detail_id' => $this->outlet_detail_id,
             'outlet_detail_snapshot' => $this->resource->snapshotFor($request->user()),
+            'approval_note' => $this->resource->approvalNote(),
             'tipe_visit' => $this->tipe_visit,
             'check_in_time' => $this->check_in_time ? Carbon::parse($this->check_in_time)->getPreciseTimestamp(3) : null,
             'check_out_time' => $this->check_out_time ? Carbon::parse($this->check_out_time)->getPreciseTimestamp(3) : null,

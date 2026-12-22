@@ -47,7 +47,7 @@ class OutletRequestResource extends Resource
 
     protected static ?int $navigationSort = 3;
 
-    public const RELATIONS = ['requestedBy', 'register', 'outlet', 'detail', 'allSteps'];
+    public const RELATIONS = ['requestedBy', 'register', 'outlet', 'outlet.details', 'detail', 'allSteps'];
 
     public static function table(Table $table): Table
     {
@@ -70,7 +70,7 @@ class OutletRequestResource extends Resource
                     ->badge(),
                 TextColumn::make('active_step')
                     ->label('Tahap')
-                    ->state(fn (OutletRequest $record): ?string => $record->activeStep() ? 'Menunggu '.$record->activeStep()->role_name : null)
+                    ->state(fn (OutletRequest $record): ?string => $record->activeStep()?->waitingLabel())
                     ->placeholder('—'),
                 IconColumn::make('stuck')
                     ->label('Kendala')
@@ -111,7 +111,7 @@ class OutletRequestResource extends Resource
                         ->color(fn (OutletRequestStatus $state): string => $state->color())
                         ->badge(),
                     TextEntry::make('active_step')->label('Tahap aktif')
-                        ->state(fn (OutletRequest $record): ?string => $record->activeStep() ? 'Menunggu '.$record->activeStep()->role_name : null)
+                        ->state(fn (OutletRequest $record): ?string => $record->activeStep()?->waitingLabel())
                         ->placeholder('—'),
                     TextEntry::make('subject')->label('Outlet')
                         ->state(fn (OutletRequest $record): string => self::subject($record))
@@ -135,6 +135,9 @@ class OutletRequestResource extends Resource
                         ->url(fn (OutletRequest $record): ?string => $record->replacement ? self::getUrl('view', ['record' => $record->replacement->id]) : null)
                         ->visible(fn (OutletRequest $record): bool => $record->replacement !== null),
                     TextEntry::make('revision')->label('Revisi'),
+                    TextEntry::make('visits_count')->label('Kunjungan sebelum ada keputusan')
+                        ->state(fn (OutletRequest $record): int => $record->visits()->count())
+                        ->visible(fn (OutletRequest $record): bool => $record->visits()->exists()),
                     TextEntry::make('reason')->label('Alasan pengaju')->placeholder('—')->columnSpanFull(),
                 ]),
             Section::make('Data lama dan usulan')
@@ -253,7 +256,9 @@ class OutletRequestResource extends Resource
         return $query->where(fn (Builder $own) => $own
             ->where('outlet_requests.requested_by_id', $user->id)
             ->when($user->can(OutletRequestAuthority::DECIDE_ASSIGNED), fn (Builder $assigned) => $assigned
-                ->orWhereHas('allSteps', fn (Builder $step) => $step->where('role_id', $user->role_id)))
+                ->orWhereHas('allSteps', fn (Builder $step) => $step->where(fn (Builder $mine) => $mine
+                    ->where(fn (Builder $assigned) => $assigned->assignedTo($user))
+                    ->orWhere('actor_id', $user->id))))
             ->when($decidesNoo, fn (Builder $noo) => $noo->orWhere('outlet_requests.type', OutletRequestType::Noo->value)));
     }
 

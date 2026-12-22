@@ -12,6 +12,7 @@ use App\Models\Region;
 use App\Models\Register;
 use App\Models\Role;
 use App\Models\User;
+use Illuminate\Http\UploadedFile;
 
 trait BuildsOutletLifecycle
 {
@@ -94,6 +95,15 @@ trait BuildsOutletLifecycle
             'radius' => 100,
             ...$attributes,
         ]);
+    }
+
+    /** @return array<string, UploadedFile> the photos and video a new point is submitted with */
+    public function pointMedia(): array
+    {
+        return collect(['poto_shop_sign', 'poto_depan', 'poto_kiri', 'poto_kanan'])
+            ->mapWithKeys(fn (string $field): array => [$field => UploadedFile::fake()->image($field.'.jpg')])
+            ->put('video', UploadedFile::fake()->create('video.mp4', 100, 'video/mp4'))
+            ->all();
     }
 
     protected function primaryPoint(Outlet $outlet): OutletDetail

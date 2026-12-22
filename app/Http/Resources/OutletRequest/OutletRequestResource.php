@@ -3,8 +3,10 @@
 namespace App\Http\Resources\OutletRequest;
 
 use App\Models\ApprovalRequestStep;
+use App\Models\Cluster;
 use App\Models\OutletRequest;
 use App\Models\OutletRequestEvent;
+use App\Models\Region;
 use App\Services\OutletRequests\OutletRequestAuthority;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
@@ -42,7 +44,7 @@ class OutletRequestResource extends JsonResource
             'nama_outlet' => $seesTarget ? $this->subjectName() : $this->register?->nama_outlet,
             'kode_outlet' => $seesTarget ? $this->subjectCode() : null,
             'reason' => $this->reason,
-            'payload' => $this->payload ?? (object) [],
+            'payload' => $this->payload ? [...$this->payload, ...$this->areaNames()] : (object) [],
             'before' => $seesTarget ? $this->before : null,
             'evidence' => $this->evidence ?? [],
             'result' => $seesTarget ? $this->result : Arr::only($this->result ?? [], ['replacement_request_id', 'new_customer']),
@@ -56,7 +58,7 @@ class OutletRequestResource extends JsonResource
             ],
             'current_role' => $active?->role_name,
             'current_step_id' => $active?->id,
-            'current_step_label' => $active ? 'Menunggu '.$active->role_name : null,
+            'current_step_label' => $active?->waitingLabel(),
             'steps' => $this->currentSteps()->map(fn (ApprovalRequestStep $step): array => [
                 'id' => $step->id,
                 'position' => $step->position,
@@ -76,5 +78,26 @@ class OutletRequestResource extends JsonResource
             ])->all()),
             'actions' => $viewer ? $authority->actions($viewer, $this->resource) : [],
         ];
+    }
+
+    /**
+     * The proposed region and cluster by name, for the approver. Only on a single request: a list
+     * does not show them.
+     *
+     * @return array<string, array{id: int, name: string|null}>
+     */
+    private function areaNames(): array
+    {
+        if (! $this->resource->relationLoaded('events')) {
+            return [];
+        }
+
+        return collect(['region' => Region::class, 'cluster' => Cluster::class])
+            ->filter(fn (string $model, string $key): bool => filled($this->payload["{$key}_id"] ?? null))
+            ->map(fn (string $model, string $key): array => [
+                'id' => (int) $this->payload["{$key}_id"],
+                'name' => $model::withTrashed()->whereKey($this->payload["{$key}_id"])->value('name'),
+            ])
+            ->all();
     }
 }

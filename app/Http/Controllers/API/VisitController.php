@@ -456,19 +456,15 @@ class VisitController extends Controller
                 // Check max visit per day (for both outlet and register)
                 $this->enforceMaxVisitPerDay($user, $target);
 
-                // Once a day per place: a customer's stores are visited one by one. A visit that
-                // recorded no store (older data) counts for all of them.
+                // Once a day per customer: its main store and branches count as one.
                 $existingVisit = Visit::where('user_id', $user->id)
                     ->where('visitable_type', $visitableType)
                     ->where('visitable_id', $target->id)
-                    ->when($place, fn (Builder $query) => $query->where(fn (Builder $visited) => $visited
-                        ->where('outlet_detail_id', $place->point->id)
-                        ->orWhereNull('outlet_detail_id')))
                     ->tap(fn (Builder $query) => $this->whereDayRange($query, 'tanggal_visit', today()))
                     ->first();
 
                 if ($existingVisit) {
-                    $name = $place?->point->name ?? $target->nama_outlet ?? $target->kode_outlet ?? 'target';
+                    $name = $target->nama_outlet ?? $target->kode_outlet ?? 'target';
                     throw (new BadRequestException(
                         "Anda sudah pernah visit ke {$name} hari ini"
                     ))->withData(['existing_visit_id' => $existingVisit->id]);

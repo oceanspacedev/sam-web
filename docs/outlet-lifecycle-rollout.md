@@ -62,7 +62,7 @@ Deploy the SAM Web migrations and API before distributing the SAM App build with
 - Tambah Titik and Pindah Toko need four photos (shop sign, front, left, right) and a video of the new place. Drafts may lack them.
 - LEAD, NOO, an upgrade without a stored video, and the SAM Web register form need a store video. SAM App releases up to 2.8.2 cannot record one and are exempt.
 - A role's approval step that waits longer than two days can also be decided by the roles above it.
-- The daily visit limit counts per point, so two points of one outlet can be visited on the same day.
+- An outlet is visited once a day per sales. Its main point and branches count as one, so a new branch of an outlet visited today can be visited from tomorrow.
 
 Release in this order:
 

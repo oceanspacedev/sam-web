@@ -5,6 +5,7 @@ use App\Http\Middleware\RateLimitUploads;
 use App\Http\Resources\Outlet\OutletResource;
 use App\Models\Outlet;
 use App\Models\OutletDetail;
+use App\Models\PlanVisit;
 use App\Models\Visit;
 use App\Services\FileUploadService;
 use Illuminate\Http\UploadedFile;
@@ -71,6 +72,30 @@ test('a customer is visited once a day, its main store and branches together', f
     $this->travel(1)->days();
     $checkInAt($this->branch)->assertOk()->assertJsonPath('data.outlet_detail_id', $this->branch->id);
 });
+
+test('a plan of an outlet is realized by a visit to any of its stores, once', function (string $scope) {
+    $this->travelTo('2026-12-21 10:00:00');
+    $plan = PlanVisit::query()->create([
+        'user_id' => $this->sales->id, 'visitable_type' => Outlet::class, 'visitable_id' => $this->outlet->id,
+        'tanggal_visit' => '2026-12-21', ...PlanVisit::schedulePayload('2026-12-21', $scope),
+    ]);
+    $checkInAt = fn (OutletDetail $point) => checkIn($this, $this->sales, [
+        'outlet_id' => $this->outlet->id, 'outlet_detail_id' => $point->id, 'latlong_in' => $point->latlong,
+    ]);
+
+    $checkInAt($this->branch)->assertOk();
+    $visit = Visit::query()->sole();
+    $visit->update(['check_out_time' => now()]);
+
+    expect($visit->fresh()->tipe_visit)->toBe('PLANNED')
+        ->and($plan->fresh()->realized_visit_id)->toBe($visit->id);
+
+    $this->travel(1)->days();
+    $checkInAt($this->primary)->assertOk();
+
+    expect(Visit::query()->latest('id')->first()->tipe_visit)->toBe('EXTRACALL')
+        ->and($plan->fresh()->realized_visit_id)->toBe($visit->id);
+})->with(['daily', 'weekly']);
 
 test('a store closed during the photo upload no longer accepts a check-in', function () {
     $uploads = app(FileUploadService::class);

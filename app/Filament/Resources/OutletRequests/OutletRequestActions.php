@@ -11,6 +11,7 @@ use App\Models\OutletRequest;
 use App\Models\User;
 use App\Services\OutletRequests\OutletRequestAuthority;
 use App\Services\OutletRequests\OutletRequestEngine;
+use App\Services\OutletRequests\OutletWriter;
 use Closure;
 use Filament\Actions\Action;
 use Filament\Forms\Components\Select;
@@ -253,6 +254,12 @@ class OutletRequestActions
     private static function freeCodeRule(OutletRequest $record): Closure
     {
         return function (string $attribute, mixed $value, Closure $fail) use ($record): void {
+            if ($error = OutletWriter::branchCodeError((int) $record->divisi_id, $value)) {
+                $fail($error->getMessage());
+
+                return;
+            }
+
             if ($existing = Outlet::findByCode((int) $record->divisi_id, trim((string) $value))) {
                 $fail("Kode {$value} sudah dipakai {$existing->nama_outlet}. Gunakan kode lain, atau alihkan NOO ke master tersebut atau tandai duplikat.");
             }

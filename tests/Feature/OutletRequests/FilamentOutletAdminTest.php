@@ -11,6 +11,7 @@ use App\Models\OutletChangeArchive;
 use App\Services\OutletRequests\OutletMaintenance;
 use Filament\Facades\Filament;
 use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;
 use Tests\Concerns\BuildsOutletLifecycle;
@@ -187,4 +188,28 @@ test('an admin-entered master needs a free code and an organization the admin co
         ->assertHasNoFormErrors();
 
     expect(Outlet::query()->where('kode_outlet', 'ADM-NEW')->sole()->details()->count())->toBe(1);
+});
+
+test('the legacy review filter shows scoped branches and explains each conflict once', function () {
+    $this->actingAs($this->adminA);
+    $branch = $this->customer($this->a, ['kode_outlet' => 'ADM-1-CB1', 'legacy_review' => 'BRANCH_CODE']);
+    $outside = $this->customer($this->b, ['kode_outlet' => 'ADM-1-CB2', 'legacy_review' => 'BRANCH_CODE']);
+    DB::table('outlet_branch_merges')->insert([
+        'legacy_outlet_id' => $branch->id,
+        'legacy_kode_outlet' => $branch->kode_outlet,
+        'base_code' => 'ADM-1',
+        'status' => 'CONFLICT',
+        'reason' => 'OWNER_CONFLICT,LIMIT_CONFLICT,PLAN_WEEK,PLANNED_WEEK',
+    ]);
+
+    Livewire::test(ListOutlets::class)
+        ->loadTable()
+        ->filterTable('legacy_review', 'BRANCH_CODE')
+        ->assertCanSeeTableRecords([$branch])
+        ->assertCanNotSeeTableRecords([$this->outlet, $outside]);
+
+    Livewire::test(ViewOutlet::class, ['record' => $branch->id])
+        ->assertSee('Cabang belum digabung')
+        ->assertSee('Nama pemilik berbeda · Limit berbeda · Jadwal atau kunjungan terencana bentrok')
+        ->assertDontSee('OWNER_CONFLICT');
 });

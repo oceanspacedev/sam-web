@@ -9,6 +9,7 @@ use App\Filament\Resources\Registers\Pages\CreateRegister;
 use App\Filament\Resources\Registers\Pages\EditRegister;
 use App\Filament\Resources\Registers\Pages\ListRegisters;
 use App\Filament\Resources\Registers\Pages\ViewRegister;
+use App\Models\Outlet;
 use App\Models\Register;
 use App\Models\User;
 use App\Services\FilenameGeneratorService;
@@ -564,12 +565,15 @@ class RegisterResource extends Resource
                             Section::make('Outlet Hasil')
                                 ->schema([
                                     TextEntry::make('outlet.kode_outlet')
+                                        ->state(fn (Register $record) => $record->linkedOutlet()?->kode_outlet)
                                         ->label('Kode Outlet')
                                         ->placeholder('-'),
                                     TextEntry::make('outlet.nama_outlet')
+                                        ->state(fn (Register $record) => $record->linkedOutlet()?->nama_outlet)
                                         ->label('Nama Outlet')
                                         ->placeholder('-'),
                                     TextEntry::make('outlet.status_outlet')
+                                        ->state(fn (Register $record) => $record->linkedOutlet()?->status_outlet)
                                         ->label('Status Outlet')
                                         ->badge()
                                         ->color(fn (?string $state): string => match ($state) {
@@ -580,24 +584,28 @@ class RegisterResource extends Resource
                                         })
                                         ->placeholder('-'),
                                     TextEntry::make('outlet.deleted_at')
+                                        ->state(fn (Register $record) => $record->linkedOutlet()?->deleted_at)
                                         ->label('Status Data')
                                         ->badge()
                                         ->color('danger')
                                         ->formatStateUsing(fn ($state) => $state ? 'Data Outlet Dihapus' : null)
-                                        ->visible(fn ($record) => $record->outlet?->deleted_at !== null),
+                                        ->visible(fn ($record) => $record->linkedOutlet()?->deleted_at !== null),
                                     TextEntry::make('outlet.id')
+                                        ->state(fn (Register $record) => $record->linkedOutlet()?->id)
                                         ->label('Lihat Outlet')
                                         ->formatStateUsing(fn ($state) => $state ? 'Buka Detail Outlet' : null)
-                                        ->url(fn ($record) => $record->outlet && Gate::allows('ViewAny:Outlet')
-                                            ? route('filament.admin.resources.outlets.view', $record->outlet->id)
+                                        ->url(fn ($record) => $record->linkedOutlet() && Gate::allows('ViewAny:Outlet')
+                                            ? route('filament.admin.resources.outlets.view', $record->linkedOutlet()->id)
                                             : null)
                                         ->color('primary')
-                                        ->visible(fn ($record) => $record->outlet
-                                            && $record->outlet?->deleted_at === null
+                                        ->visible(fn ($record) => $record->linkedOutlet()
+                                            && $record->linkedOutlet()?->deleted_at === null
                                             && Gate::allows('ViewAny:Outlet'))
                                         ->placeholder('-'),
                                 ])
-                                ->visible(fn ($record) => $record->status === 'APPROVED' && $record->outlet !== null),
+                                ->visible(fn (Register $record): bool => $record->status === 'APPROVED'
+                                    && $record->linkedOutletId() !== null
+                                    && Outlet::withTrashed()->visibleTo(Auth::user())->whereKey($record->linkedOutletId())->exists()),
                         ])
                             ->columnSpan(['default' => 12, 'xl' => 4]),
                     ])

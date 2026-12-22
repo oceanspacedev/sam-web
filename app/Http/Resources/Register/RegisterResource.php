@@ -110,7 +110,12 @@ class RegisterResource extends JsonResource
             'outlet_request_status' => $this->whenLoaded('latestOutletRequest', fn () => $this->latestOutletRequest?->status->value),
             'outlet_request_step' => $this->whenLoaded('latestOutletRequest', fn () => $this->latestOutletRequest?->activeStep()?->role_name),
             'match_result' => $this->match_result,
-            'matched_outlet_id' => $this->matched_outlet_id,
+            'matched_outlet_id' => $this->whenLoaded('matchedOutlet', fn () => $this->matchedOutlet->id),
+            'matched_outlet' => $this->whenLoaded('matchedOutlet', fn () => [
+                'id' => $this->matchedOutlet->id,
+                'kode_outlet' => $this->matchedOutlet->kode_outlet,
+                'nama_outlet' => $this->matchedOutlet->nama_outlet,
+            ]),
 
             // Relationships
             'region' => $this->whenLoaded('region', function () {

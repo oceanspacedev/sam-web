@@ -101,6 +101,10 @@ class OutletWriter
             throw OutletRequestRuleException::because('code_required', 'Kode outlet wajib diisi.');
         }
 
+        if ($error = self::branchCodeError($divisiId, $kodeOutlet, $exceptOutletId)) {
+            throw $error;
+        }
+
         if ($existing = Outlet::findByCode($divisiId, $kodeOutlet, $exceptOutletId)) {
             throw self::duplicateCode((string) $kodeOutlet, $existing);
         }
@@ -117,6 +121,39 @@ class OutletWriter
                 'kode_outlet' => $kodeOutlet,
                 'existing_outlet_id' => $existing?->id,
                 'suggested_actions' => ['REDIRECT', 'DUPLICATE'],
+            ],
+        );
+    }
+
+    public static function branchCodeError(int $division, ?string $code, ?int $exceptId = null): ?OutletRequestRuleException
+    {
+        $base = Outlet::branchBaseCode($code);
+        if ($base === null) {
+            return null;
+        }
+
+        if ($exceptId !== null) {
+            $current = Outlet::query()->whereKey($exceptId)->where('divisi_id', $division)->value('kode_outlet');
+            if (Outlet::codeKey($current) === Outlet::codeKey($code)) {
+                return null;
+            }
+        }
+
+        $master = Outlet::findByCode($division, $base);
+        $help = match (true) {
+            $master === null => "Periksa kode induk {$base} sebelum mengajukan Tambah Titik.",
+            $master->trashed() || ! $master->isOperational() => "Periksa status outlet {$base} sebelum mengajukan Tambah Titik.",
+            default => "Buka outlet {$base} lalu ajukan Tambah Titik.",
+        };
+
+        return OutletRequestRuleException::because(
+            'branch_code',
+            "Akhiran -CB dengan angka dicadangkan untuk kode cabang lama. {$help}",
+            [
+                'kode_outlet' => $code,
+                'base_code' => $base,
+                'existing_outlet_id' => $master?->id,
+                'suggested_actions' => ['ADD_DETAIL'],
             ],
         );
     }

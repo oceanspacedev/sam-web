@@ -1063,7 +1063,10 @@ class RegisterController extends Controller
         try {
             $user = Auth::user();
 
-            $register = Register::with(['badanusaha', 'cluster', 'region', 'divisi', 'latestOutletRequest.allSteps'])
+            $register = Register::with([
+                'badanusaha', 'cluster', 'region', 'divisi', 'latestOutletRequest.allSteps',
+                'matchedOutlet' => fn ($query) => $query->withoutTrashed()->visibleTo($user)->select('id', 'kode_outlet', 'nama_outlet'),
+            ])
                 ->visibleTo($user)
                 ->findOrFail($id);
 

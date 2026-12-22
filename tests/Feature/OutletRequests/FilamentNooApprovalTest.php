@@ -165,3 +165,41 @@ test('bulk approve decides confirmed NOOs and skips those still waiting for code
         ->and(Outlet::query()->pluck('kode_outlet')->sort()->values()->all())->toBe(['BULK-1', 'LEGACY-1'])
         ->and(OutletRequest::query()->where('register_id', $legacyConfirmed->id)->value('route'))->toBe(OutletRequest::ROUTE_LEGACY);
 });
+
+test('a branch code is unavailable at the NOO code check even before it has ever been used', function () {
+    $register = $this->pendingNoo($this->unit, $this->sales);
+    $master = $this->customer($this->unit, ['kode_outlet' => 'QA101']);
+    $check = NooApproval::codeCheck($register, ' qa101-cb12 ');
+
+    expect($check['available'])->toBeFalse()
+        ->and($check['existing_outlet_id'])->toBe($master->id)
+        ->and($check['message'])->toContain('Tambah Titik');
+});
+
+test('the register result follows the matched master only inside the reviewer scope', function () {
+    $register = $this->pendingNoo($this->unit, $this->sales);
+    $master = $this->customer($this->unit, ['kode_outlet' => 'IN-SCOPE']);
+    $outside = $this->customer($this->orgUnit('FNOO_2'), ['kode_outlet' => 'OUT-OF-SCOPE']);
+    $this->actingAs($this->ar);
+    $register->forceFill(['status' => 'APPROVED', 'matched_outlet_id' => $master->id])->saveQuietly();
+
+    Livewire::test(ViewRegister::class, ['record' => $register->id])
+        ->assertSee('Outlet Hasil')
+        ->assertSee('IN-SCOPE');
+
+    $this->actingAs($this->sales, 'sanctum')->getJson("/api/registers/{$register->id}")
+        ->assertOk()
+        ->assertJsonPath('data.matched_outlet_id', $master->id)
+        ->assertJsonPath('data.matched_outlet.kode_outlet', 'IN-SCOPE')
+        ->assertJsonMissingPath('data.matched_outlet.alamat_outlet');
+
+    $this->actingAs($this->ar, 'web');
+    $register->forceFill(['matched_outlet_id' => $outside->id])->saveQuietly();
+    Livewire::test(ViewRegister::class, ['record' => $register->id])
+        ->assertDontSee('Outlet Hasil')
+        ->assertDontSee('OUT-OF-SCOPE');
+    $this->actingAs($this->sales, 'sanctum')->getJson("/api/registers/{$register->id}")
+        ->assertOk()
+        ->assertJsonPath('data.matched_outlet_id', null)
+        ->assertJsonPath('data.matched_outlet', null);
+});

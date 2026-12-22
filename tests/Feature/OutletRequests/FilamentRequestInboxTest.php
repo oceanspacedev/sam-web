@@ -3,6 +3,7 @@
 use App\Enums\OutletRequestStatus;
 use App\Enums\OutletRequestType;
 use App\Filament\Resources\ApprovalWorkflows\Pages\ManageApprovalWorkflows;
+use App\Filament\Resources\OutletRequests\OutletRequestComparison;
 use App\Filament\Resources\OutletRequests\Pages\ListOutletRequests;
 use App\Filament\Resources\OutletRequests\Pages\ViewOutletRequest;
 use App\Models\ApprovalWorkflow;
@@ -121,7 +122,10 @@ test('the request page compares old and new data and approves through the engine
         ->assertActionHidden('redirect')
         ->assertActionHidden('cancel')
         ->callAction('approve')
-        ->assertHasNoActionErrors();
+        ->assertHasNoActionErrors()
+        ->assertSee('Disetujui')
+        ->assertDontSee('Menunggu keputusan')
+        ->assertActionHidden('approve');
 
     expect($request->fresh()->status)->toBe(OutletRequestStatus::Approved)
         ->and($this->point->fresh()->alamat_outlet)->toBe('Jl. Baru 9');
@@ -221,4 +225,19 @@ test('an approval route is configured per type, badan usaha and divisi with deci
 
     expect($workflow->steps->pluck('role_id')->all())->toBe([$asm->id])
         ->and($workflow->divisi_id)->toBe($this->unit['div']->id);
+});
+
+test('a reopening without extra fields still shows the previous and requested status', function () {
+    $request = new OutletRequest([
+        'type' => OutletRequestType::ReopenDetail,
+        'before' => ['operational_status' => 'ACTIVE', 'detail' => ['operational_status' => 'TEMPORARILY_CLOSED']],
+        'payload' => null,
+    ]);
+    expect(OutletRequestComparison::rows($request))->toBe([[
+        'field' => 'Status operasional', 'before' => 'Tutup Sementara', 'after' => 'Aktif', 'changed' => true,
+    ]]);
+
+    $request->type = OutletRequestType::ReopenOutlet;
+    $request->before = ['operational_status' => 'CLOSED', 'detail' => ['operational_status' => 'TEMPORARILY_CLOSED']];
+    expect(OutletRequestComparison::rows($request)[0]['before'])->toBe('Tutup Permanen');
 });

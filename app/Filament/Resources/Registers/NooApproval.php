@@ -15,6 +15,7 @@ use App\Models\User;
 use App\Services\OutletRequests\ApprovalRouteResolver;
 use App\Services\OutletRequests\OutletRequestAuthority;
 use App\Services\OutletRequests\OutletRequestEngine;
+use App\Services\OutletRequests\OutletWriter;
 use Filament\Actions\Action;
 use Filament\Actions\BulkAction;
 use Filament\Forms\Components\Field;
@@ -199,6 +200,10 @@ class NooApproval
     public static function codeCheck(?Register $register, ?string $kodeOutlet): array
     {
         $kodeOutlet = trim((string) $kodeOutlet);
+        if ($register && ($error = OutletWriter::branchCodeError((int) $register->divisi_id, $kodeOutlet))) {
+            return ['available' => false, 'existing_outlet_id' => $error->getData()['existing_outlet_id'], 'message' => $error->getMessage()];
+        }
+
         $existing = $register && $kodeOutlet !== '' ? Outlet::findByCode((int) $register->divisi_id, $kodeOutlet) : null;
 
         if (! $existing) {
@@ -226,7 +231,7 @@ class NooApproval
         $set('checked_kode_outlet', $kodeOutlet);
 
         Notification::make()
-            ->title($result['available'] ? 'Kode outlet tersedia' : 'Kode outlet sudah dipakai')
+            ->title($result['available'] ? 'Kode outlet tersedia' : 'Kode outlet tidak tersedia')
             ->body($result['available'] ? null : $result['message'])
             ->status($result['available'] ? 'success' : 'warning')
             ->send();

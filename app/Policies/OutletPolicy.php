@@ -80,6 +80,8 @@ class OutletPolicy
 
     private static function wholeMaster(AuthUser $authUser, Outlet $outlet): bool
     {
-        return $authUser instanceof User && $outlet->isWhollyCoveredBy($authUser);
+        return $authUser instanceof User
+            && $outlet->legacy_review !== Outlet::BRANCH_MERGED
+            && $outlet->isWhollyCoveredBy($authUser);
     }
 }

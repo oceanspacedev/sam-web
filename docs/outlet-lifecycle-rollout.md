@@ -11,15 +11,19 @@ Deploy the SAM Web migrations and API before distributing the SAM App build with
 ## Migrations (in order)
 
 - `2026_12_21_000000_create_outlet_lifecycle_tables` adds `outlet_details` (one point per existing master, copied from the master's physical columns), plus requests, steps, events, observations, approval workflows, and master columns (`operational_status`, `limit_mode`, `version`, `code_key`, `legacy_review`). Master IDs, files, PJP and history are kept.
-  - The unique index is `(divisi_id, code_key)`. Code keys are upper-cased and trimmed. When codes collide, the lowest ID keeps the key and the others get `legacy_review = DUPLICATE_CODE` with a null key. Codes ending in `-CBn` get `BRANCH_CODE` and are never merged automatically.
-  - Visits made before the migration keep `outlet_detail_id = null`, which means "point unknown".
+  - The unique index is `(divisi_id, code_key)`. Code keys are upper-cased and trimmed. When codes collide, the lowest ID keeps the key and the others get `legacy_review = DUPLICATE_CODE` with a null key. The backfill marks legacy codes ending in `-CB` followed by digits as `BRANCH_CODE` for the final migration.
+  - At this stage historical visits have an unknown point. Only a confirmed branch mapping can supply this link later.
 - `2026_12_21_000100_add_outlet_request_permissions` grants submission to outlet viewers, monitoring to register list viewers and workflow management to system settings editors. Only roles with `Approve:Register` inherit `Approve:OutletRequest`. Check existing permissions separately because the migration skips permissions that already exist.
 - `2026_12_21_000200_add_merged_into_plan_to_plan_visits` links a prospect plan to the master plan it merged into after a NOO conversion.
+- `2026_12_22_000000_merge_legacy_branch_codes_into_points` handles each branch in a transaction. For example, `SJ001-CB1` and `SJ001-CB2` become separate points under `SJ001` when a single eligible parent exists in the same divisi and badan usaha. Region and cluster remain on each point. New codes matching this suffix are reserved. Use **Tambah Titik** for a new branch.
+  - The lowest detail ID remains the primary point. An older branch point is copied with a new ID to preserve that ordering. Other branch points retain their IDs. The master keeps its profile and shared credit limit. The old outlet is archived with `BRANCH_MERGED` and cannot be restored through regular outlet actions.
+  - Existing Register links, visits, plans and supported history follow the master. The original registration code stays in the Register history. Visits with no point or snapshot get the branch ID and a `LEGACY_BRANCH` snapshot of its scope, without inventing GPS evidence. Existing check-in snapshots are preserved.
+  - Review blocks include ambiguous or missing parents, incompatible ownership or identity, different shared limits, per-point limits, conflicting Register links, closed or archived records, active requests and plan or planned-visit conflicts. Inspect every reason before deciding whether to consolidate. The migration never drops a conflicting plan or combines credit limits.
 
 ## After deploying
 
 1. `php artisan outlet-requests:adopt-legacy-noos --dry-run`, then run it without `--dry-run`. Pending and confirmed NOOs get a request on their old route (confirm, then approve). A legacy NOO is also adopted the first time someone acts on it, so this step is optional.
-2. Review masters where `legacy_review` is set (SAM Web shows "Tinjauan Data Lama" on the outlet page). Verify each `-CB` record before requesting Tambah Titik on the correct master. The request does not merge old records or transfer history.
+2. Open **Outlet → Filter → Tinjauan Data Lama**. Choose **Cabang belum digabung** and check **Alasan saat migrasi** on each outlet. A conflict remains a separate record with its existing status and history. Record the owner's decision about identity, limits and PJP before a controlled follow-up migration. Avoid adding a second copy via Tambah Titik. A normal `migrate` skips a migration already recorded as complete. Check **Kode ganda atau kosong** separately.
 3. In **Pengaturan → Jalur Persetujuan**, configure approver roles per request type, badan usaha and divisi. Confirm that each approver covers the affected region and cluster.
    - Give ASM `ApproveAssigned:OutletRequest` to decide only steps assigned to that role. For an ASM → AR route, select ASM first and AR second. New installations seed the narrower grant for ASM. Existing installations must grant it explicitly. Check for any prior broader grant, since permissions are additive. Avoid running the role seeder on existing installations because it replaces role assignments.
    - Roles with `Approve:OutletRequest` can also decide their assigned steps and have broader authority on default routes.
@@ -48,10 +52,24 @@ Deploy the SAM Web migrations and API before distributing the SAM App build with
 - `actions.can_reapply` is true on the requester's own rejected or cancelled non-NOO request that has not been sent again and that they can still submit. `source_request_id` must name such a request with the same type, outlet and point. A request is reapplied once (`already_reapplied`, 409).
 - `observation_id` is accepted only on CLOSE_DETAIL of the noted point or on CLOSE_OUTLET (`invalid_observation`). A note has one live follow-up (`observation_followed_up`, 409); after a rejection or cancellation it can be followed up again, and a reapplication keeps its source's note. A note never closes a point by itself.
 
+## Verify the branch conversion
+
+Compare the original outlet, register, visit and plan IDs against the backup. Count active outlets separately from archived rows. Check the original media paths, GPS, ownership, credit limits and the weekly plan per sales and master. Retry a partially interrupted migration only with writes paused. Each successful branch is recorded once.
+
+```sql
+SELECT status, COUNT(*) AS branches, COUNT(DISTINCT master_outlet_id) AS masters
+FROM outlet_branch_merges GROUP BY status;
+
+SELECT legacy_outlet_id, legacy_kode_outlet, base_code, master_outlet_id, reason
+FROM outlet_branch_merges WHERE status = 'CONFLICT' ORDER BY legacy_outlet_id;
+
+SELECT ref_table, COUNT(*) AS changed_rows FROM outlet_branch_merge_refs GROUP BY ref_table;
+```
+
 ## Rollback
 
 1. Stop writes, imports and workers. Back up the current database and media, including every point, request, decision, visit snapshot, observation and plan link added since deployment. If the new API has accepted writes, reconcile these changes before restoring service on the old release.
-2. Keep the new release in place. Check `php artisan migrate:status` and the migration log. Only run `php artisan migrate:rollback --step=3` if the three migrations listed above are the last three applied in that order. Otherwise stop and prepare a rollback specific to the applied migrations.
-3. Verify that all three migrations were reversed and that legacy IDs and records remain intact. Restore the previous application code and compatible clients, restart workers and resume traffic after checking Register, PJP and check-in.
+2. Keep the new release in place. Check `php artisan migrate:status` and the migration log. For the branch migration alone, use `php artisan migrate:rollback --step=1` only if it is the last migration. This restores the old associations from the mapping tables. It refuses to remove a point referenced by later visits, requests, observations or change history. If blocked, reconcile the newer data first. For the complete lifecycle release, use `php artisan migrate:rollback --step=4` only if the four migrations above are the last four applied in that order. Otherwise prepare a rollback specific to the applied migrations.
+3. Verify that the intended migrations were reversed and that legacy IDs and records remain intact. Restore the previous application code and compatible clients, restart workers and resume traffic after checking Register, PJP and check-in.
 
-Rollback drops the new tables and columns and removes the permissions created by the migration. A multi-point master keeps only its primary point in the legacy columns. Master and plan rows created after deployment remain. Running the migrations again cannot reconstruct the lost points, decisions, visit locations, notes, plan links or NOO matches.
+A full rollback drops the new tables and columns and removes the permissions created by the migration. A multi-point master keeps only its primary point in the legacy columns. Master and plan rows created after deployment remain. Running the migrations again cannot reconstruct the lost points, decisions, visit locations, notes, plan links or NOO matches.

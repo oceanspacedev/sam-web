@@ -182,7 +182,7 @@ function createConfirmedForStateMachine(array $hierarchy, int $creatorId, int $c
         'cluster_id' => $hierarchy['clus']->id,
         'status' => 'CONFIRMED',
         'keterangan' => null,
-        'kode_outlet' => 'OUT-'.strtoupper(fake()->unique()->bothify('??###')),
+        'kode_outlet' => 'OUT-'.strtoupper(fake()->unique()->bothify('???##')),
         'limit' => fake()->numberBetween(1000000, 100000000),
         'confirmed_by_id' => $confirmerId,
         'confirmed_at' => now()->subHour(),
@@ -222,7 +222,7 @@ function createApprovedForStateMachine(array $hierarchy, int $creatorId, int $co
         'cluster_id' => $hierarchy['clus']->id,
         'status' => 'APPROVED',
         'keterangan' => null,
-        'kode_outlet' => 'OUT-'.strtoupper(fake()->unique()->bothify('??###')),
+        'kode_outlet' => 'OUT-'.strtoupper(fake()->unique()->bothify('???##')),
         'limit' => fake()->numberBetween(1000000, 100000000),
         'confirmed_by_id' => $confirmerId,
         'confirmed_at' => now()->subHours(2),
@@ -301,7 +301,7 @@ test('Property 23: State Machine Enforcement - PENDING to CONFIRMED is allowed',
             ->patchJson('/api/registers/'.$register->id.'/confirm', [
                 'id' => $register->id,
                 'status' => 'CONFIRMED',
-                'kode_outlet' => 'OUT-'.strtoupper(fake()->unique()->bothify('??###')),
+                'kode_outlet' => 'OUT-'.strtoupper(fake()->unique()->bothify('???##')),
                 'limit' => fake()->numberBetween(1000000, 100000000),
             ]);
 
@@ -433,7 +433,7 @@ test('Property 23: State Machine Enforcement - APPROVED to CONFIRMED is blocked'
             ->patchJson('/api/registers/'.$register->id.'/confirm', [
                 'id' => $register->id,
                 'status' => 'CONFIRMED',
-                'kode_outlet' => 'OUT-'.strtoupper(fake()->unique()->bothify('??###')),
+                'kode_outlet' => 'OUT-'.strtoupper(fake()->unique()->bothify('???##')),
                 'limit' => fake()->numberBetween(1000000, 100000000),
             ]);
 
@@ -500,7 +500,7 @@ test('Property 23: State Machine Enforcement - REJECTED to CONFIRMED is blocked'
             ->patchJson('/api/registers/'.$register->id.'/confirm', [
                 'id' => $register->id,
                 'status' => 'CONFIRMED',
-                'kode_outlet' => 'OUT-'.strtoupper(fake()->unique()->bothify('??###')),
+                'kode_outlet' => 'OUT-'.strtoupper(fake()->unique()->bothify('???##')),
                 'limit' => fake()->numberBetween(1000000, 100000000),
             ]);
 
@@ -645,7 +645,7 @@ test('Property 24: Audit Trail Completeness - confirmation sets audit fields', f
             ->patchJson('/api/registers/'.$register->id.'/confirm', [
                 'id' => $register->id,
                 'status' => 'CONFIRMED',
-                'kode_outlet' => 'OUT-'.strtoupper(fake()->unique()->bothify('??###')),
+                'kode_outlet' => 'OUT-'.strtoupper(fake()->unique()->bothify('???##')),
                 'limit' => fake()->numberBetween(1000000, 100000000),
             ]);
 
@@ -769,7 +769,7 @@ test('Property 24: Audit Trail Completeness - full workflow preserves all audit 
         $register = createPendingNooForStateMachine($hierarchy, nooRequesterId());
 
         // Step 1: Confirm
-        $kodeOutlet = 'OUT-'.strtoupper(fake()->unique()->bothify('??###'));
+        $kodeOutlet = 'OUT-'.strtoupper(fake()->unique()->bothify('???##'));
         $limit = fake()->numberBetween(1000000, 100000000);
 
         $response1 = $this->actingAs($user, 'sanctum')

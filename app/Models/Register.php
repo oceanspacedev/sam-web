@@ -183,6 +183,11 @@ class Register extends Model
         return $this->belongsTo(Outlet::class, 'matched_outlet_id')->withTrashed();
     }
 
+    public function linkedOutlet(): ?Outlet
+    {
+        return $this->matched_outlet_id ? $this->matchedOutlet : $this->outlet;
+    }
+
     public function linkedOutletId(): ?int
     {
         return $this->matched_outlet_id ?? $this->outlet?->id;

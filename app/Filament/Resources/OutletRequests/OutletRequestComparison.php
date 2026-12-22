@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\OutletRequests;
 
+use App\Enums\OperationalStatus;
 use App\Enums\OutletRequestType;
 use App\Models\Cluster;
 use App\Models\OutletRequest;
@@ -12,6 +13,7 @@ use Illuminate\Support\Str;
 class OutletRequestComparison
 {
     private const LABELS = [
+        'operational_status' => 'Status operasional',
         'name' => 'Nama titik',
         'nama_outlet' => 'Nama outlet',
         'nama_pemilik_outlet' => 'Pemilik',
@@ -46,7 +48,15 @@ class OutletRequestComparison
     {
         $current = self::current($request);
 
-        return collect(Arr::except($request->payload ?? [], [...OutletRequestType::FILE_FIELDS, 'evidence']))
+        $changes = Arr::except($request->payload ?? [], [...OutletRequestType::FILE_FIELDS, 'evidence']);
+        if (in_array($request->type, [OutletRequestType::ReopenDetail, OutletRequestType::ReopenOutlet], true)) {
+            $changes['operational_status'] = OperationalStatus::Active->value;
+            if ($request->type === OutletRequestType::ReopenOutlet) {
+                $current['operational_status'] = $request->before['operational_status'] ?? null;
+            }
+        }
+
+        return collect($changes)
             ->map(function (mixed $value, string $key) use ($request, $current): array {
                 $before = $request->type === OutletRequestType::Noo ? '—' : self::format($key, $current[$key] ?? null, $request);
                 $after = self::format($key, $value, $request);
@@ -90,6 +100,7 @@ class OutletRequestComparison
         $points = collect($request->before['details'] ?? [])->keyBy('id');
 
         return match ($key) {
+            'operational_status' => OperationalStatus::tryFrom((string) $value)?->label() ?? '—',
             'region_id' => Region::withTrashed()->find($value)?->name ?? '#'.$value,
             'cluster_id' => Cluster::withTrashed()->find($value)?->name ?? '#'.$value,
             'limit' => number_format((float) $value, 0, ',', '.'),

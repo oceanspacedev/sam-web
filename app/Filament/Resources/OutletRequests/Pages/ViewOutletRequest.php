@@ -29,6 +29,14 @@ class ViewOutletRequest extends ViewRecord
 
     protected function getHeaderActions(): array
     {
-        return OutletRequestActions::all();
+        $actions = OutletRequestActions::all();
+
+        foreach ($actions as $action) {
+            $action->after(function (): void {
+                $this->getRecord()->refresh();
+            });
+        }
+
+        return $actions;
     }
 }

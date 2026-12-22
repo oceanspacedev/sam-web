@@ -119,7 +119,7 @@ function createPendingNooRegister(array $hierarchy, int $creatorId): Register
  */
 function generateUniqueOutletCode(): string
 {
-    return 'OUT-'.strtoupper(fake()->unique()->bothify('??###'));
+    return 'OUT-'.strtoupper(fake()->unique()->bothify('???##'));
 }
 
 /**

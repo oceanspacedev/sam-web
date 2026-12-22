@@ -55,8 +55,13 @@ class Outlet extends Model
         'limit', 'limit_mode', 'operational_status',
     ];
 
+    /** legacy_review of a BASE-CBn master archived as a point of BASE; its code is provenance only. */
+    public const BRANCH_MERGED = 'BRANCH_MERGED';
+
     protected static function booted(): void
     {
+        static::restoring(fn (self $outlet): ?bool => $outlet->legacy_review === self::BRANCH_MERGED ? false : null);
+
         static::saving(function (self $outlet): void {
             if (! $outlet->exists || $outlet->isDirty('kode_outlet')) {
                 $outlet->code_key = self::codeKey($outlet->kode_outlet);
@@ -75,6 +80,16 @@ class Outlet extends Model
         return $key === '' ? null : $key;
     }
 
+    /** BASE for a legacy branch code BASE-CB<digits>, null for any other code. */
+    public static function branchBaseCode(?string $kodeOutlet): ?string
+    {
+        if (preg_match('/^(.+)-CB\d+$/u', (string) self::codeKey($kodeOutlet), $match) !== 1) {
+            return null;
+        }
+
+        return trim($match[1]) === '' ? null : trim($match[1]);
+    }
+
     public static function findByCode(int $divisiId, ?string $kodeOutlet, ?int $exceptId = null): ?self
     {
         $key = self::codeKey($kodeOutlet);
@@ -86,6 +101,7 @@ class Outlet extends Model
         return self::withTrashed()
             ->where('divisi_id', $divisiId)
             ->where(fn (Builder $query) => $query->where('code_key', $key)->orWhere('kode_outlet', $kodeOutlet))
+            ->where(fn (Builder $query) => $query->whereNull('legacy_review')->orWhere('legacy_review', '!=', self::BRANCH_MERGED))
             ->when($exceptId, fn (Builder $query) => $query->whereKeyNot($exceptId))
             ->orderBy('id')
             ->first();

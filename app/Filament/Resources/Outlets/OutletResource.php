@@ -17,6 +17,7 @@ use App\Models\Outlet;
 use App\Models\OutletDetail;
 use App\Models\User;
 use App\Services\FilenameGeneratorService;
+use App\Services\OutletRequests\OutletWriter;
 use App\Support\CustomAttributeEntries;
 use App\Support\FilamentTableEagerLoad;
 use App\Support\OrganizationalHierarchyOptions;
@@ -47,6 +48,7 @@ use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\HtmlString;
 
@@ -57,6 +59,11 @@ class OutletResource extends Resource
     protected static string|\BackedEnum|null $navigationIcon = 'untitledui-building-07';
 
     protected static ?int $navigationSort = 1;
+
+    private const LEGACY_REVIEWS = [
+        'BRANCH_CODE' => 'Cabang belum digabung',
+        'DUPLICATE_CODE' => 'Kode ganda atau kosong',
+    ];
 
     private const REQUEST_NOTE = 'Data fisik, profil, organisasi, dan limit diubah melalui Pengajuan Outlet.';
 
@@ -77,6 +84,12 @@ class OutletResource extends Resource
                                         ->rule(fn (Get $get, ?Outlet $record): Closure => function (string $attribute, mixed $value, Closure $fail) use ($get, $record): void {
                                             if (stripos((string) $value, 'LEAD') === 0) {
                                                 $fail('Kode Outlet tidak boleh diawali dengan "LEAD".');
+
+                                                return;
+                                            }
+
+                                            if ($error = OutletWriter::branchCodeError((int) $get('divisi_id'), $value, $record?->id)) {
+                                                $fail($error->getMessage());
 
                                                 return;
                                             }
@@ -446,9 +459,14 @@ class OutletResource extends Resource
                                         ->visible(fn (Outlet $record): bool => filled($record->status_reason)),
                                     TextEntry::make('legacy_review')
                                         ->label('Tinjauan Data Lama')
+                                        ->formatStateUsing(fn (string $state): string => self::LEGACY_REVIEWS[$state] ?? $state)
                                         ->badge()
                                         ->color('warning')
                                         ->visible(fn (Outlet $record): bool => filled($record->legacy_review)),
+                                    TextEntry::make('branch_conflicts')
+                                        ->label('Alasan saat migrasi')
+                                        ->visible(fn (Outlet $record): bool => $record->legacy_review === 'BRANCH_CODE')
+                                        ->state(fn (Outlet $record): string => self::branchConflicts($record)),
                                     TextEntry::make('limit')
                                         ->label('Limit')
                                         ->money('IDR'),
@@ -487,12 +505,41 @@ class OutletResource extends Resource
             ]);
     }
 
+    private static function branchConflicts(Outlet $record): string
+    {
+        $reasons = DB::table('outlet_branch_merges')
+            ->where('legacy_outlet_id', $record->id)
+            ->where('status', 'CONFLICT')
+            ->value('reason');
+
+        return collect(explode(',', (string) $reasons))
+            ->map(fn (string $reason): string => match ($reason) {
+                'OWNER_CONFLICT' => 'Nama pemilik berbeda',
+                'KTP_CONFLICT' => 'Identitas pemilik berbeda',
+                'LIMIT_CONFLICT' => 'Limit berbeda',
+                'LIMIT_PER_DETAIL' => 'Limit diatur per gerai',
+                'PLAN_KEY', 'PLAN_WEEK', 'PLANNED_WEEK' => 'Jadwal atau kunjungan terencana bentrok',
+                'NO_PARENT' => 'Kode induk tidak ditemukan',
+                'AMBIGUOUS_PARENT' => 'Kode induk dimiliki beberapa outlet',
+                'AMBIGUOUS_CODE', 'NESTED_CODE' => 'Kode cabang tidak unik atau bertingkat',
+                'PARENT_SCOPE', 'POINT_SCOPE' => 'Badan usaha atau divisi berbeda',
+                'BRANCH_DELETED', 'BRANCH_CLOSED', 'PARENT_DELETED', 'PARENT_CLOSED' => 'Induk atau cabang sudah tutup atau diarsipkan',
+                'BRANCH_POINTS', 'PARENT_POINTS' => 'Jumlah gerai perlu diperiksa',
+                'REGISTER_CONFLICT' => 'Register terhubung ke outlet lain',
+                'OPEN_REQUEST' => 'Masih ada pengajuan terbuka',
+                default => 'Periksa hubungan cabang dengan outlet induk',
+            })
+            ->unique()
+            ->implode(' · ');
+    }
+
     public static function table(Table $table): Table
     {
         return $table
             ->columns([
                 TextColumn::make('kode_outlet')
                     ->label('Kode Outlet')
+                    ->description(fn (Outlet $record): ?string => self::LEGACY_REVIEWS[$record->legacy_review] ?? null)
                     ->searchable(),
                 TextColumn::make('badanusaha.name')
                     ->label('Badan Usaha')
@@ -620,6 +667,9 @@ class OutletResource extends Resource
             ->defaultPaginationPageOption(10)
             ->deferLoading()
             ->filters([
+                SelectFilter::make('legacy_review')
+                    ->label('Tinjauan Data Lama')
+                    ->options(self::LEGACY_REVIEWS),
                 SelectFilter::make('status_outlet')
                     ->label('Status Outlet')
                     ->options([
@@ -709,6 +759,7 @@ class OutletResource extends Resource
         }
 
         return parent::getEloquentQuery()
+            ->where(fn (Builder $query) => $query->whereNull('legacy_review')->orWhere('legacy_review', '!=', Outlet::BRANCH_MERGED))
             ->visibleTo($user)
             ->withAccessibleDetails($user)
             ->with(FilamentTableEagerLoad::hierarchy('badanusaha', 'divisi'));

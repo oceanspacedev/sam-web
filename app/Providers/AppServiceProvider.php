@@ -25,6 +25,7 @@ use App\Support\WhatsAppNumber;
 use Dedoc\Scramble\Scramble;
 use Dedoc\Scramble\Support\Generator\OpenApi;
 use Dedoc\Scramble\Support\Generator\SecurityScheme;
+use Filament\Forms\Components\FileUpload;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
@@ -72,7 +73,11 @@ class AppServiceProvider extends ServiceProvider
     {
         config([
             'livewire.temporary_file_upload.disk' => StorageDisk::temporary(),
+            // The largest upload of the panel, a store video. Every other field keeps the 12 MB below.
+            'livewire.temporary_file_upload.rules' => ['required', 'file', 'max:51200'],
         ]);
+
+        FileUpload::configureUsing(fn (FileUpload $upload): FileUpload => $upload->maxSize(12288));
     }
 
     /**

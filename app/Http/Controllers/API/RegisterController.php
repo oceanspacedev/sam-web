@@ -33,6 +33,8 @@ use App\Support\OrganizationalName;
 use App\Support\StorageDisk;
 use Exception;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -54,6 +56,12 @@ class RegisterController extends Controller
 
     public function submitLead(SubmitLeadRequest $request)
     {
+        $message = 'berhasil menambahkan LEAD '.$request->nama_outlet;
+
+        if ($this->isResend($request)) {
+            return $this->saved($message);
+        }
+
         $temporaryFiles = [];
         $mediaQueue = [];
         $mediaDispatched = false;
@@ -109,6 +117,7 @@ class RegisterController extends Controller
                 'fl' => $request->fl,
                 'latlong' => $request->latlong,
                 'created_by_id' => $user->id,
+                'client_request_id' => $request->input('client_request_id'),
                 'tm_id' => $hierarchy['tm_id'],
                 'type' => 'LEAD',
                 'poto_ktp' => '-',
@@ -194,18 +203,16 @@ class RegisterController extends Controller
                 'outlet_code' => 'LEAD'.$register->id,
             ]);
 
-            return response()->json([
-                'meta' => [
-                    'code' => 200,
-                    'status' => 'success',
-                    'message' => 'berhasil menambahkan LEAD '.$request->nama_outlet,
-                ],
-                'data' => null,
-                'errors' => null,
-            ]);
+            return $this->saved($message);
         } catch (RuntimeException $e) {
             $this->cleanupTemporaryFiles($temporaryFiles);
             $this->cleanupAttributeUploads($attributeUploads, $register ?? null);
+
+            // The first send was stored while this one was being handled.
+            if ($e instanceof UniqueConstraintViolationException && $this->isResend($request)) {
+                return $this->saved($message);
+            }
+
             throw new FileUploadException($e->getMessage());
         } catch (Exception $e) {
             if (! $mediaDispatched) {
@@ -224,6 +231,7 @@ class RegisterController extends Controller
 
     public function upgradeLead(UpgradeLeadRequest $request)
     {
+        $message = 'berhasil menambahkan Lead '.$request->nama_outlet;
         $attributeUploads = [];
         $upgraded = false;
 
@@ -232,6 +240,11 @@ class RegisterController extends Controller
 
             // Validate that register is a LEAD before allowing upgrade
             if (strtoupper((string) $lead->type) !== 'LEAD') {
+                // The same KTP again: the upgrade was stored, but its answer never reached the app.
+                if ($lead->ktp_outlet === $request->noktp) {
+                    return $this->saved($message);
+                }
+
                 throw new BadRequestException('Register bukan LEAD');
             }
 
@@ -255,6 +268,9 @@ class RegisterController extends Controller
 
             $path = $this->fileUpload->uploadImageOptimized($file, 'register-ktp');
             $lead['poto_ktp'] = $path;
+            if ($request->hasFile('video')) {
+                $lead['video'] = $attributeUploads[] = $this->fileUpload->uploadVideoOptimized($request->file('video'), 'register-video');
+            }
             $lead['ktp_outlet'] = $request->noktp;
             $lead['type'] = 'NOO';
             $previousAttributeImages = $this->registerAttributes->imagePaths($lead->custom_attributes);
@@ -281,15 +297,7 @@ class RegisterController extends Controller
                 $recipientIds
             );
 
-            return response()->json([
-                'meta' => [
-                    'code' => 200,
-                    'status' => 'success',
-                    'message' => 'berhasil menambahkan Lead '.$request->nama_outlet,
-                ],
-                'data' => null,
-                'errors' => null,
-            ]);
+            return $this->saved($message);
         } catch (RuntimeException $e) {
             $this->cleanupUpgradeAttributeUploads($attributeUploads, $upgraded);
             throw new FileUploadException($e->getMessage());
@@ -591,6 +599,12 @@ class RegisterController extends Controller
 
     public function submitNoo(SubmitNooRequest $request)
     {
+        $message = 'berhasil menambahkan register '.$request->nama_outlet;
+
+        if ($this->isResend($request)) {
+            return $this->saved($message);
+        }
+
         $temporaryFiles = [];
         $mediaQueue = [];
         $mediaDispatched = false;
@@ -646,6 +660,7 @@ class RegisterController extends Controller
                 'fl' => $request->fl,
                 'latlong' => $request->latlong,
                 'created_by_id' => $user->id,
+                'client_request_id' => $request->input('client_request_id'),
                 'tm_id' => $hierarchy['tm_id'],
                 'type' => 'NOO',
                 'badanusaha_id' => $hierarchy['badanusaha_id'],
@@ -731,18 +746,16 @@ class RegisterController extends Controller
                 'outlet_name' => $register->nama_outlet,
             ]);
 
-            return response()->json([
-                'meta' => [
-                    'code' => 200,
-                    'status' => 'success',
-                    'message' => 'berhasil menambahkan register '.$request->nama_outlet,
-                ],
-                'data' => null,
-                'errors' => null,
-            ]);
+            return $this->saved($message);
         } catch (RuntimeException $e) {
             $this->cleanupTemporaryFiles($temporaryFiles);
             $this->cleanupAttributeUploads($attributeUploads, $register ?? null);
+
+            // The first send was stored while this one was being handled.
+            if ($e instanceof UniqueConstraintViolationException && $this->isResend($request)) {
+                return $this->saved($message);
+            }
+
             throw new FileUploadException($e->getMessage());
         } catch (Exception $e) {
             if (! $mediaDispatched) {
@@ -844,6 +857,24 @@ class RegisterController extends Controller
         foreach ($paths as $path) {
             StorageDisk::delete($path, $this->fileUpload->disk());
         }
+    }
+
+    /** Whether this registration was stored already and is sent again because its answer got lost. */
+    private function isResend(SubmitLeadRequest|SubmitNooRequest $request): bool
+    {
+        return $request->filled('client_request_id') && Register::withTrashed()
+            ->where('created_by_id', $request->user()->id)
+            ->where('client_request_id', $request->input('client_request_id'))
+            ->exists();
+    }
+
+    private function saved(string $message): JsonResponse
+    {
+        return response()->json([
+            'meta' => ['code' => 200, 'status' => 'success', 'message' => $message],
+            'data' => null,
+            'errors' => null,
+        ]);
     }
 
     private function cleanupTemporaryFiles(array $paths): void

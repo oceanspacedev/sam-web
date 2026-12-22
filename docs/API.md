@@ -907,7 +907,8 @@ Input:
 | `reg` | conditional | nullable string, max 255, code/name fallback |
 | `clus` | conditional | nullable string, max 255, code/name fallback |
 | `photo0` to `photo3` | no | image file `jpg,jpeg,png`, max 10240 KB |
-| `video` | no | file validated by `VideoMimeOrSignature`, max 51200 KB |
+| `video` | yes | file validated by `VideoMimeOrSignature`, max 51200 KB. Optional for `X-App-Version` up to 2.8.2 or without that header |
+| `client_request_id` | no | UUID, one per form. Sending the same one again returns the first answer and stores nothing |
 | `attributes[<key>]` | per attribute | custom register attributes, see `GET /api/register-attributes` |
 
 Controller requires complete organizational hierarchy after resolving request values and current user defaults.
@@ -937,6 +938,7 @@ Input:
 | `id` | from route | required integer, exists in `registers.id` |
 | `noktp` | yes | string, max 20 |
 | `photo` | yes | image file `jpg,jpeg,png`, max 10240 KB |
+| `video` | conditional | required while the lead has no stored video, same file rule and app version exemption as for a lead |
 
 Output `200`: `meta.message = "berhasil menambahkan Lead " + request nama_outlet`, `data = null`.
 

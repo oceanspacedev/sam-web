@@ -61,6 +61,7 @@ function adminRegisterFormData(object $test, array $overrides = []): array
         'poto_kiri' => UploadedFile::fake()->image('left.jpg'),
         'poto_kanan' => UploadedFile::fake()->image('right.jpg'),
         'poto_ktp' => UploadedFile::fake()->image('ktp.jpg'),
+        'video' => UploadedFile::fake()->create('toko.mp4', 1024, 'video/mp4'),
         'oppo' => 0, 'vivo' => 0, 'realme' => 0, 'samsung' => 0, 'xiaomi' => 0, 'fl' => 0,
         'created_by_id' => $test->user->id,
         'type' => 'NOO',

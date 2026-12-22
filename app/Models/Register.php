@@ -58,6 +58,12 @@ class Register extends Model
         });
     }
 
+    /** Whether the store video is stored; a register without one holds "-". */
+    public function hasVideo(): bool
+    {
+        return filled($this->video) && $this->video !== '-';
+    }
+
     /**
      * Custom attribute values as a display list (see RegisterAttributeService::present).
      *

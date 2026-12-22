@@ -60,6 +60,8 @@ class RegisterResource extends Resource
 
     protected static ?int $navigationSort = 2;
 
+    private const VIDEO_MAX_KB = 51200;
+
     public static function form(Schema $schema): Schema
     {
         return $schema
@@ -115,7 +117,7 @@ class RegisterResource extends Resource
                                             ->disk(StorageDisk::default())
                                             ->fetchFileInformation(false)
                                             ->label('Foto Tanda Toko')
-                                            ->required(fn (Get $get): bool => ! RegisterResource::isLead($get('type')))
+                                            ->required()
                                             ->getUploadedFileNameForStorageUsing(function (UploadedFile $file) {
                                                 $userId = Auth::id();
                                                 $filenameGenerator = new FilenameGeneratorService;
@@ -128,7 +130,7 @@ class RegisterResource extends Resource
                                             ->disk(StorageDisk::default())
                                             ->fetchFileInformation(false)
                                             ->label('Foto Depan')
-                                            ->required(fn (Get $get): bool => ! RegisterResource::isLead($get('type')))
+                                            ->required()
                                             ->getUploadedFileNameForStorageUsing(function (UploadedFile $file) {
                                                 $userId = Auth::id();
                                                 $filenameGenerator = new FilenameGeneratorService;
@@ -140,7 +142,7 @@ class RegisterResource extends Resource
                                             ->disk(StorageDisk::default())
                                             ->fetchFileInformation(false)
                                             ->label('Foto Kiri')
-                                            ->required(fn (Get $get): bool => ! RegisterResource::isLead($get('type')))
+                                            ->required()
                                             ->getUploadedFileNameForStorageUsing(function (UploadedFile $file) {
                                                 $userId = Auth::id();
                                                 $filenameGenerator = new FilenameGeneratorService;
@@ -152,7 +154,7 @@ class RegisterResource extends Resource
                                             ->disk(StorageDisk::default())
                                             ->fetchFileInformation(false)
                                             ->label('Foto Kanan')
-                                            ->required(fn (Get $get): bool => ! RegisterResource::isLead($get('type')))
+                                            ->required()
                                             ->getUploadedFileNameForStorageUsing(function (UploadedFile $file) {
                                                 $userId = Auth::id();
                                                 $filenameGenerator = new FilenameGeneratorService;
@@ -172,34 +174,8 @@ class RegisterResource extends Resource
 
                                                 return $filenameGenerator->generate($file, 'register-ktp', $userId);
                                             }),
-                                        FileUpload::make('video')
-                                            ->disk(StorageDisk::default())
-                                            ->fetchFileInformation(false)
-                                            ->label('Video Toko')
-                                            ->afterStateHydrated(function (Set $set, $state): void {
-                                                if ($state === '-') {
-                                                    $set('video', null);
-                                                }
-                                            })
-                                            ->dehydrateStateUsing(function ($state) {
-                                                if (blank($state) || $state === '-') {
-                                                    return '-';
-                                                }
-
-                                                if (is_array($state)) {
-                                                    $first = reset($state);
-
-                                                    return filled($first) ? (string) $first : '-';
-                                                }
-
-                                                return $state;
-                                            })
-                                            ->getUploadedFileNameForStorageUsing(function (UploadedFile $file, $get) {
-                                                $userId = Auth::id();
-                                                $filenameGenerator = new FilenameGeneratorService;
-
-                                                return $filenameGenerator->generate($file, 'register-video', $userId);
-                                            }),
+                                        self::videoUpload()
+                                            ->required(fn (Get $get, ?Register $record): bool => self::needsVideo($get('type'), $record)),
                                     ]),
                                 ]),
                             Section::make('Promotor dan Frontliner')
@@ -352,6 +328,47 @@ class RegisterResource extends Resource
     protected static function isLead(?string $type): bool
     {
         return strtoupper((string) $type) === 'LEAD';
+    }
+
+    private static function videoUpload(): FileUpload
+    {
+        return FileUpload::make('video')
+            ->disk(StorageDisk::default())
+            ->fetchFileInformation(false)
+            ->label('Video Toko')
+            ->helperText('MP4, MOV, atau WebM, maksimal 50 MB.')
+            ->acceptedFileTypes(['video/mp4', 'application/mp4', 'video/quicktime', 'video/webm'])
+            ->maxSize(self::VIDEO_MAX_KB)
+            ->afterStateHydrated(function (Set $set, $state): void {
+                if ($state === '-') {
+                    $set('video', null);
+                }
+            })
+            ->dehydrateStateUsing(function ($state) {
+                if (blank($state) || $state === '-') {
+                    return '-';
+                }
+
+                if (is_array($state)) {
+                    $first = reset($state);
+
+                    return filled($first) ? (string) $first : '-';
+                }
+
+                return $state;
+            })
+            ->getUploadedFileNameForStorageUsing(fn (UploadedFile $file): string => (new FilenameGeneratorService)->generate($file, 'register-video', Auth::id()));
+    }
+
+    /**
+     * Every new register needs the store video, and a stored one cannot be removed. A register
+     * saved without one stays editable, until it is turned from LEAD into NOO.
+     */
+    private static function needsVideo(?string $type, ?Register $record): bool
+    {
+        return $record === null
+            || $record->hasVideo()
+            || (self::isLead($record->type) && ! self::isLead($type));
     }
 
     protected static function registerTypeColor(?string $type): string
@@ -877,12 +894,14 @@ class RegisterResource extends Resource
                     ->fetchFileInformation(false)
                     ->required()
                     ->getUploadedFileNameForStorageUsing(fn (UploadedFile $file): string => (new FilenameGeneratorService)->generate($file, 'register-ktp', Auth::id())),
+                ...($record->hasVideo() ? [] : [self::videoUpload()->required()]),
                 ...RegisterAttributeFormFields::upgradeSchema($record),
             ])
             ->action(function (Register $record, array $data): void {
                 $record->update([
                     'ktp_outlet' => $data['ktp_outlet'],
                     'poto_ktp' => $data['poto_ktp'],
+                    'video' => $data['video'] ?? $record->video,
                     'custom_attributes' => RegisterAttributeFormFields::upgradeAttributes($data, $record),
                     'type' => 'NOO',
                 ]);

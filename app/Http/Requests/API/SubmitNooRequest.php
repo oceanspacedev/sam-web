@@ -2,12 +2,15 @@
 
 namespace App\Http\Requests\API;
 
-use App\Rules\VideoMimeOrSignature;
+use App\Http\Requests\API\Concerns\ValidatesStoreVideo;
+use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
 class SubmitNooRequest extends FormRequest
 {
+    use ValidatesStoreVideo;
+
     /**
      * Determine if the user is authorized to make this request.
      */
@@ -19,11 +22,12 @@ class SubmitNooRequest extends FormRequest
     /**
      * Get the validation rules that apply to the request.
      *
-     * @return array<string, \Illuminate\Contracts\Validation\ValidationRule|array<mixed>|string>
+     * @return array<string, ValidationRule|array<mixed>|string>
      */
     public function rules(): array
     {
         $rules = [
+            'client_request_id' => ['sometimes', 'nullable', 'uuid'],
             'nama_outlet' => ['required', 'string', 'max:255'],
             'alamat_outlet' => ['required', 'string'],
             'nama_pemilik' => ['required', 'string', 'max:255'],
@@ -52,15 +56,7 @@ class SubmitNooRequest extends FormRequest
             $rules["photo{$i}"] = ['nullable', 'file', 'image', 'mimes:jpg,jpeg,png', 'max:10240'];
         }
 
-        $rules['video'] = [
-            'nullable',
-            'max:51200',
-            function ($attribute, $value, $fail) {
-                if ($value instanceof \Illuminate\Http\UploadedFile) {
-                    (new VideoMimeOrSignature)->validate($attribute, $value, $fail);
-                }
-            },
-        ];
+        $rules['video'] = $this->storeVideoRules();
 
         return $rules;
     }
@@ -97,8 +93,7 @@ class SubmitNooRequest extends FormRequest
             'photo*.image' => 'File harus berupa gambar',
             'photo*.mimes' => 'Format gambar harus jpg, jpeg, atau png',
             'photo*.max' => 'Ukuran gambar maksimal 10MB',
-            'video.mimetypes' => 'Format video harus mp4, quicktime, atau webm',
-            'video.max' => 'Ukuran video maksimal 50MB',
+            ...$this->storeVideoMessages(),
         ];
     }
 }

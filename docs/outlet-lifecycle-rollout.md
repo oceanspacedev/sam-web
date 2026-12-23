@@ -24,17 +24,22 @@ Deploy the SAM Web migrations and API before distributing the SAM App build with
 - `2026_12_22_000100_let_field_work_start_before_approval` links a visit to the undecided request it was made on, and records since when an approval step waits.
 - `2026_12_22_000200_grant_outlet_requests_to_field_roles` gives `Create:OutletRequest` to every role whose users have recorded visits, and marks these roles as mobile roles. Rolling back keeps the grants.
 - `2026_12_22_000300_add_client_request_id_to_registers_table` lets a registration be sent again after a lost answer without being stored twice.
+- `2026_12_23_000000_route_requests_to_superiors_and_notify` marks the approval steps that belong to the requester's superiors, adds the personal WhatsApp switch (`users.whatsapp_notifications`, on for everyone) and lets a notification be found by its request (`notifications.outlet_request_id`, computed from `data`). It also clears the push ID of every phone that is stored for more than one account, so nobody gets another account's push. These users get push again after they sign in or open SAM App 2.9.0. Requests submitted before it keep their old step, so AR still decides those. Rolling back sends the open steps of superiors to AR.
 
 ## After deploying
 
 1. `php artisan outlet-requests:adopt-legacy-noos --dry-run`, then run it without `--dry-run`. Pending and confirmed NOOs get a request on their old route (confirm, then approve). A legacy NOO is also adopted the first time someone acts on it, so this step is optional.
-2. Open **Outlet → Filter → Tinjauan Data Lama**. Choose **Cabang belum digabung** and check **Alasan saat migrasi** on each outlet. A conflict remains a separate record with its existing status and history. Record the owner's decision about identity, limits and PJP before a controlled follow-up migration. Avoid adding a second copy via Tambah Titik. A normal `migrate` skips a migration already recorded as complete. Check **Kode ganda atau kosong** separately.
-3. In **Pengaturan → Jalur Persetujuan**, configure approver roles per request type, badan usaha and divisi. Confirm that each approver covers the affected region and cluster.
-   - Give ASM `ApproveAssigned:OutletRequest` to decide only steps assigned to that role. For an ASM → AR route, select ASM first and AR second. New installations seed the narrower grant for ASM. Existing installations must grant it explicitly. Check for any prior broader grant, since permissions are additive. Avoid running the role seeder on existing installations because it replaces role assignments.
+2. Open **Outlet → Filter → Tinjauan Data Lama**. Choose **Cabang belum digabung** and check **Alasan saat migrasi** on each outlet. A conflict remains a separate record with its existing status and history. Record the owner's decision about limits and PJP before a controlled follow-up migration. Avoid adding a second copy via Tambah Titik. A normal `migrate` skips a migration already recorded as complete. Check **Kode ganda atau kosong** separately.
+3. In **Pengaturan → Jalur Persetujuan**, configure approver roles per request type, badan usaha and divisi. The role sets the level and the requester's TM names the person (see **Who decides, and how they hear about it**).
+   - For an ASM → AR route, select ASM first and AR second. A superior role (one that leads somebody, in Pohon Peran or as TM: ASC, ASM, RGM, CSO, CSOFASTEV and others) needs no permission. Check the TM of the requesters instead.
+   - A role that decides for an area, such as AR, needs `ApproveAssigned:OutletRequest` or `Approve:OutletRequest`, and must cover the affected region and cluster. Check for any prior broader grant, since permissions are additive. Avoid running the role seeder on existing installations because it replaces role assignments.
+   - A NOO route needs AR or another role outside the reporting line, which sets the code and limit. SAM Web refuses one without it.
    - Roles with `Approve:OutletRequest` can also decide their assigned steps and have broader authority on default routes.
    - The default NOO route uses `Confirm:Register`, then `Approve:Register`. A reviewer with only `Reject:Register` may reject at either of these steps. This permission does not authorize decisions on configured role steps or other request types.
-   - Other default routes allow any holder of `Approve:OutletRequest` in scope to decide. Requesters cannot approve their own requests. New rules apply to new requests. Check pending requests against the steps saved when they were submitted.
+   - Without a rule here, a request other than NOO goes to the requester's superiors (see **Who decides, and how they hear about it**). Requesters cannot approve their own requests. New rules apply to new requests. Check pending requests against the steps saved when they were submitted.
 4. Check the "Kendala" tab of **Pengajuan Outlet** for pending requests that nobody in scope can decide.
+5. Prepare the notifications. Set `ONESIGNAL_API_KEY` to the App API Key from the OneSignal dashboard and send yourself one request to check that the push arrives. Keep a queue worker running on `notifications`. Run `php artisan schedule:run` every minute from cron. Without it a request that waits too long never reaches the bell of the next in line, and a new superior hears nothing about requests already waiting.
+6. Check the TM of every sales and superior. Fill in and verify the WhatsApp number of everyone who decides, AR included. A number that is not verified gets no messages.
 
 ## Behavior changes
 
@@ -65,10 +70,35 @@ Deploy the SAM Web migrations and API before distributing the SAM App build with
 - Data the outlet does not have yet (address, district, GPS, owner, phone, photos, video) is stored at once. Changing a value that is already set waits for approval. A move only completes photos and video this way, and its approver still sees them in the request.
 - Tambah Titik and Pindah Toko need four photos (shop sign, front, left, right) and a video of the new place. Drafts may lack them.
 - LEAD, NOO, an upgrade without a stored video, and the SAM Web register form need a store video. SAM App releases up to 2.8.2 cannot record one and are exempt.
-- A role's approval step that waits longer than two days can also be decided by the roles above it.
+- An approval step of a role outside the reporting line, such as AR - BADAN USAHA, that waits longer than two days can also be decided by the roles above it.
 - An outlet is visited once a day per sales. Its main point and branches count as one, so a new branch of an outlet visited today can be visited from tomorrow.
 
-Release in this order:
+## Who decides, and how they hear about it
+
+- NOO stays with AR: `Confirm:Register`, then `Approve:Register`.
+- Every other request goes to the requester's TM (`users.tm_id`). The TM needs no permission, and the outlet may lie outside the TM's own area. After each two days without a decision the next TM up may decide as well, and after the last one AR (`Approve:OutletRequest`) too. The role of the TM does not matter, because the structure differs per badan usaha and divisi: an ASM can report to another ASM. A TM who left is skipped. A requester without a TM, or who is their own TM, goes straight to AR. The line is read at the moment it matters, so a TM who is set or replaced later takes over the requests that still wait.
+- A rule in **Jalur Persetujuan** replaces this for its request type, badan usaha and divisi. Its superior roles follow the same line: an ASM step goes to the requester's own ASM, not to every ASM in the area. A requester without a superior at that level goes to the next one up. A level is left out when the requester stands at or above it, when nobody in the line reaches it, or when the same person also decides the next step. If the last step has nobody, AR decides it. The two-day rule applies to each of these steps.
+- A rule that ends at the requester's own level, such as only ASM for a request of an ASM, takes effect at once. The request is stored as approved by the requester with the note "Diputuskan sendiri", and their superiors can open it. A NOO never ends this way, since AR sets its code and limit. Without a rule nobody decides their own request.
+- Superiors see the requests of their team that have a step of the reporting line, wherever the outlet is. Requests that only AR and other roles outside the line decide, such as a NOO without a rule, stay limited to the viewer's own area.
+- The step shows the names of those who can decide now, in SAM Web and in SAM App.
+
+| Notification | To | Bell | Push | WhatsApp |
+| --- | --- | --- | --- | --- |
+| Perlu persetujuan | who can decide now | yes | yes | yes |
+| Belum diputuskan | the next in line, after two days | yes | no | no |
+| Perlu diperbaiki | requester | yes | yes | yes |
+| Ditolak | requester | yes | yes | yes |
+| Disetujui, Dialihkan, Duplikat | requester | yes | yes | no |
+
+- The bell is in SAM App (Home) and SAM Web. A notification that asks for work stays unread until the request moves on, no matter how often it is opened. When one person decides, it closes for everyone who was asked. **Bersihkan** and **Tandai semua sudah dibaca** in the SAM Web bell leave it in place.
+- There are no reminders. A request rings once for each person who has to act on it from the start. Whoever may decide only because it has waited finds it in the bell, without a push or a WhatsApp message.
+- `outlet-requests:ask-deciders` runs every hour between 07:00 and 18:00. It adds the bell entry for everyone who may decide by then and has none yet: the next in line (silently), a new TM, or somebody whose notification got lost, the requester of a returned request included. It closes what no longer waits for someone, such as the notification of a former TM. Running it again sends nothing twice.
+- Push needs SAM App 2.9.0 or a new sign-in. A phone rings only for the account that used it last, and signing out stops it.
+- Each user can turn WhatsApp off in SAM App (Profile, Notifikasi WhatsApp) or in the SAM Web profile. The switch shows only with a verified number. Bell and push stay on.
+- Super admins are asked only when they are the TM or when nobody else can decide. Whoever causes an event gets no push or WhatsApp about it.
+- Adopting old NOOs sends nothing.
+
+## Release order
 
 1. Allow requests of at least 64 MB in PHP (`upload_max_filesize`, `post_max_size`) and the web server. Then deploy SAM Web and run the migrations.
 2. Distribute SAM App 2.9.0.

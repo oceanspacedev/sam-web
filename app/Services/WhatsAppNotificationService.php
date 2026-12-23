@@ -33,4 +33,11 @@ class WhatsAppNotificationService
             throw new RuntimeException('Gagal mengirim notifikasi WhatsApp akun terdaftar.');
         }
     }
+
+    public function sendOutletRequest(string $target, string $title, string $body, string $reference): void
+    {
+        if (! $this->gateway->send($target, $this->messages->outletRequestMessage($title, $body), reference: $reference)) {
+            throw new RuntimeException('Gagal mengirim notifikasi WhatsApp pengajuan outlet.');
+        }
+    }
 }

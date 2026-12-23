@@ -8,8 +8,8 @@ use App\Models\ApprovalRequestStep;
 use App\Models\ApprovalWorkflow;
 use App\Models\Role;
 use App\Models\User;
-use App\Services\OutletRequests\OutletRequestAuthority;
 use App\Support\OrganizationalHierarchyOptions;
+use App\Support\SalesHierarchy;
 use Closure;
 use Filament\Actions\DeleteAction;
 use Filament\Actions\EditAction;
@@ -73,15 +73,15 @@ class ApprovalWorkflowResource extends Resource
                     ->default(true),
                 Repeater::make('steps')
                     ->label('Urutan pemeriksa')
-                    ->helperText('Gunakan ApproveAssigned:OutletRequest untuk pemeriksa yang hanya memutuskan tahap yang ditugaskan. Approve:OutletRequest juga memberi hak keputusan pada jalur bawaan selain NOO. Cakupan wilayah tetap berlaku. Tahap yang menunggu lebih dari '.ApprovalRequestStep::ESCALATION_DAYS.' hari juga bisa diputuskan role di atasnya (Parent Role) yang memegang salah satu izin itu.')
+                    ->helperText('Tahap atasan jatuh ke atasan pengaju sendiri menurut TM, atau atasan berikutnya kalau tingkat itu tidak ada. Kalau jalur berhenti di tingkat pengaju sendiri, perubahannya langsung berlaku dan tercatat atas namanya. Setelah '.ApprovalRequestStep::ESCALATION_DAYS.' hari tanpa keputusan, atasan berikutnya juga bisa memutuskan. Tanpa jalur di sini, pengajuan diputuskan TM pengaju, dan NOO oleh AR.')
                     ->simple(
                         Select::make('role_id')
                             ->label('Role')
-                            ->options(fn (): array => Role::query()->orderBy('name')->pluck('name', 'id')->all())
+                            ->options(fn (): array => self::roleOptions())
                             ->required()
-                            ->distinct()
-                            ->rule(fn (): Closure => self::deciderRoleRule()),
+                            ->distinct(),
                     )
+                    ->rule(fn (Get $get): Closure => self::nooNeedsOfficeRule($get))
                     ->minItems(1)
                     ->reorderable()
                     ->defaultItems(1),
@@ -191,15 +191,37 @@ class ApprovalWorkflowResource extends Resource
         };
     }
 
-    private static function deciderRoleRule(): Closure
+    /**
+     * Only roles that can decide: those that lead someone, from the lowest
+     * level up, and those with the permission.
+     *
+     * @return array<string, array<int, string>>
+     */
+    private static function roleOptions(): array
     {
-        return function (string $attribute, mixed $value, Closure $fail): void {
-            $role = Role::query()->find($value);
-            $decides = $role && ($role->name === config('filament-shield.super_admin.name')
-                || $role->permissions()->whereIn('name', OutletRequestAuthority::ROLE_STEP_PERMISSIONS)->exists());
+        $hierarchy = app(SalesHierarchy::class);
+        [$byArea, $levels] = Role::query()->with('permissions')->withExists('children')->orderBy('name')->get()
+            ->partition(fn (Role $role): bool => $role->decidesByArea());
 
-            if (! $decides) {
-                $fail('Role '.($role?->name ?? '#'.$value).' memerlukan izin '.implode(' atau ', OutletRequestAuthority::ROLE_STEP_PERMISSIONS).'.');
+        return array_filter([
+            'Atasan pengaju (menurut TM)' => $levels
+                ->whereIn('id', $hierarchy->leadingRoleIds())
+                ->sortByDesc(fn (Role $role): int => count($hierarchy->roleLine((int) $role->id)))
+                ->pluck('name', 'id')->all(),
+            'Semua pemegang peran di wilayahnya' => $byArea->pluck('name', 'id')->all(),
+        ]);
+    }
+
+    /** AR sets the code and limit of a NOO, so its route needs a step outside the reporting line. */
+    private static function nooNeedsOfficeRule(Get $get): Closure
+    {
+        return function (string $attribute, mixed $value, Closure $fail) use ($get): void {
+            $roles = Role::query()->findMany(collect($value)->flatten()->filter());
+
+            if ($get('request_type') === OutletRequestType::Noo->value
+                && $roles->isNotEmpty()
+                && $roles->doesntContain(fn (Role $role): bool => $role->decidesByArea())) {
+                $fail('Jalur NOO perlu tahap AR, karena AR yang mengisi kode outlet dan limit.');
             }
         };
     }

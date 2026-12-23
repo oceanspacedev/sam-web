@@ -8,6 +8,7 @@ use App\Models\OutletRequest;
 use App\Models\User;
 use App\Services\OutletRequests\ApprovalRouteResolver;
 use App\Services\OutletRequests\OutletRequestAuthority;
+use App\Support\SalesHierarchy;
 use Illuminate\Auth\Access\HandlesAuthorization;
 
 class OutletRequestPolicy
@@ -23,9 +24,11 @@ class OutletRequestPolicy
         'Approve:Register',
     ];
 
+    /** Whoever leads a team decides its requests, whatever their role may do. */
     public function viewAny(User $user): bool
     {
-        return collect(self::LISTING_PERMISSIONS)->contains(fn (string $permission): bool => $user->can($permission));
+        return $user->canAny(self::LISTING_PERMISSIONS)
+            || app(SalesHierarchy::class)->descendantIds((int) $user->id) !== [];
     }
 
     public function view(User $user, OutletRequest $outletRequest): bool

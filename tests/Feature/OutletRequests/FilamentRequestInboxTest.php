@@ -227,6 +227,27 @@ test('an approval route is configured per type, badan usaha and divisi with deci
         ->and($workflow->divisi_id)->toBe($this->unit['div']->id);
 });
 
+test('a level of the reporting line needs no permission in a route, and a NOO route needs AR', function () {
+    $asm = Role::create(['name' => 'ASM_'.uniqid(), 'guard_name' => 'web', 'organizational_scope_level' => 'region']);
+    Role::create(['name' => 'SALES_'.uniqid(), 'guard_name' => 'web', 'organizational_scope_level' => 'cluster', 'parent_role_id' => $asm->id]);
+    $this->actingAs($this->scopedUser([$this->unit], ['ViewAny:ApprovalWorkflow', 'Create:ApprovalWorkflow']));
+    $undoRepeaterFake = Repeater::fake();
+    $create = fn (string $type, Role ...$roles) => Livewire::test(ManageApprovalWorkflows::class)->callAction('create', data: [
+        'request_type' => $type,
+        'badanusaha_id' => $this->unit['bu']->id,
+        'divisi_id' => $this->unit['div']->id,
+        'is_active' => true,
+        'steps' => array_map(fn (Role $role): array => ['role_id' => $role->id], $roles),
+    ]);
+
+    $create('CLOSE_DETAIL', $asm)->assertHasNoActionErrors();
+    $create('NOO', $asm)->assertHasActionErrors(['steps']);
+    $create('NOO', $asm, $this->approver->role)->assertHasNoActionErrors();
+    $undoRepeaterFake();
+
+    expect(ApprovalWorkflow::query()->pluck('request_type')->sort()->values()->all())->toBe(['CLOSE_DETAIL', 'NOO']);
+});
+
 test('a reopening without extra fields still shows the previous and requested status', function () {
     $request = new OutletRequest([
         'type' => OutletRequestType::ReopenDetail,

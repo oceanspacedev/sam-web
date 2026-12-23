@@ -29,6 +29,15 @@ class WhatsAppMessageBuilder
         ]);
     }
 
+    public function outletRequestMessage(string $title, string $body): string
+    {
+        return implode("\n\n", [
+            "*{$title}*\n{$body}",
+            'Buka SAM lalu tekan ikon lonceng.',
+            '_Tidak ingin pesan WhatsApp ini? Matikan di SAM, menu Profile, Notifikasi WhatsApp._',
+        ]);
+    }
+
     protected function downloadLinksText(): string
     {
         return implode("\n", [

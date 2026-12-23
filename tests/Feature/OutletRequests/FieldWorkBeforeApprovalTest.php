@@ -13,10 +13,11 @@ use App\Models\Outlet;
 use App\Models\OutletChangeArchive;
 use App\Models\OutletDetail;
 use App\Models\OutletRequest;
+use App\Models\Permission;
 use App\Models\Role;
 use App\Models\Visit;
-use Filament\Facades\Filament;
 use App\Services\OutletRequests\OutletWriter;
+use Filament\Facades\Filament;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -509,20 +510,21 @@ test('the older app saves missing data directly and says what still waits', func
     expect($this->primary->fresh()->alamat_outlet)->not->toBe('Jl. Lain 5');
 });
 
-test('a step left waiting for two days can be decided by the roles above it, and by no one else', function () {
+test('a step of an office role left waiting for two days can be decided by the roles above it, and by no one else', function () {
     $role = fn (string $name, ?Role $parent = null): Role => Role::create([
         'name' => $name.'_'.uniqid(), 'guard_name' => 'web', 'can_access_web' => true, 'organizational_scope_level' => 'cluster', 'parent_role_id' => $parent?->id,
     ]);
     $rgmRole = $role('RGM');
-    $asmRole = $role('ASM', $rgmRole);
-    ApprovalWorkflow::query()->create(['request_type' => 'ADD_DETAIL', 'is_active' => true])->steps()->create(['position' => 1, 'role_id' => $asmRole->id]);
+    $officeRole = $role('AR_BU', $rgmRole);
+    $officeRole->givePermissionTo(Permission::firstOrCreate(['name' => 'ApproveAssigned:OutletRequest', 'guard_name' => 'web']));
+    ApprovalWorkflow::query()->create(['request_type' => 'ADD_DETAIL', 'is_active' => true])->steps()->create(['position' => 1, 'role_id' => $officeRole->id]);
     $permissions = ['ViewAny:Outlet', 'View:Outlet', 'ApproveAssigned:OutletRequest'];
     $rgm = $this->scopedUser([$this->jakarta], $permissions, $rgmRole);
     $farRgm = $this->scopedUser([$this->bandung], $permissions, $rgmRole);
     $peer = $this->scopedUser([$this->jakarta], $permissions, $role('OTHER'));
     $inbox = fn ($user) => $this->actingAs($user, 'sanctum')->getJson('/api/outlet-requests?scope=inbox')->json('data.*.id');
 
-    $id = askNewPoint($this)->assertJsonPath('data.current_step_label', 'Menunggu '.$asmRole->name)->json('data.id');
+    $id = askNewPoint($this)->assertJsonPath('data.current_step_label', 'Menunggu '.$officeRole->name)->json('data.id');
     expect($inbox($rgm))->toBe([]);
     decideAs($this, $rgm, $id, 'APPROVE')->assertNotFound();
 
@@ -531,11 +533,28 @@ test('a step left waiting for two days can be decided by the roles above it, and
         ->and($inbox($farRgm))->toBe([])
         ->and($inbox($peer))->toBe([]);
     decideAs($this, $peer, $id, 'APPROVE')->assertNotFound();
+    $this->artisan('outlet-requests:ask-deciders')->assertSuccessful();
+    $this->actingAs($rgm, 'sanctum')->getJson('/api/notifications')->assertJsonPath('data.0.notice', 'OVERDUE');
     $this->actingAs($this->sales, 'sanctum')->getJson("/api/outlet-requests/{$id}")
-        ->assertJsonPath('data.current_step_label', 'Menunggu '.$asmRole->name.' atau atasannya');
+        ->assertJsonPath('data.current_step_label', 'Menunggu '.$officeRole->name.' atau atasannya');
 
     decideAs($this, $rgm, $id, 'APPROVE')->assertOk()->assertJsonPath('data.status', 'APPROVED');
     $this->actingAs($rgm, 'sanctum')->getJson("/api/outlet-requests/{$id}")->assertOk();
+});
+
+test('a new point whose route ends at its requester is approved at once, but not one that AR redirected', function () {
+    ApprovalWorkflow::query()->create(['request_type' => 'ADD_DETAIL', 'is_active' => true])->steps()->create(['position' => 1, 'role_id' => $this->sales->role_id]);
+    $id = askNewPoint($this)->assertJsonPath('data.status', 'APPROVED')->json('data.id');
+    $point = OutletDetail::query()->where('source_request_id', $id)->sole();
+    expect($point->approvalStatus())->toBeNull()
+        ->and(OutletDetail::query()->approved()->whereKey($point->id)->exists())->toBeTrue();
+
+    $noo = OutletRequest::query()->where('register_id', $this->pendingNoo($this->jakarta, $this->sales, ['latlong' => NEW_PLACE])->id)->sole();
+    $ar = $this->scopedUser([$this->jakarta], ['ViewAny:Outlet', 'View:Outlet', 'Approve:OutletRequest', 'Confirm:Register', 'Approve:Register']);
+    $this->actingAs($ar, 'sanctum')->postJson("/api/outlet-requests/{$noo->id}/decision", [
+        'action' => 'REDIRECT', 'reason' => 'Cabang', 'outlet_id' => $this->outlet->id, 'type' => 'ADD_DETAIL',
+    ])->assertOk();
+    expect($noo->fresh()->replacement->status)->toBe(OutletRequestStatus::Pending);
 });
 
 test('a NOO redirected to a new point opens that point for the sales at once', function () {

@@ -908,26 +908,12 @@ class RegisterController extends Controller
                 throw new BadRequestException('Register belum dikonfirmasi');
             }
 
-            $notif = [];
-            $creatorNotifId = $register->createdBy?->id_notif;
-            if ($creatorNotifId) {
-                array_push($notif, $creatorNotifId);
-            }
-
             $outletRequest = $this->outletRequests->nooRequestFor($register)
                 ?? throw new BadRequestException('Register sudah diproses sebelumnya');
 
             $outletRequest = $this->outletRequests->decide($outletRequest, Auth::user(), ['action' => 'APPROVE']);
             $register->refresh();
             $result = $outletRequest->result ?? [];
-
-            if ($notif !== [] && $register->status === 'APPROVED') {
-                $this->dispatchNotification(
-                    'Register '.$register->nama_outlet.' sudah disetujui oleh '.
-                    Auth::user()->nama_lengkap,
-                    $notif
-                );
-            }
 
             return response()->json([
                 'meta' => [
@@ -975,7 +961,8 @@ class RegisterController extends Controller
             $this->outletRequests->decide($outletRequest, Auth::user(), ['action' => 'REJECT', 'reason' => $request->alasan]);
             $register->refresh();
 
-            $recipient = optional($register->tm)->id_notif;
+            // The requester hears it from the outlet request. They can be the TM here: their own, or for a lost creator.
+            $recipient = (int) $register->tm_id === (int) $outletRequest->requested_by_id ? null : $register->tm?->id_notif;
             $this->dispatchNotification(
                 'Register '.$register->nama_outlet.' ditolak oleh '.Auth::user()->nama_lengkap.PHP_EOL.'Alasan : '.$request->alasan,
                 $recipient ? [$recipient] : []

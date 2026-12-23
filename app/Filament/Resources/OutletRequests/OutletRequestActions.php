@@ -38,7 +38,7 @@ class OutletRequestActions
             ->icon('heroicon-o-check-circle')
             ->color('success')
             ->visible(fn (OutletRequest $record): bool => self::can($record, 'can_approve'))
-            ->modalHeading(fn (OutletRequest $record): string => 'Setujui: '.($record->activeStep()?->role_name ?? ''))
+            ->modalHeading(fn (OutletRequest $record): string => 'Setujui: '.($record->activeStep()?->roleLabel() ?? ''))
             ->modalDescription(fn (OutletRequest $record): string => $record->activeStep() && $record->isFinalStep($record->activeStep())
                 ? 'Tahap akhir: perubahan diterapkan ke data outlet setelah pemeriksaan ulang.'
                 : 'Pengajuan maju ke tahap berikutnya.')
@@ -77,7 +77,7 @@ class OutletRequestActions
             ->title($request->type->label().': '.$request->status->label())
             ->body(match (true) {
                 isset($request->result['kode_outlet']) => 'Kode outlet: '.$request->result['kode_outlet'],
-                $request->status === OutletRequestStatus::Pending => 'Menunggu tahap berikutnya: '.($request->refresh()->activeStep()?->role_name ?? '-'),
+                $request->status === OutletRequestStatus::Pending => 'Menunggu tahap berikutnya: '.($request->refresh()->activeStep()?->roleLabel() ?? '-'),
                 default => null,
             })
             ->success()

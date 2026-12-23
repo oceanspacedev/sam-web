@@ -18,6 +18,9 @@ use Illuminate\Support\Facades\Schedule;
 // // Archive old data monthly
 // Schedule::command('data:archive')->monthly()->at('02:00');
 
+// Working hours only: it sends WhatsApp messages.
+Schedule::command('outlet-requests:ask-deciders')->hourly()->between('07:00', '18:00')->withoutOverlapping(30);
+
 if (config('filesystems.archive.enabled')) {
     Schedule::command('storage:archive-old-files')
         ->dailyAt((string) config('filesystems.archive.schedule_time', '02:30'))

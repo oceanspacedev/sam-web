@@ -283,6 +283,21 @@ FK self-referential terpisah (`users.tm_id -> users.id`, nullable, `restrictOnDe
 
 Beberapa lead menunjuk `tm_id` ke id sendiri. `tm_id` dipakai untuk supervision/approval (mis. `Registers.tm_id`) dan grouping, **bukan** untuk scoping data — data anggota tim tetap ditentukan oleh role + anchor org mereka sendiri.
 
+### Sumbu B + C bersama — siapa memutuskan pengajuan outlet
+Pohon peran menentukan **tingkat**, `tm_id` menentukan **orangnya** (`App\Support\SalesHierarchy::deciderIds`):
+
+- Tanpa jalur khusus, TM pengaju yang memutuskan, apa pun perannya. Susunan tiap badan usaha dan divisi boleh berbeda, misalnya ASM yang melapor ke ASM lain. TM yang sudah keluar dilewati.
+- **Jalur Persetujuan** diatur per jenis pengajuan, badan usaha, dan divisi. Tahap untuk peran atasan (ASC, ASM, RGM, CSO, CSOFASTEV, dan peran lain yang membawahi orang) jatuh ke atasan pengaju sendiri di tingkat itu, atau atasan berikutnya.
+- Peran seperti AR dan AR - BADAN USAHA memutuskan menurut izin dan wilayahnya.
+- Jalur yang berhenti di tingkat pengaju sendiri langsung berlaku dan tercatat atas namanya. NOO selalu melewati AR.
+
+| Pengaju | TM ke atas | Tanpa jalur | Jalur ASM | Jalur ASM → AR |
+|---|---|---|---|---|
+| DSF/DM, ASC | ASM → RGM | ASM | ASM | ASM → AR |
+| DSF/DM, ASC | RGM | RGM | RGM | RGM → AR |
+| ASM | RGM | RGM | langsung berlaku | AR |
+| ASM | tidak ada | AR | langsung berlaku | AR |
+
 ### Ringkasan
 - Tanggung jawab wilayah mengalir **KE BAWAH** pohon org (containment).
 - Pelaporan peran mengalir **KE BAWAH** pohon `parent_role_id` (lineage).
@@ -298,7 +313,7 @@ Beberapa lead menunjuk `tm_id` ke id sendiri. `tm_id` dipakai untuk supervision/
 3. **Dua pivot role-permission paralel:** `role_has_permissions` (382, kanonik, `Role::permissions()`) dan `model_has_permissions` (346, semua `model_type=Role` — duplikasi legacy migration `2025_11_27_190222`). **0 baris User-typed** -> user tidak punya permission langsung; semua cek permission melewati role.
 4. **`User::permissions()` override non-standar:** `belongsToMany` ke `role_has_permissions` memakai `role_id` user sendiri sebagai key, bukan `model_has_permissions` Spatie. `$user->permissions` mengembalikan set role langsung; `canImpersonate()` bergantung padnya.
 5. **`tm_id`** self-referential terpisah — hirarki tim, independen dari pohon org dan pohon role. Beberapa lead self-referencing. Dipakai supervision/approval, **bukan** scope data.
-6. **`parent_role_id`** pohon pelaporan (lineage), **bukan** filter data. 14/22 role root. Kedalaman maks **6 level**.
+6. **`parent_role_id`** pohon pelaporan (lineage), **bukan** filter data. Bersama `tm_id` menentukan pemutus pengajuan outlet. 14/22 role root. Kedalaman maks **6 level**.
 7. **Penamaan FK tidak konsisten & load-bearing:** FK induk `Division` bernama `badanusaha_id` (snake_case penuh), tetapi semua child (Region, Cluster, User, Outlet, Register) reference divisi via `divisi_id` (singkatan Indonesia), **bukan** `division_id`. Pivot `user_divisi` juga `divisi_id`. Salah menamai kolom akan merusak ERD.
 8. **Region & Cluster bawa DENORMALIZED ancestor FK** (`badanusaha_id`+`divisi_id` di keduanya; cluster juga `region_id`), auto-sync via boot saving hooks, di-cascade saat update. **Khusus `clusters.region_id`: FK DB-level ABSENT** (lihat ERD) — integritas hanya di layer aplikasi. `clusters.badanusaha_id` & `clusters.divisi_id` adalah FK sungguhan.
 9. **Uniqueness code/name parent-SCOPED, bukan global:** division unik per `badanusaha_id`, region unik per `divisi_id`, cluster unik per `region_id` (composite unique `2026_06_17`; `clusters_name_unique` global lama di-drop). Jadi kode `CSW1` hanya unik dalam regionnya.

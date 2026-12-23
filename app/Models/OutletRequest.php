@@ -8,6 +8,7 @@ use App\Enums\OutletRequestType;
 use App\Services\OutletRequests\ApprovalRouteResolver;
 use App\Services\OutletRequests\OutletRequestAuthority;
 use App\Support\OrganizationalEffectiveGrants;
+use App\Support\SalesHierarchy;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -93,7 +94,7 @@ class OutletRequest extends Model
 
     public function allSteps(): HasMany
     {
-        return $this->hasMany(ApprovalRequestStep::class)->orderBy('revision')->orderBy('position');
+        return $this->hasMany(ApprovalRequestStep::class)->chaperone('request')->orderBy('revision')->orderBy('position');
     }
 
     public function events(): HasMany
@@ -113,6 +114,16 @@ class OutletRequest extends Model
         }
 
         return $this->currentSteps()->first(fn (ApprovalRequestStep $step): bool => $step->status === ApprovalStepStatus::Pending);
+    }
+
+    /** What someone must do now for this request to move on, or null when nobody has to. */
+    public function openTask(): ?string
+    {
+        return match ($this->status) {
+            OutletRequestStatus::Pending => ($step = $this->activeStep()) ? 'step:'.$step->id : null,
+            OutletRequestStatus::Revision => 'revision:'.$this->revision,
+            default => null,
+        };
     }
 
     public function isFinalStep(ApprovalRequestStep $step): bool
@@ -135,10 +146,12 @@ class OutletRequest extends Model
             ->whereHas('allSteps', fn (Builder $steps) => $steps
                 ->whereColumn('approval_request_steps.revision', 'outlet_requests.revision')
                 ->where('approval_request_steps.status', ApprovalStepStatus::Pending->value)
-                ->when(! $superAdmin, fn (Builder $steps) => $steps->where(fn (Builder $fit) => $fit
-                    ->whereIn('approval_request_steps.permission', $permissions)
+                ->where(fn (Builder $fit) => $fit
+                    ->where(fn (Builder $superior) => $superior->turnOf($user))
+                    ->when($superAdmin, fn (Builder $fit) => $fit->orWhereNotNull('approval_request_steps.permission'))
+                    ->orWhereIn('approval_request_steps.permission', $permissions)
                     ->when(array_intersect(OutletRequestAuthority::ROLE_STEP_PERMISSIONS, $permissions), fn (Builder $fit) => $fit
-                        ->orWhere(fn (Builder $assigned) => $assigned->assignedTo($user))))));
+                        ->orWhere(fn (Builder $assigned) => $assigned->assignedTo($user)))));
     }
 
     public function scopeUndecided(Builder $query): Builder
@@ -151,6 +164,17 @@ class OutletRequest extends Model
         return $query->whereIn('status', array_map(fn (OutletRequestStatus $status) => $status->value, OutletRequestStatus::open()));
     }
 
+    /** The user's own requests, and those of their team that the reporting line decides. */
+    public function scopeOwnOrLedBy(Builder $query, User $user): Builder
+    {
+        return $query->where(fn (Builder $line) => $line
+            ->where('outlet_requests.requested_by_id', $user->id)
+            ->orWhere(fn (Builder $team) => $team
+                ->whereIn('outlet_requests.requested_by_id', app(SalesHierarchy::class)->descendantIds((int) $user->id))
+                ->whereHas('allSteps', fn (Builder $steps) => $steps->where('approval_request_steps.by_superior', true))));
+    }
+
+    /** Requests in the user's area, plus {@see scopeOwnOrLedBy()} wherever those are. */
     public function scopeVisibleTo(Builder $query, User $user): Builder
     {
         if (! $user->role) {
@@ -164,11 +188,11 @@ class OutletRequest extends Model
         $grants = $user->getEffectiveOrganizationalGrants();
 
         if (OrganizationalEffectiveGrants::isEmpty($grants)) {
-            return $query->where('outlet_requests.requested_by_id', $user->id);
+            return $query->ownOrLedBy($user);
         }
 
         return $query->where(fn (Builder $scope) => $scope
-            ->where('outlet_requests.requested_by_id', $user->id)
+            ->ownOrLedBy($user)
             ->orWhere(fn (Builder $org) => OrganizationalEffectiveGrants::applyOrColumns($org, $grants, 'outlet_requests', [
                 'badanusaha' => 'badanusaha_id',
                 'divisi' => 'divisi_id',

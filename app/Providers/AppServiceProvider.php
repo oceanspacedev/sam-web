@@ -20,6 +20,9 @@ use App\Observers\PlanVisitObserver;
 use App\Observers\RegisterObserver;
 use App\Observers\UserObserver;
 use App\Observers\VisitObserver;
+use App\Services\OutletRequests\OutletRequestAuthority;
+use App\Services\SystemSettingResolver;
+use App\Support\SalesHierarchy;
 use App\Support\StorageDisk;
 use App\Support\WhatsAppNumber;
 use Dedoc\Scramble\Scramble;
@@ -46,7 +49,9 @@ class AppServiceProvider extends ServiceProvider
     {
         // One resolver per request/job: list cells and API resources reuse the
         // loaded settings; SystemSetting events flush it after a change.
-        $this->app->scoped(\App\Services\SystemSettingResolver::class);
+        $this->app->scoped(SystemSettingResolver::class);
+        $this->app->scoped(SalesHierarchy::class);
+        $this->app->scoped(OutletRequestAuthority::class);
     }
 
     /**

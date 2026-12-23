@@ -2,9 +2,11 @@
 
 namespace App\Filament\Pages\Auth;
 
+use App\Support\WhatsAppNumber;
 use Filament\Auth\Pages\EditProfile as BaseEditProfile;
 use Filament\Facades\Filament;
 use Filament\Forms\Components\TextInput;
+use Filament\Forms\Components\Toggle;
 use Filament\Schemas\Components\Component;
 use Filament\Schemas\Schema;
 use Illuminate\Validation\Rules\Password;
@@ -70,12 +72,20 @@ class EditProfile extends BaseEditProfile
             ->dehydrated(false);
     }
 
+    protected function getWhatsAppFormComponent(): Component
+    {
+        return Toggle::make('whatsapp_notifications')
+            ->label('Notifikasi WhatsApp')
+            ->helperText('Pengajuan yang menunggu Anda juga dikirim ke '.WhatsAppNumber::mask($this->getUser()->whatsapp_number).'. Lonceng dan push tetap jalan.');
+    }
+
     public function form(Schema $schema): Schema
     {
         return $schema
             ->components([
                 $this->getNameFormComponent(),
                 $this->getUsernameFormComponent(),
+                ...($this->getUser()->hasVerifiedWhatsApp() ? [$this->getWhatsAppFormComponent()] : []),
                 $this->getPasswordFormComponent(),
                 $this->getPasswordConfirmationFormComponent(),
                 $this->getCurrentPasswordFormComponent(),

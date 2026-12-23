@@ -15,6 +15,7 @@ use App\Models\OutletObservation;
 use App\Models\OutletRequest;
 use App\Models\Register;
 use App\Models\User;
+use App\Support\SalesHierarchy;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
@@ -23,6 +24,9 @@ use Illuminate\Support\Str;
 class OutletRequestEngine
 {
     public const ACTIONS = ['APPROVE', 'REJECT', 'REVISE', 'CANCEL', 'REDIRECT', 'DUPLICATE'];
+
+    /** Stored with the decision when a route ends at the level of its own requester. */
+    public const OWN_DECISION = 'Diputuskan sendiri, karena jalur persetujuannya berhenti di tingkat pengaju';
 
     private const NOO_FIELDS = OutletRequestProposal::NOO_FIELDS;
 
@@ -34,6 +38,8 @@ class OutletRequestEngine
         private OutletRequestProposal $proposal,
         private OutletRequestApplier $applier,
         private PlanFollowUp $plans,
+        private OutletRequestNotifier $notifier,
+        private SalesHierarchy $hierarchy,
     ) {}
 
     /**
@@ -107,7 +113,7 @@ class OutletRequestEngine
                 $this->record($request, $draft ? 'DRAFT_SAVED' : 'SUBMITTED', null, $request->status, $actor, $request->reason, $source ? ['source_request_id' => $source->id] : null);
 
                 if (! $draft && $this->launch($request, $outlet, $detail, $actor)) {
-                    $this->startRoute($request, $this->routes->stepsFor($type, $outlet->badanusaha_id, $outlet->divisi_id));
+                    $this->startRoute($request, $this->routes->stepsFor($type, $outlet->badanusaha_id, $outlet->divisi_id, $actor->id), $actor);
                 }
 
                 return $request;
@@ -131,7 +137,8 @@ class OutletRequestEngine
                 $request = OutletRequest::query()->create([
                     'type' => Type::Noo,
                     'status' => Status::Pending,
-                    'requested_by_id' => $register->created_by_id,
+                    // A few old registers lost their creator; their superior is always known.
+                    'requested_by_id' => $register->created_by_id ?? $register->tm_id,
                     'client_request_id' => (string) Str::uuid(),
                     'register_id' => $register->id,
                     'route' => $legacy ? OutletRequest::ROUTE_LEGACY : OutletRequest::ROUTE_WORKFLOW,
@@ -149,10 +156,10 @@ class OutletRequestEngine
                     'cluster_id' => $register->cluster_id,
                 ]);
 
-                $this->record($request, 'SUBMITTED', null, Status::Pending, $register->createdBy, null, $legacy ? ['route' => 'LEGACY'] : null);
+                $this->record($request, 'SUBMITTED', null, Status::Pending, $register->createdBy, null, $legacy ? ['route' => OutletRequest::ROUTE_LEGACY] : null);
                 $this->startRoute($request, $legacy
                     ? $this->routes->nooSteps()
-                    : $this->routes->stepsFor(Type::Noo, $register->badanusaha_id, $register->divisi_id));
+                    : $this->routes->stepsFor(Type::Noo, $register->badanusaha_id, $register->divisi_id, (int) $request->requested_by_id));
 
                 if ($confirmed) {
                     $first = $request->allSteps()->where('position', 1)->first();
@@ -329,7 +336,7 @@ class OutletRequestEngine
             }
 
             if ($from === Status::Draft) {
-                $this->startRoute($request, $this->routes->stepsFor($request->type, $outlet->badanusaha_id, $outlet->divisi_id));
+                $this->startRoute($request, $this->routes->stepsFor($request->type, $outlet->badanusaha_id, $outlet->divisi_id, $actor->id), $actor);
             } else {
                 $this->restartRoute($request, keepApprovals: ! $changed);
             }
@@ -487,7 +494,7 @@ class OutletRequestEngine
         $this->record($replacement, 'SUBMITTED', null, Status::Pending, $actor, $reason, ['redirected_from' => $request->id]);
 
         if ($this->launch($replacement, $outlet, $detail, $actor)) {
-            $this->startRoute($replacement, $this->routes->stepsFor($type, $outlet->badanusaha_id, $outlet->divisi_id));
+            $this->startRoute($replacement, $this->routes->stepsFor($type, $outlet->badanusaha_id, $outlet->divisi_id, (int) $replacement->requested_by_id));
         }
 
         $this->matchRegister($register, $outlet, 'REDIRECTED');
@@ -567,7 +574,7 @@ class OutletRequestEngine
             $request->setRelation('outlet', $outlet)->setRelation('detail', $detail);
             $this->proposal->assertTargetAllows($request->type, $outlet, $detail, $request->payload ?? []);
 
-            if (! $this->authority->covers($actor, $this->authority->scopesOfRequest($request))) {
+            if (! $this->authority->reaches($actor, $request)) {
                 throw new ForbiddenException('Sasaran pengajuan kini mencakup titik atau wilayah di luar akses Anda.');
             }
 
@@ -684,7 +691,8 @@ class OutletRequestEngine
         );
     }
 
-    private function startRoute(OutletRequest $request, array $steps): void
+    /** @param  ?User  $sender  the requester, when they send it themselves and may end a route at their own level */
+    private function startRoute(OutletRequest $request, array $steps, ?User $sender = null): void
     {
         foreach (array_values($steps) as $index => $step) {
             $request->allSteps()->create([
@@ -693,11 +701,18 @@ class OutletRequestEngine
                 'role_id' => $step['role_id'],
                 'role_name' => $step['role_name'],
                 'permission' => $step['permission'],
+                'by_superior' => $step['by_superior'] ?? false,
                 'status' => $index === 0 ? ApprovalStepStatus::Pending : ApprovalStepStatus::Waiting,
             ]);
         }
 
         $request->forceFill(['submitted_at' => now()])->save();
+
+        if ($sender && ($steps[0]['by_requester'] ?? false)) {
+            $stale = null;
+            $request->refresh();
+            $this->approve($request, $request->activeStep(), $sender, self::OWN_DECISION, $stale);
+        }
     }
 
     private function restartRoute(OutletRequest $request, bool $keepApprovals): void
@@ -711,7 +726,7 @@ class OutletRequestEngine
             $active = $keepApprovals ? $step->position === $revisingPosition : $step->position === 1;
 
             $request->allSteps()->create([
-                ...$step->only(['position', 'role_id', 'role_name', 'permission']),
+                ...$step->only(['position', 'role_id', 'role_name', 'permission', 'by_superior']),
                 'revision' => $request->revision,
                 'status' => match (true) {
                     $carried => ApprovalStepStatus::Approved,
@@ -743,7 +758,7 @@ class OutletRequestEngine
         }
 
         if ($this->authority->decidableStep($actor, $request, $action) === null) {
-            throw new ForbiddenException('Anda tidak berwenang memutuskan tahap '.$active->role_name.' untuk pengajuan ini.');
+            throw new ForbiddenException('Anda tidak berwenang memutuskan tahap '.$active->roleLabel().' untuk pengajuan ini.');
         }
 
         return $active;
@@ -990,8 +1005,11 @@ class OutletRequestEngine
     private function locked(OutletRequest $request, mixed $matchedOutletId = null): OutletRequest
     {
         Outlet::withTrashed()->whereKey($request->outlet_id ?? $matchedOutletId)->lockForUpdate()->value('id');
+        $locked = OutletRequest::query()->with('allSteps')->whereKey($request->id)->lockForUpdate()->firstOrFail();
+        // Another superior may have been set since this request first looked, or during the wait.
+        $this->hierarchy->forget();
 
-        return OutletRequest::query()->with('allSteps')->whereKey($request->id)->lockForUpdate()->firstOrFail();
+        return $locked;
     }
 
     private function cancelOpenSteps(OutletRequest $request): void
@@ -1025,5 +1043,7 @@ class OutletRequestEngine
             'data' => $data,
             'created_at' => now(),
         ]);
+
+        DB::afterCommit(fn () => rescue(fn () => $this->notifier->announce($request->id, $event, $actor, $reason)));
     }
 }

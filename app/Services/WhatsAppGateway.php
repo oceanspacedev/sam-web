@@ -23,12 +23,14 @@ class WhatsAppGateway
 
     /**
      * @param  CarbonInterface|null  $expiresAt  WagHub does not deliver the message after this time.
+     * @param  string|null  $reference  the same for every attempt at one message, so a retry is not delivered twice
      */
     public function send(
         $phoneNumber,
         string $message,
         string $purpose = self::PURPOSE_NOTIFICATION,
         ?CarbonInterface $expiresAt = null,
+        ?string $reference = null,
     ): bool {
         $target = $this->normalizeTarget($phoneNumber);
 
@@ -82,7 +84,7 @@ class WhatsAppGateway
                 'headers' => [
                     'Authorization' => 'Bearer '.preg_replace('/^Bearer\s+/i', '', trim($token)),
                     'Accept' => 'application/json',
-                    'Idempotency-Key' => 'sam-'.(string) str()->uuid(),
+                    'Idempotency-Key' => 'sam-'.($reference ?? (string) str()->uuid()),
                 ],
                 'json' => $payload,
             ]);

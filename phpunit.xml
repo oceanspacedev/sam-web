@@ -22,6 +22,12 @@
     <server name="QUEUE_CONNECTION" value="sync"/>
     <server name="SESSION_DRIVER" value="array"/>
     <server name="TELESCOPE_ENABLED" value="false"/>
+    <!-- No test reaches a real phone: push goes to an app that does not exist, WhatsApp to a closed port. -->
+    <server name="ONESIGNAL_APP_ID" value="00000000-0000-0000-0000-000000000000"/>
+    <server name="ONESIGNAL_API_KEY" value=""/>
+    <server name="WAG_URL" value="http://127.0.0.1:9"/>
+    <server name="WAG_TOKEN" value=""/>
+    <server name="WHATSAPP_QUEUE_DELAY_SECONDS" value="0"/>
   </php>
   <source>
     <include>

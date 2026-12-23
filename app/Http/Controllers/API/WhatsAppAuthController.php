@@ -79,11 +79,11 @@ class WhatsAppAuthController extends Controller
             return $this->invalidOtpResponse();
         }
 
-        if ($request->filled('notif_id')) {
-            $user->forceFill(['id_notif' => $request->input('notif_id')])->save();
-        }
-
         $user->tokens()->delete();
+
+        if ($request->filled('notif_id')) {
+            $user->usePushDevice($request->input('notif_id'));
+        }
 
         $tokenResult = $user->createToken('authToken')->plainTextToken;
         $user->refresh()->load(['regions', 'clusters', 'role', 'divisis', 'badanUsahas']);

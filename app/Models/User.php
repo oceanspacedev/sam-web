@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Support\OrganizationalEffectiveGrants;
 use App\Support\StorageDisk;
 use Filament\Models\Contracts\FilamentUser;
 use Filament\Models\Contracts\HasName;
@@ -14,6 +15,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
+use Illuminate\Support\Str;
 use Laravel\Sanctum\HasApiTokens;
 use Spatie\Permission\Traits\HasRoles;
 
@@ -80,7 +82,7 @@ class User extends Authenticatable implements FilamentUser, HasName
 
         $grants = $user->getEffectiveOrganizationalGrants();
 
-        if (\App\Support\OrganizationalEffectiveGrants::isEmpty($grants)) {
+        if (OrganizationalEffectiveGrants::isEmpty($grants)) {
             return $query->whereRaw('1 = 0');
         }
 
@@ -159,7 +161,7 @@ class User extends Authenticatable implements FilamentUser, HasName
             return $this->cachedEffectiveGrants;
         }
 
-        return $this->cachedEffectiveGrants = \App\Support\OrganizationalEffectiveGrants::forUser($this);
+        return $this->cachedEffectiveGrants = OrganizationalEffectiveGrants::forUser($this);
     }
 
     /**
@@ -171,7 +173,7 @@ class User extends Authenticatable implements FilamentUser, HasName
             return $this->cachedExpandedOrganizationalIds;
         }
 
-        return $this->cachedExpandedOrganizationalIds = \App\Support\OrganizationalEffectiveGrants::expandAccessibleIds(
+        return $this->cachedExpandedOrganizationalIds = OrganizationalEffectiveGrants::expandAccessibleIds(
             $this->getEffectiveOrganizationalGrants(),
         );
     }
@@ -256,6 +258,35 @@ class User extends Authenticatable implements FilamentUser, HasName
         return $this->hasMany(User::class, 'tm_id');
     }
 
+    /** The OneSignal device of the user, or null while the app could not register one. */
+    public function pushId(): ?string
+    {
+        return Str::isUuid($this->id_notif) ? $this->id_notif : null;
+    }
+
+    /** One device rings for one account: the last one signed in on it. */
+    public function usePushDevice(?string $notifId): void
+    {
+        if (filled($notifId)) {
+            self::withTrashed()->where('id_notif', $notifId)->whereKeyNot($this->id)->update(['id_notif' => null]);
+        }
+
+        // Not through save(): this copy may be older than what another request stored, and an
+        // attribute that looks unchanged is not written.
+        self::withTrashed()->whereKey($this->id)->update(['id_notif' => $notifId]);
+        $this->forceFill(['id_notif' => $notifId])->syncOriginalAttribute('id_notif');
+    }
+
+    public function hasVerifiedWhatsApp(): bool
+    {
+        return filled($this->whatsapp_number) && $this->whatsapp_verified_at !== null;
+    }
+
+    public function wantsWhatsApp(): bool
+    {
+        return $this->whatsapp_notifications && $this->hasVerifiedWhatsApp();
+    }
+
     /**
      * The attributes that are mass assignable.
      *
@@ -263,6 +294,10 @@ class User extends Authenticatable implements FilamentUser, HasName
      */
     protected $guarded = [
         'id',
+    ];
+
+    protected $attributes = [
+        'whatsapp_notifications' => true,
     ];
 
     /**
@@ -287,6 +322,7 @@ class User extends Authenticatable implements FilamentUser, HasName
         return [
             'email_verified_at' => 'datetime',
             'whatsapp_verified_at' => 'datetime',
+            'whatsapp_notifications' => 'boolean',
         ];
     }
 

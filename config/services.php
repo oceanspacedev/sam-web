@@ -32,6 +32,8 @@ return [
 
     'onesignal' => [
         'app_id' => env('ONESIGNAL_APP_ID') ?: '787d6428-2b70-463d-a858-eec955e1a922',
+        // App API key (os_v2_app_...) from OneSignal: Settings, Keys & IDs.
+        'api_key' => env('ONESIGNAL_API_KEY'),
     ],
 
     // WagHub WhatsApp Gateway, the same keys as gais-web, dnd-web, helpdesk-web and ontime-web.

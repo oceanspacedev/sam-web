@@ -13,6 +13,7 @@ use App\Models\Register;
 use App\Models\Role;
 use App\Models\User;
 use App\Support\OrganizationalEffectiveGrants;
+use App\Support\SalesHierarchy;
 use Illuminate\Database\Eloquent\Collection;
 
 class OutletRequestAuthority
@@ -29,7 +30,7 @@ class OutletRequestAuthority
 
     public const REJECT_NOO = 'Reject:Register';
 
-    public function __construct(private OutletRequestProposal $proposal) {}
+    public function __construct(private OutletRequestProposal $proposal, private SalesHierarchy $hierarchy) {}
 
     /** @param  list<array{0: ?int, 1: ?int, 2: ?int, 3: ?int}>  $scopes */
     public function covers(User $user, array $scopes): bool
@@ -188,11 +189,32 @@ class OutletRequestAuthority
             return null;
         }
 
-        return $this->fitsStep($user, $step, $action) && $this->covers($user, $this->scopesOfRequest($request)) ? $step : null;
+        return $this->fitsStep($user, $step, $action) && $this->reaches($user, $request) ? $step : null;
+    }
+
+    /** A superior answers for the team, also where the team works outside the superior's own area. */
+    public function reaches(User $user, OutletRequest $request): bool
+    {
+        return $this->leads($user, $request) || $this->covers($user, $this->scopesOfRequest($request));
+    }
+
+    /**
+     * Only for a route with a step of the reporting line. One that AR and other
+     * office roles decide alone stays within the area.
+     * {@see OutletRequest::scopeOwnOrLedBy()} is the same rule for a list.
+     */
+    private function leads(User $user, OutletRequest $request): bool
+    {
+        return $request->allSteps->contains('by_superior', true)
+            && in_array((int) $user->id, $this->hierarchy->superiorIds((int) $request->requested_by_id), true);
     }
 
     public function fitsStep(User $user, ApprovalRequestStep $step, string $action = 'APPROVE'): bool
     {
+        if ($step->by_superior) {
+            return $step->isTurnOf($user);
+        }
+
         if ($step->permission !== null) {
             return $user->can($step->permission)
                 || ($action === 'REJECT'
@@ -203,22 +225,23 @@ class OutletRequestAuthority
         return $step->isAssignedTo($user) && $user->canAny(self::ROLE_STEP_PERMISSIONS);
     }
 
+    /** The step that sets the code and limit of a NOO: AR's, also when a superior still decides after AR. */
     public function isCommercialStep(OutletRequest $request, ApprovalRequestStep $step): bool
     {
         if ($request->type !== OutletRequestType::Noo) {
             return false;
         }
 
-        $hasConfirmStep = $request->currentSteps()->contains('permission', ApprovalRouteResolver::CONFIRM_PERMISSION);
+        $steps = $request->currentSteps();
+        $setsTerms = $steps->firstWhere('permission', ApprovalRouteResolver::CONFIRM_PERMISSION)
+            ?? $steps->where('by_superior', false)->sortBy('position')->last();
 
-        return $hasConfirmStep
-            ? $step->permission === ApprovalRouteResolver::CONFIRM_PERMISSION
-            : $request->isFinalStep($step);
+        return $setsTerms ? $setsTerms->is($step) : $request->isFinalStep($step);
     }
 
     public function canView(User $user, OutletRequest $request): bool
     {
-        if ((int) $request->requested_by_id === (int) $user->id) {
+        if ((int) $request->requested_by_id === (int) $user->id || $this->leads($user, $request)) {
             return true;
         }
 
@@ -233,6 +256,10 @@ class OutletRequestAuthority
 
     public function canSeeTarget(User $user, OutletRequest $request): bool
     {
+        if ($this->leads($user, $request)) {
+            return true;
+        }
+
         // Both can be sent without covering every point of the customer.
         $own = in_array($request->type, [OutletRequestType::Noo, OutletRequestType::UpdateProfile], true)
             && (int) $request->requested_by_id === (int) $user->id;
@@ -269,6 +296,8 @@ class OutletRequestAuthority
                 && $request->outlet !== null
                 && $request->replacement === null
                 && $this->canSubmit($user, $request->type, $request->outlet, $request->detail, $request->payload ?? []),
+            // A superior decides for the team, also about an outlet outside their own area.
+            'can_view_outlet' => $request->outlet?->isVisibleTo($user) ?? false,
         ];
     }
 
@@ -277,18 +306,54 @@ class OutletRequestAuthority
         $step = $request->activeStep();
 
         return $step !== null
-            && self::holdersOf($step->role_id !== null ? self::ROLE_STEP_PERMISSIONS : [$step->permission])
-                ->contains(fn (User $user): bool => $this->decidableStep($user, $request) !== null);
+            && (($step->by_superior && $step->superiorIds() !== [])
+                || $this->candidates($step)->contains(fn (User $user): bool => $this->decidableStep($user, $request) !== null));
     }
 
     /**
-     * Users whose role holds one of the permissions. Read once per page: the
-     * request list asks for every row.
+     * Whom to tell that the request waits for them: its requester to correct
+     * it, or those who may decide by now. Super admins may decide any step, so
+     * they count only when the step is truly theirs or nobody else's.
+     *
+     * @return Collection<int, User>
+     */
+    public function waitsFor(OutletRequest $request): Collection
+    {
+        if ($request->status === OutletRequestStatus::Revision) {
+            return User::query()->whereKey($request->requested_by_id)->get();
+        }
+
+        if (($step = $request->activeStep()) === null) {
+            return new Collection;
+        }
+
+        $superiors = $step->by_superior ? $step->superiorIds() : [];
+        $deciders = $this->candidates($step)->filter(fn (User $user): bool => $this->decidableStep($user, $request) !== null);
+        $theirs = $deciders->reject(fn (User $user): bool => $user->role?->name === config('filament-shield.super_admin.name')
+            && ! in_array((int) $user->id, $superiors, true));
+
+        return ($theirs->isNotEmpty() ? $theirs : $deciders)->values();
+    }
+
+    /** @return Collection<int, User> */
+    private function candidates(ApprovalRequestStep $step): Collection
+    {
+        return match (true) {
+            $step->by_superior => $this->holdersOf([self::DECIDE])
+                ->merge(User::query()->whereKey($step->superiorIds())->with('role')->get()),
+            $step->role_id !== null => $this->holdersOf(self::ROLE_STEP_PERMISSIONS),
+            default => $this->holdersOf([$step->permission]),
+        };
+    }
+
+    /**
+     * Users whose role holds one of the permissions. Read once per page or
+     * job (this class is scoped): the request list asks for every row.
      *
      * @param  list<string>  $permissions
      * @return Collection<int, User>
      */
-    private static function holdersOf(array $permissions): Collection
+    private function holdersOf(array $permissions): Collection
     {
         return once(fn (): Collection => User::query()
             ->whereIn('role_id', Role::query()

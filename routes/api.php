@@ -5,6 +5,7 @@ use App\Http\Controllers\API\Management\BadanUsahaController as ManagementBadanU
 use App\Http\Controllers\API\Management\ClusterController as ManagementClusterController;
 use App\Http\Controllers\API\Management\DivisionController as ManagementDivisionController;
 use App\Http\Controllers\API\Management\RegionController as ManagementRegionController;
+use App\Http\Controllers\API\NotificationController;
 use App\Http\Controllers\API\OutletController;
 use App\Http\Controllers\API\OutletObservationController;
 use App\Http\Controllers\API\OutletRequestController;
@@ -44,7 +45,14 @@ Route::middleware(['auth:sanctum', 'logku'])->group(function () {
     Route::post('user/whatsapp/verify-otp', [WhatsAppAuthController::class, 'verifyProfileOtp'])->middleware('throttle:whatsapp-verify');
     Route::delete('user', [UserController::class, 'deleteAccount']);
     Route::get('user/stats', [UserController::class, 'stats']);
+    Route::put('user/notification-settings', [NotificationController::class, 'settings']);
     Route::post('logout', [UserController::class, 'logout']);
+
+    // NOTIFICATIONS (current user)
+    Route::get('notifications', [NotificationController::class, 'index']);
+    Route::get('notifications/summary', [NotificationController::class, 'summary']);
+    Route::post('notifications/read-all', [NotificationController::class, 'readAll']);
+    Route::post('notifications/{id}/read', [NotificationController::class, 'read'])->whereUuid('id');
 
     // USERS (manage all users - CRUD)
     Route::get('users', [UserController::class, 'index']);

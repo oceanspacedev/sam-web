@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\OutletRequests\OutletRequestAuthority;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -56,6 +57,19 @@ class Role extends SpatieRole
 
             return $found;
         });
+    }
+
+    /**
+     * Whether a step for this role goes to whoever holds it in the area, such
+     * as AR. Any other role is a level of the reporting line: its step goes to
+     * the requester's own superior there.
+     */
+    public function decidesByArea(): bool
+    {
+        $leadsInTree = ! $this->hasFullAccess() && ($this->children_exists ?? $this->children()->exists());
+
+        return ! $leadsInTree && ($this->name === config('filament-shield.super_admin.name')
+            || $this->permissions->whereIn('name', OutletRequestAuthority::ROLE_STEP_PERMISSIONS)->isNotEmpty());
     }
 
     public function user(): HasMany

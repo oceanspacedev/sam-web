@@ -100,7 +100,7 @@ class OutletRequestResource extends Resource
                 ->iconColor('danger')
                 ->visible(fn (OutletRequest $record): bool => self::isAdmin() && self::isStuck($record))
                 ->schema([
-                    TextEntry::make('stuck_step')->label('Tahap')->state(fn (OutletRequest $record): ?string => $record->activeStep()?->role_name),
+                    TextEntry::make('stuck_step')->label('Tahap')->state(fn (OutletRequest $record): ?string => $record->activeStep()?->roleLabel()),
                 ]),
             Section::make('Ringkasan')
                 ->columns(3)
@@ -115,7 +115,7 @@ class OutletRequestResource extends Resource
                         ->placeholder('—'),
                     TextEntry::make('subject')->label('Outlet')
                         ->state(fn (OutletRequest $record): string => self::subject($record))
-                        ->url(fn (OutletRequest $record): ?string => self::seesTarget($record) && $record->outlet_id && $record->outlet
+                        ->url(fn (OutletRequest $record): ?string => self::seesTarget($record) && $record->outlet?->isVisibleTo(Auth::user())
                             ? OutletResource::getUrl('view', ['record' => $record->outlet_id])
                             : null),
                     TextEntry::make('detail.name')->label('Titik')
@@ -183,7 +183,7 @@ class OutletRequestResource extends Resource
                         ->hiddenLabel()
                         ->state(fn (OutletRequest $record): array => $record->currentSteps()->map(fn (ApprovalRequestStep $step): array => [
                             'position' => $step->position,
-                            'role' => $step->role_name,
+                            'role' => $step->roleLabel(),
                             'status' => $step->status->label(),
                             'actor' => $step->actor_name,
                             'decided_at' => $step->decided_at?->format('d M Y H:i'),
@@ -254,7 +254,7 @@ class OutletRequestResource extends Resource
             ->contains(fn (string $permission): bool => $user->can($permission));
 
         return $query->where(fn (Builder $own) => $own
-            ->where('outlet_requests.requested_by_id', $user->id)
+            ->ownOrLedBy($user)
             ->when($user->can(OutletRequestAuthority::DECIDE_ASSIGNED), fn (Builder $assigned) => $assigned
                 ->orWhereHas('allSteps', fn (Builder $step) => $step->where(fn (Builder $mine) => $mine
                     ->where(fn (Builder $assigned) => $assigned->assignedTo($user))

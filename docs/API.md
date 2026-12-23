@@ -77,7 +77,7 @@ Resource berikut adalah bentuk field response yang dipakai endpoint. Field relas
 
 Fields:
 
-`id`, `username`, `nama_lengkap`, `role_id`, `tm_id`, `id_notif`, `profile_photo_path`, `profile_photo_url`, `whatsapp_number`, `nomor_whatsapp`, `whatsapp_verified_at`.
+`id`, `username`, `nama_lengkap`, `role_id`, `tm_id`, `id_notif`, `profile_photo_path`, `profile_photo_url`, `whatsapp_number`, `nomor_whatsapp`, `whatsapp_verified_at`, `whatsapp_notifications` (bool).
 
 Conditional fields:
 
@@ -296,6 +296,15 @@ Input:
 
 Output `200`: `meta.message = "Foto profil berhasil diperbarui"`, `data = UserResource`.
 
+### `PUT /api/user/notification-settings`
+
+Changes only the fields that are sent and returns `UserResource`.
+
+| Field | Required | Rules |
+| --- | --- | --- |
+| `whatsapp` | no | boolean, the user's own WhatsApp switch |
+| `notif_id` | no | UUID, the OneSignal subscription id of this phone. It is taken away from any other account that had it |
+
 ### `GET /api/user/stats`
 
 Auth: required.
@@ -311,6 +320,30 @@ Auth: required.
 Input: none.
 
 Output `200`: `meta.message = "Akun berhasil dihapus"`, `data = null`.
+
+## Notifications
+
+About outlet requests, newest first.
+
+### `GET /api/notifications`
+
+Query: `cursor`, `per_page` (max 50, default 20), `filter=task` for open tasks only. `meta.pagination` has `per_page` and `next_cursor`: send it as `cursor` for the next page, `null` means that was the last one.
+
+Each item: `id` (UUID), `notice` (`DECIDE`, `OVERDUE`, `REVISE`, `APPROVED`, `REJECTED`, `REDIRECTED`, `DUPLICATE`; `OVERDUE` comes without push or WhatsApp), `label` (the notice in words, e.g. `Perlu persetujuan`), `title` (the outlet), `body` (what is asked and by whom, or the reason), `outlet_request_id`, `status`, `created_at`.
+
+| `status` | Meaning |
+| --- | --- |
+| `TODO` | a decision or correction that waits for this user |
+| `DONE` | was a task and has been handled, by this user or somebody else |
+| `UNREAD`, `READ` | only informs |
+
+### `GET /api/notifications/summary`
+
+`data.unread_count` counts `TODO` and `UNREAD`, `data.task_count` only `TODO`.
+
+### `POST /api/notifications/{id}/read` and `POST /api/notifications/read-all`
+
+Mark `UNREAD` as `READ` and return the summary. A `TODO` stays as it is until the request moves on.
 
 ## User Management
 

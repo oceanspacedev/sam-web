@@ -40,7 +40,6 @@ test('outlet show presents only accessible points, statuses and the request type
         ->getJson("/api/outlet/{$this->outlet->id}")
         ->assertOk()
         ->assertJsonPath('data.operational_status', 'ACTIVE')
-        ->assertJsonPath('data.limit_mode', 'SHARED')
         ->assertJsonCount(1, 'data.details')
         ->assertJsonPath('data.details.0.id', $this->branch->id)
         ->assertJsonPath('data.details.0.region.name', 'REG BDG')
@@ -55,7 +54,7 @@ test('outlet show presents only accessible points, statuses and the request type
         ->assertJsonCount(2, 'data.details')
         ->assertJsonPath('data.latlong', '-6.200000,106.800000')
         ->assertJsonPath('data.allowed_request_types', [
-            'ADD_DETAIL', 'MOVE_DETAIL', 'UPDATE_DETAIL', 'CLOSE_DETAIL', 'CLOSE_OUTLET', 'UPDATE_PROFILE', 'UPDATE_LIMIT',
+            'ADD_DETAIL', 'MOVE_DETAIL', 'UPDATE_DETAIL', 'CLOSE_DETAIL', 'CLOSE_OUTLET', 'UPDATE_PROFILE',
         ]);
 });
 
@@ -86,7 +85,7 @@ test('closed points stay listed for management and reopening is offered only whe
         ->assertOk()
         ->assertJsonPath('data.details.1.operational_status', 'TEMPORARILY_CLOSED')
         ->assertJsonPath('data.allowed_request_types', [
-            'ADD_DETAIL', 'MOVE_DETAIL', 'UPDATE_DETAIL', 'CLOSE_DETAIL', 'CLOSE_OUTLET', 'REOPEN_DETAIL', 'UPDATE_PROFILE', 'UPDATE_LIMIT',
+            'ADD_DETAIL', 'MOVE_DETAIL', 'UPDATE_DETAIL', 'CLOSE_DETAIL', 'CLOSE_OUTLET', 'REOPEN_DETAIL', 'UPDATE_PROFILE',
         ]);
 });
 

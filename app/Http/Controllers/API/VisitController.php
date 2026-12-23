@@ -627,12 +627,7 @@ class VisitController extends Controller
             ->visibleTo($user)
             ->where('operational_status', OperationalStatus::Active->value)
             ->whereHas('details', fn (Builder $points) => $points->visibleTo($user)->active())
-            ->when($search !== '', function ($query) use ($search): void {
-                $query->where(function ($q) use ($search): void {
-                    $q->where('nama_outlet', 'like', "%{$search}%")
-                        ->orWhere('kode_outlet', 'like', "%{$search}%");
-                });
-            });
+            ->when($search !== '', fn (Builder $query) => $query->matching($search));
 
         $registersQuery = Register::visibleTo($user)
             ->openProspect()
@@ -768,7 +763,7 @@ class VisitController extends Controller
                 $point?->region_id ? (int) $point->region_id : null,
                 $point?->cluster_id ? (int) $point->cluster_id : null,
             ),
-            'radius' => $point?->effectiveRadius() ?? 100,
+            'radius' => $point?->radius ?? OutletDetail::DEFAULT_RADIUS,
             'operational_status' => $outlet->operational_status?->value,
             'outlet_detail_id' => $point?->id,
             'details' => OutletDetailCompactResource::collection($outlet->details)->resolve(),

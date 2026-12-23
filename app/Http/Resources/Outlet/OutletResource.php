@@ -75,7 +75,6 @@ class OutletResource extends JsonResource
             'reset_count_yearly' => $this->reset_count_yearly,
             'status_outlet' => $this->status_outlet,
             'operational_status' => $this->operational_status?->value,
-            'limit_mode' => $this->limit_mode?->value,
             'badanusaha' => $this->whenLoaded('badanusaha', function () {
                 return OrganizationalName::resource($this->badanusaha);
             }),

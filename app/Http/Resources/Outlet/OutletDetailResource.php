@@ -29,7 +29,7 @@ class OutletDetailResource extends JsonResource
             'distric' => $this->distric,
             'latlong' => $this->latlong,
             'proposed_locations' => VisitPlace::proposedFor($this->resource, $request->user()),
-            'radius' => $this->effectiveRadius(),
+            'radius' => $this->radius,
             'region_id' => $this->region_id,
             'cluster_id' => $this->cluster_id,
             'region' => $this->whenLoaded('region', fn () => $this->region ? ['id' => $this->region->id, 'name' => $this->region->name] : null),
@@ -39,7 +39,6 @@ class OutletDetailResource extends JsonResource
             'poto_kiri' => $this->poto_kiri,
             'poto_kanan' => $this->poto_kanan,
             'video' => $this->video,
-            'limit' => $this->limit,
         ];
     }
 }

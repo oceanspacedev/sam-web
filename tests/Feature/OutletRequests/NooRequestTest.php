@@ -84,23 +84,26 @@ test('submitting a NOO through the API opens its request, visible on the registe
         ->assertOk()
         ->assertJsonPath('data.outlet_request_id', $request->id)
         ->assertJsonPath('data.outlet_request_status', 'PENDING')
-        ->assertJsonPath('data.outlet_request_step', 'AR (Konfirmasi kode & limit)');
+        ->assertJsonPath('data.outlet_request_step', 'AR (Konfirmasi kode outlet)');
 });
 
-test('AR sets code and limit at the commercial step, then the final approval creates one master and its first point', function () {
+test('AR sets code and limit in SAM Web, never through the app, then the final approval creates one master and its first point', function () {
     $register = nooRegister($this);
     $request = OutletRequest::query()->where('register_id', $register->id)->sole();
 
     $this->actingAs($this->ar, 'sanctum')
-        ->postJson("/api/outlet-requests/{$request->id}/decision", ['action' => 'APPROVE'])
+        ->postJson("/api/outlet-requests/{$request->id}/decision", ['action' => 'APPROVE', 'kode_outlet' => 'APP001', 'limit' => 7000000])
         ->assertStatus(422)->assertJsonPath('data.reason', 'code_required');
+    expect($request->fresh()->payload['kode_outlet'] ?? null)->toBeNull();
 
-    $this->actingAs($this->ar, 'sanctum')
-        ->postJson("/api/outlet-requests/{$request->id}/decision", ['action' => 'APPROVE', 'kode_outlet' => 'SL001', 'limit' => 1000000])
-        ->assertOk()
-        ->assertJsonPath('data.status', 'PENDING')
-        ->assertJsonPath('data.current_role', 'AR (Persetujuan NOO)');
-    expect($register->fresh()->status)->toBe('CONFIRMED');
+    app(OutletRequestEngine::class)->setCommercialTerms($request, $this->ar, 'SL001', 1000000, approveIfNotFinal: true);
+    expect($request->fresh()->status->value)->toBe('PENDING')
+        ->and($request->fresh()->activeStep()->permission)->toBe('Approve:Register')
+        ->and($register->fresh()->status)->toBe('CONFIRMED');
+
+    $payload = $this->actingAs($this->ar, 'sanctum')->getJson("/api/outlet-requests/{$request->id}")->assertOk()->json('data.payload');
+    expect($payload['kode_outlet'])->toBe('SL001')
+        ->and($payload)->not->toHaveKey('limit');
 
     $this->actingAs($this->ar, 'sanctum')
         ->postJson("/api/outlet-requests/{$request->id}/decision", ['action' => 'APPROVE'])
@@ -270,7 +273,7 @@ test('direct writes cannot approve a register or bypass the queue', function () 
 });
 
 test('a redirect takes AR adjustments on top of the register data, never file paths from the caller', function () {
-    $existing = $this->customer($this->unit, ['kode_outlet' => 'PD001', 'limit_mode' => 'PER_DETAIL']);
+    $existing = $this->customer($this->unit, ['kode_outlet' => 'PD001']);
     $noo = OutletRequest::query()->where('register_id', nooRegister($this)->id)->sole();
 
     $this->actingAs($this->ar, 'sanctum')->postJson("/api/outlet-requests/{$noo->id}/decision", [
@@ -279,7 +282,7 @@ test('a redirect takes AR adjustments on top of the register data, never file pa
     ])->assertOk()->assertJsonPath('data.status', 'REDIRECTED');
 
     $replacement = OutletRequest::query()->where('parent_request_id', $noo->id)->sole();
-    expect($replacement->payload['limit'])->toBe(750000)
+    expect($replacement->payload)->not->toHaveKey('limit')
         ->and($replacement->payload['name'])->toBe('Toko Solo Baru')
         ->and($replacement->payload['alamat_outlet'])->toBe('Jl. Solo 1')
         ->and($replacement->payload['latlong'])->toBe('-7.56,110.81')

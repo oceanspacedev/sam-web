@@ -347,25 +347,17 @@ test('a draft can be incomplete, is not in any inbox, and starts its route when 
         ->assertOk()->assertJsonPath('meta.pagination.total', 1);
 });
 
-test('limits switch between one shared amount and amounts per point', function () {
-    $second = $this->point($this->outlet, $this->jakarta);
-    $first = $this->primaryPoint($this->outlet);
+test('limit and radius are set in SAM Web only: the app cannot propose them', function () {
+    submitRequest($this, $this->sales, [
+        'type' => 'UPDATE_LIMIT', 'outlet_id' => $this->outlet->id, 'payload' => ['limit' => 5000000],
+    ])->assertStatus(422);
 
     $id = submitRequest($this, $this->sales, [
-        'type' => 'UPDATE_LIMIT', 'outlet_id' => $this->outlet->id, 'reason' => 'Per titik',
-        'payload' => ['limit_mode' => 'PER_DETAIL', 'detail_limits' => [$first->id => 5000000, $second->id => 2000000]],
+        'type' => 'UPDATE_DETAIL', 'outlet_id' => $this->outlet->id, 'outlet_detail_id' => $this->primaryPoint($this->outlet)->id,
+        'reason' => 'Nama salah', 'payload' => ['name' => 'Nama Benar', 'radius' => 5000, 'limit' => 5000000],
     ])->assertCreated()->json('data.id');
-    $this->actingAs($this->ar, 'sanctum')->postJson("/api/outlet-requests/{$id}/decision", ['action' => 'APPROVE'])->assertOk();
 
-    expect($this->outlet->fresh()->limit_mode->value)->toBe('PER_DETAIL')
-        ->and($this->outlet->fresh()->limit)->toBeNull()
-        ->and($first->fresh()->limit)->toBe(5000000)
-        ->and($second->fresh()->limit)->toBe(2000000);
-
-    submitRequest($this, $this->sales, [
-        'type' => 'UPDATE_LIMIT', 'outlet_id' => $this->outlet->id,
-        'payload' => ['limit_mode' => 'PER_DETAIL', 'detail_limits' => [999999 => 1]],
-    ])->assertStatus(422);
+    expect(OutletRequest::query()->findOrFail($id)->payload)->toBe(['name' => 'Nama Benar']);
 });
 
 test('reopening an outlet activates only the chosen points', function () {

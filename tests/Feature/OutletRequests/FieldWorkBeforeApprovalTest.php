@@ -16,6 +16,7 @@ use App\Models\OutletRequest;
 use App\Models\Role;
 use App\Models\Visit;
 use Filament\Facades\Filament;
+use App\Services\OutletRequests\OutletWriter;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -129,30 +130,18 @@ test('a new point needs its four store photos and a video', function () {
     expect(OutletDetail::query()->where('source_request_id', $id)->sole()->video)->toStartWith('outlet-requests/')->toEndWith('.mp4');
 });
 
-test('radius and limit proposed for a new point take effect only on approval', function () {
-    $this->outlet->forceFill(['limit_mode' => 'PER_DETAIL', 'limit' => null])->saveQuietly();
-    $id = askNewPoint($this, ['radius' => 5000, 'limit' => 9000000])->assertCreated()->json('data.id');
+test('a new point starts with the default radius, and the radius an admin sets for it lasts', function () {
+    $id = askNewPoint($this, ['radius' => 5000])->assertCreated()->json('data.id');
     $point = OutletDetail::query()->where('source_request_id', $id)->sole();
-
-    expect($point->radius)->toBe(100)->and($point->limit)->toBeNull();
+    expect($point->radius)->toBe(100);
     visitAt($this, $point, '-6.260000,106.850000')->assertStatus(400)->assertJsonPath('data.reason', 'out_of_radius');
 
-    decideAs($this, $this->approver, $id, 'APPROVE')->assertOk();
-    expect($point->fresh()->radius)->toBe(5000)->and($point->fresh()->limit)->toBe(9000000);
-});
-
-test('a limit approved for a point that still waits survives the approval of the point', function () {
-    $id = askNewPoint($this)->assertCreated()->json('data.id');
-    $point = OutletDetail::query()->where('source_request_id', $id)->sole();
-    $limits = ask($this, ['type' => 'UPDATE_LIMIT', 'reason' => 'Per titik', 'payload' => [
-        'limit_mode' => 'PER_DETAIL', 'detail_limits' => [$this->primary->id => 5000000, $point->id => 2000000],
-    ]])->assertCreated()->json('data.id');
-    decideAs($this, $this->approver, $limits, 'APPROVE')->assertOk();
-
-    decideAs($this, $this->approver, $id, 'APPROVE')->assertStatus(409)->assertJsonPath('data.reason', 'stale_target');
+    app(OutletWriter::class)->setRadius($point, 300, $this->approver);
+    decideAs($this, $this->approver, $id, 'REVISE', 'Foto buram')->assertOk();
+    $this->actingAs($this->sales, 'sanctum')->postJson("/api/outlet-requests/{$id}/resubmit", ['payload' => ['name' => 'Sejahtera Tiga']])->assertOk();
     decideAs($this, $this->approver, $id, 'APPROVE')->assertOk();
 
-    expect($point->fresh()->limit)->toBe(2000000);
+    expect($point->fresh()->radius)->toBe(300)->and($point->fresh()->name)->toBe('Sejahtera Tiga');
 });
 
 test('a rejected new point closes, keeps its visits marked, and comes back when the request is sent again', function () {

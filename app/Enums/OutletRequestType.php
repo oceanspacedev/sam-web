@@ -13,9 +13,8 @@ enum OutletRequestType: string
     case ReopenDetail = 'REOPEN_DETAIL';
     case ReopenOutlet = 'REOPEN_OUTLET';
     case UpdateProfile = 'UPDATE_PROFILE';
-    case UpdateLimit = 'UPDATE_LIMIT';
 
-    public const DETAIL_FIELDS = ['name', 'alamat_outlet', 'distric', 'latlong', 'radius', 'region_id', 'cluster_id'];
+    public const DETAIL_FIELDS = ['name', 'alamat_outlet', 'distric', 'latlong', 'region_id', 'cluster_id'];
 
     public const MEDIA_FIELDS = ['poto_shop_sign', 'poto_depan', 'poto_kiri', 'poto_kanan', 'video'];
 
@@ -37,7 +36,6 @@ enum OutletRequestType: string
             self::ReopenDetail => 'Buka Kembali Titik',
             self::ReopenOutlet => 'Buka Kembali Outlet',
             self::UpdateProfile => 'Ubah Profil/Pemilik',
-            self::UpdateLimit => 'Ubah Limit',
         };
     }
 
@@ -48,7 +46,7 @@ enum OutletRequestType: string
 
     public function targetsWholeOutlet(): bool
     {
-        return in_array($this, [self::CloseOutlet, self::ReopenOutlet, self::UpdateProfile, self::UpdateLimit], true);
+        return in_array($this, [self::CloseOutlet, self::ReopenOutlet, self::UpdateProfile], true);
     }
 
     public function carriesDetailData(): bool

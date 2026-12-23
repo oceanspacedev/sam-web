@@ -40,13 +40,7 @@ class VisitTargetSelectOptions
 
         $keyword = trim($search);
 
-        $query->when($keyword !== '', function (Builder $builder) use ($keyword): void {
-            $builder->where(function (Builder $scope) use ($keyword): void {
-                $scope
-                    ->where('nama_outlet', 'like', '%'.$keyword.'%')
-                    ->orWhere('kode_outlet', 'like', '%'.$keyword.'%');
-            });
-        });
+        $query->when($keyword !== '', fn (Builder $outlets) => $outlets->matching($keyword));
 
         return $query
             ->orderBy('nama_outlet')

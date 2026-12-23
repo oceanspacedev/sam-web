@@ -57,7 +57,7 @@ final readonly class VisitPlace
     {
         $distance = $this->distanceFrom($from);
 
-        return $distance !== null && $distance <= $this->point->effectiveRadius();
+        return $distance !== null && $distance <= $this->point->radius;
     }
 
     /** The undecided request a visit here depends on. */

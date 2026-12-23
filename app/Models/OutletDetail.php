@@ -7,6 +7,7 @@ use App\Enums\OutletRequestStatus;
 use App\Enums\OutletRequestType;
 use App\Traits\HasOrganizationalScope;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -23,6 +24,8 @@ class OutletDetail extends Model
         'operational_status' => 'ACTIVE',
         'version' => 1,
     ];
+
+    public const DEFAULT_RADIUS = 100;
 
     public const MEDIA_FIELDS = ['poto_shop_sign', 'poto_depan', 'poto_kiri', 'poto_kanan', 'video'];
 
@@ -41,15 +44,13 @@ class OutletDetail extends Model
 
     public const ARCHIVE_FIELDS = [
         'name', 'operational_status', 'region_id', 'cluster_id', 'distric', 'alamat_outlet', 'latlong', 'radius',
-        'poto_shop_sign', 'poto_depan', 'poto_kiri', 'poto_kanan', 'video', 'limit', 'status_reason', 'reopen_on',
+        'poto_shop_sign', 'poto_depan', 'poto_kiri', 'poto_kanan', 'video', 'status_reason', 'reopen_on',
     ];
 
     protected function casts(): array
     {
         return [
             'operational_status' => OperationalStatus::class,
-            'radius' => 'integer',
-            'limit' => 'integer',
             'version' => 'integer',
             'reopen_on' => 'date',
             'status_changed_at' => 'datetime',
@@ -59,7 +60,8 @@ class OutletDetail extends Model
     protected static function booted(): void
     {
         static::updating(function (self $detail): void {
-            if (array_diff(array_keys($detail->getDirty()), ['version', 'updated_at']) !== []) {
+            // The radius is no part of any request, so changing it sends no approver back to look again.
+            if (array_diff(array_keys($detail->getDirty()), ['radius', 'version', 'updated_at']) !== []) {
                 $detail->version = (int) $detail->getOriginal('version') + 1;
             }
         });
@@ -171,9 +173,10 @@ class OutletDetail extends Model
         return 6371000 * 2 * atan2(sqrt($a), sqrt(max(0, 1 - $a)));
     }
 
-    public function effectiveRadius(): int
+    /** Meters around the point a visit may start in. Old rows hold empty, 0 or negative values; they mean the default. */
+    protected function radius(): Attribute
     {
-        return $this->radius && $this->radius > 0 ? (int) $this->radius : 100;
+        return Attribute::get(fn (?int $value): int => $value > 0 ? $value : self::DEFAULT_RADIUS);
     }
 
     public function snapshot(): array
@@ -184,7 +187,7 @@ class OutletDetail extends Model
             'alamat_outlet' => $this->alamat_outlet,
             'latlong' => $this->latlong,
             'distric' => $this->distric,
-            'radius' => $this->effectiveRadius(),
+            'radius' => $this->radius,
             'region_id' => $this->region_id,
             'cluster_id' => $this->cluster_id,
             'region' => $this->region ? ['id' => $this->region->id, 'name' => $this->region->name] : null,

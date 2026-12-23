@@ -218,7 +218,7 @@ class OutletRequestEngine
             $step = $this->stepToDecide($request, $actor, $decision['step_id'] ?? null, $action);
 
             return match ($action) {
-                'APPROVE' => $this->approve($request, $step, $actor, $reason, $decision, $stale),
+                'APPROVE' => $this->approve($request, $step, $actor, $reason, $stale),
                 'REJECT' => $this->close($request, $step, $actor, $reason, Status::Rejected, ApprovalStepStatus::Rejected, 'REJECTED'),
                 'REVISE' => $this->revise($request, $step, $actor, $reason),
                 'REDIRECT' => $this->redirect($request, $step, $actor, $reason, $decision),
@@ -338,22 +338,10 @@ class OutletRequestEngine
         });
     }
 
-    private function approve(OutletRequest $request, ApprovalRequestStep $step, User $actor, ?string $reason, array $decision, ?OutletRequestRuleException &$stale): OutletRequest
+    private function approve(OutletRequest $request, ApprovalRequestStep $step, User $actor, ?string $reason, ?OutletRequestRuleException &$stale): OutletRequest
     {
-        $commercial = $this->authority->isCommercialStep($request, $step);
-
-        if ($commercial && (filled($decision['kode_outlet'] ?? null) || isset($decision['limit']))) {
-            $this->storeCommercialTerms(
-                $request,
-                $step,
-                $actor,
-                (string) ($decision['kode_outlet'] ?? $request->payload['kode_outlet'] ?? ''),
-                (int) ($decision['limit'] ?? $request->payload['limit'] ?? 0),
-            );
-        }
-
-        if ($commercial && blank($request->payload['kode_outlet'] ?? null)) {
-            throw OutletRequestRuleException::because('code_required', 'Isi kode outlet dan limit sebelum menyetujui NOO.');
+        if ($this->authority->isCommercialStep($request, $step) && blank($request->payload['kode_outlet'] ?? null)) {
+            throw OutletRequestRuleException::because('code_required', 'Setujui NOO ini di SAM Web. Kode outletnya diisi di sana.');
         }
 
         if (! $request->isFinalStep($step)) {
@@ -873,7 +861,6 @@ class OutletRequestEngine
             'kode_outlet' => $outlet->kode_outlet,
             'nama_outlet' => $outlet->nama_outlet,
             'operational_status' => $outlet->operational_status?->value,
-            'limit_mode' => $outlet->limit_mode?->value,
         ] : [];
 
         $details = match (true) {
@@ -885,7 +872,6 @@ class OutletRequestEngine
         $before = match (true) {
             $detail !== null => [...$identity, 'detail' => ['id' => $detail->id, ...$detail->archiveSnapshot()]],
             $type === Type::UpdateProfile => [...$identity, ...$outlet->only([...Type::PROFILE_FIELDS, ...Type::PROFILE_MEDIA_FIELDS])],
-            $type === Type::UpdateLimit => [...$identity, 'limit' => $outlet->limit, 'details' => $outlet->details->map->only(['id', 'name', 'limit'])->all()],
             $type->targetsWholeOutlet() => [...$identity, 'details' => $outlet->details->map(fn (OutletDetail $point) => [
                 'id' => $point->id, 'name' => $point->name, 'operational_status' => $point->operational_status?->value,
             ])->all()],

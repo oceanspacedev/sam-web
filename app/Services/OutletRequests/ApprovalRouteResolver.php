@@ -49,7 +49,7 @@ class ApprovalRouteResolver
     public function nooSteps(): array
     {
         return [
-            ['role_id' => null, 'role_name' => 'AR (Konfirmasi kode & limit)', 'permission' => self::CONFIRM_PERMISSION],
+            ['role_id' => null, 'role_name' => 'AR (Konfirmasi kode outlet)', 'permission' => self::CONFIRM_PERMISSION],
             ['role_id' => null, 'role_name' => 'AR (Persetujuan NOO)', 'permission' => self::APPROVE_PERMISSION],
         ];
     }

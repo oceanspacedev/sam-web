@@ -129,7 +129,7 @@ test('the points tab lists only points the admin covers', function () {
         ->assertCanNotSeeTableRecords([$this->pointB]);
 });
 
-test('the edit form saves the code and MAINTAIN status only; physical data and limit wait for a request', function () {
+test('the edit form saves code, status, limit and radius; physical data waits for a request', function () {
     $single = $this->customer($this->a, ['kode_outlet' => 'ADM-3', 'alamat_outlet' => 'Jl. Tetap', 'limit' => 1000]);
     $this->customer($this->a, ['kode_outlet' => 'TAKEN-9'])->delete();
     $this->actingAs($this->adminA);
@@ -141,9 +141,11 @@ test('the edit form saves the code and MAINTAIN status only; physical data and l
 
     Livewire::test(EditOutlet::class, ['record' => $single->id])
         ->assertFormFieldIsDisabled('alamat_outlet')
-        ->assertFormFieldIsDisabled('limit')
         ->assertFormFieldIsDisabled('cluster_id')
-        ->fillForm(['kode_outlet' => 'ADM-3B', 'status_outlet' => 'UNPRODUCTIVE', 'alamat_outlet' => 'Jl. Baru', 'limit' => 9999])
+        ->fillForm(['kode_outlet' => 'ADM-3B', 'status_outlet' => 'UNPRODUCTIVE', 'alamat_outlet' => 'Jl. Baru', 'limit' => 9999, 'radius' => 0])
+        ->call('save')
+        ->assertHasFormErrors(['radius'])
+        ->fillForm(['radius' => 250])
         ->call('save')
         ->assertHasNoFormErrors();
 
@@ -152,8 +154,41 @@ test('the edit form saves the code and MAINTAIN status only; physical data and l
     expect($single->kode_outlet)->toBe('ADM-3B')
         ->and($single->status_outlet)->toBe('UNPRODUCTIVE')
         ->and($single->alamat_outlet)->toBe('Jl. Tetap')
-        ->and((int) $single->limit)->toBe(1000)
-        ->and($single->changeArchives()->where('action', OutletChangeArchive::ACTION_UPDATE)->exists())->toBeTrue();
+        ->and($single->limit)->toBe(9999)
+        ->and($this->primaryPoint($single)->radius)->toBe(250)
+        ->and($single->changeArchives()->where('action', OutletChangeArchive::ACTION_UPDATE)->count())->toBe(2);
+});
+
+test('the edit form shows 100 meter for an outlet without a usable radius', function () {
+    $single = $this->customer($this->a, ['kode_outlet' => 'ADM-4', 'limit' => 0, 'radius' => 0]);
+    $this->actingAs($this->adminA);
+
+    Livewire::test(EditOutlet::class, ['record' => $single->id])
+        ->assertSchemaStateSet(['radius' => 100])
+        ->call('save')
+        ->assertHasNoFormErrors();
+
+    expect(DB::table('outlet_details')->where('outlet_id', $single->id)->value('radius'))->toBe(100);
+});
+
+test('with several points the radius is set per point, by an admin who covers them all', function () {
+    $this->actingAs($this->adminAll);
+    Livewire::test(EditOutlet::class, ['record' => $this->outlet->id])->assertFormFieldIsHidden('radius');
+
+    $points = fn () => Livewire::test(DetailsRelationManager::class, ['ownerRecord' => $this->outlet, 'pageClass' => EditOutlet::class])->loadTable();
+    $points()
+        ->callTableAction('radius', $this->pointB, data: ['radius' => 0])
+        ->assertHasTableActionErrors(['radius']);
+    $points()
+        ->callTableAction('radius', $this->pointB, data: ['radius' => 400])
+        ->assertHasNoTableActionErrors();
+
+    expect($this->pointB->fresh()->radius)->toBe(400)
+        ->and($this->pointA->fresh()->radius)->toBe(100)
+        ->and(OutletChangeArchive::query()->where('outlet_detail_id', $this->pointB->id)->sole()->actor_user_id)->toBe($this->adminAll->id);
+
+    $this->actingAs($this->adminA);
+    $points()->assertTableActionHidden('radius', $this->pointA);
 });
 
 test('an admin-entered master needs a free code and an organization the admin covers', function () {
@@ -199,7 +234,7 @@ test('the legacy review filter shows scoped branches and explains each conflict 
         'legacy_kode_outlet' => $branch->kode_outlet,
         'base_code' => 'ADM-1',
         'status' => 'CONFLICT',
-        'reason' => 'OWNER_CONFLICT,LIMIT_CONFLICT,PLAN_WEEK,PLANNED_WEEK',
+        'reason' => 'OPEN_REQUEST,LIMIT_CONFLICT,PLAN_KEY,PLAN_WEEK',
     ]);
 
     Livewire::test(ListOutlets::class)
@@ -210,6 +245,6 @@ test('the legacy review filter shows scoped branches and explains each conflict 
 
     Livewire::test(ViewOutlet::class, ['record' => $branch->id])
         ->assertSee('Cabang belum digabung')
-        ->assertSee('Nama pemilik berbeda · Limit berbeda · Jadwal atau kunjungan terencana bentrok')
-        ->assertDontSee('OWNER_CONFLICT');
+        ->assertSee('Masih ada pengajuan terbuka · Limit berbeda · Rencana cabang sudah terealisasi, rencana induk belum')
+        ->assertDontSee('OPEN_REQUEST');
 });

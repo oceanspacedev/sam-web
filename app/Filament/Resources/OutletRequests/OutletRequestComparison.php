@@ -22,13 +22,10 @@ class OutletRequestComparison
         'alamat_outlet' => 'Alamat',
         'distric' => 'Distrik',
         'latlong' => 'Koordinat',
-        'radius' => 'Radius (m)',
         'region_id' => 'Region',
         'cluster_id' => 'Cluster',
         'kode_outlet' => 'Kode outlet',
         'limit' => 'Limit',
-        'limit_mode' => 'Mode limit',
-        'detail_limits' => 'Limit per titik',
         'closure_type' => 'Jenis penutupan',
         'reopen_on' => 'Rencana buka',
         'detail_ids' => 'Titik yang dibuka',
@@ -106,7 +103,6 @@ class OutletRequestComparison
             'limit' => number_format((float) $value, 0, ',', '.'),
             'closure_type' => $value === 'PERMANENT' ? 'Permanen' : 'Sementara',
             'detail_ids' => collect($value)->map(fn ($id) => $points[$id]['name'] ?? 'Titik #'.$id)->implode(', '),
-            'detail_limits' => collect($value)->map(fn ($limit, $id) => ($points[$id]['name'] ?? 'Titik #'.$id).': '.number_format((float) $limit, 0, ',', '.'))->implode('; '),
             default => is_array($value) ? json_encode($value, JSON_UNESCAPED_UNICODE) : (string) $value,
         };
     }

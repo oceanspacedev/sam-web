@@ -2,7 +2,6 @@
 
 namespace App\Services\OutletRequests;
 
-use App\Enums\LimitMode;
 use App\Enums\OperationalStatus;
 use App\Enums\OutletRequestStatus;
 use App\Enums\OutletRequestType;
@@ -67,7 +66,7 @@ class OutletRequestProposal
      */
     public function normalize(OutletRequestType $type, Outlet $outlet, ?OutletDetail $detail, array $payload, array $media, bool $draft): array
     {
-        $rules = $this->rules($type, $outlet, $draft);
+        $rules = $this->rules($type, $draft);
         $validated = Validator::make($payload, $rules, $this->messages())->validate();
         $proposal = Arr::only($validated, array_keys($rules));
 
@@ -98,14 +97,6 @@ class OutletRequestProposal
 
             if ($foreign !== []) {
                 throw ValidationException::withMessages(['payload.detail_ids' => 'Titik yang dipilih bukan milik outlet ini.']);
-            }
-        }
-
-        if ($type === OutletRequestType::UpdateLimit && isset($proposal['detail_limits'])) {
-            $foreign = array_diff(array_map('intval', array_keys($proposal['detail_limits'])), $outlet->details->pluck('id')->all());
-
-            if ($foreign !== []) {
-                throw ValidationException::withMessages(['payload.detail_limits' => 'Limit hanya untuk titik milik outlet ini.']);
             }
         }
 
@@ -164,10 +155,6 @@ class OutletRequestProposal
     public function repeats(OutletRequest $undecided, array $proposal): bool
     {
         $type = $undecided->type;
-
-        if ($type === OutletRequestType::UpdateLimit) {
-            return $undecided->payload == $proposal;
-        }
 
         if (! $type->carriesDetailData() && $type !== OutletRequestType::UpdateProfile) {
             return true;
@@ -233,7 +220,7 @@ class OutletRequestProposal
                 ],
                 default => null,
             },
-            OutletRequestType::UpdateProfile, OutletRequestType::UpdateLimit => $master === OperationalStatus::Closed
+            OutletRequestType::UpdateProfile => $master === OperationalStatus::Closed
                 ? ['outlet_closed', 'Outlet sudah tutup permanen.'] : null,
         };
 
@@ -291,16 +278,14 @@ class OutletRequestProposal
     }
 
     /** @return array<string, list<mixed>> */
-    private function rules(OutletRequestType $type, Outlet $outlet, bool $draft): array
+    private function rules(OutletRequestType $type, bool $draft): array
     {
         $required = $draft ? 'nullable' : 'required';
-        $perDetail = $outlet->limit_mode === LimitMode::PerDetail;
         $point = [
             'name' => ['sometimes', 'string', 'max:255'],
             'alamat_outlet' => ['sometimes', 'string', 'max:2000'],
             'distric' => ['sometimes', 'string', 'max:255'],
             'latlong' => ['sometimes', 'string', self::LATLONG],
-            'radius' => ['sometimes', 'nullable', 'integer', 'min:10', 'max:5000'],
             'region_id' => ['required_with:cluster_id', 'integer', 'exists:regions,id'],
             'cluster_id' => ['required_with:region_id', 'integer', 'exists:clusters,id'],
         ];
@@ -319,7 +304,6 @@ class OutletRequestProposal
                 'latlong' => [$required, 'string', self::LATLONG],
                 'region_id' => [$required, 'integer', 'exists:regions,id'],
                 'cluster_id' => [$required, 'integer', 'exists:clusters,id'],
-                'limit' => [$perDetail && ! $draft ? 'required' : 'nullable', 'integer', 'min:0'],
             ],
             OutletRequestType::MoveDetail => [
                 ...$point,
@@ -338,12 +322,6 @@ class OutletRequestProposal
                 'nama_outlet' => ['sometimes', 'string', 'max:255'],
                 'nama_pemilik_outlet' => ['sometimes', 'nullable', 'string', 'max:255'],
                 'nomer_tlp_outlet' => ['sometimes', 'nullable', 'string', 'max:50'],
-            ],
-            OutletRequestType::UpdateLimit => [
-                'limit_mode' => [$required, 'string', 'in:SHARED,PER_DETAIL'],
-                'limit' => [$draft ? 'nullable' : 'required_if:limit_mode,SHARED', 'nullable', 'integer', 'min:0'],
-                'detail_limits' => [$draft ? 'nullable' : 'required_if:limit_mode,PER_DETAIL', 'nullable', 'array'],
-                'detail_limits.*' => ['integer', 'min:0'],
             ],
         };
     }

@@ -32,8 +32,8 @@ class FilamentMorphVisitableSearch
         $like = '%'.addcslashes($keyword, '%_\\').'%';
 
         $userIds = self::matchingUserIds($like);
-        $outletIds = self::matchingTargetIds(Outlet::query(), $like);
-        $registerIds = self::matchingTargetIds(Register::query(), $like);
+        $outletIds = Outlet::query()->withTrashed()->matching($keyword)->pluck('id');
+        $registerIds = self::matchingRegisterIds($like);
 
         if ($userIds->isEmpty() && $outletIds->isEmpty() && $registerIds->isEmpty()) {
             $query->whereRaw('1 = 0');
@@ -82,12 +82,11 @@ class FilamentMorphVisitableSearch
     }
 
     /**
-     * @param  Builder<\App\Models\Outlet|\App\Models\Register>  $query
      * @return Collection<int, int>
      */
-    protected static function matchingTargetIds(Builder $query, string $like): Collection
+    protected static function matchingRegisterIds(string $like): Collection
     {
-        return $query
+        return Register::query()
             ->withTrashed()
             ->where(function (Builder $query) use ($like): void {
                 $query

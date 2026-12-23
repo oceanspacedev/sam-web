@@ -11,7 +11,6 @@ return new class extends Migration
     {
         Schema::table('outlets', function (Blueprint $table) {
             $table->string('operational_status', 24)->default('ACTIVE')->after('status_outlet')->index();
-            $table->string('limit_mode', 16)->default('SHARED')->after('limit');
             $table->unsignedInteger('version')->default(1);
             $table->string('code_key')->nullable()->after('kode_outlet');
             $table->string('legacy_review', 32)->nullable()->index();
@@ -38,7 +37,6 @@ return new class extends Migration
             $table->string('poto_kiri')->nullable();
             $table->string('poto_kanan')->nullable();
             $table->string('video')->nullable();
-            $table->bigInteger('limit')->nullable();
             $table->text('status_reason')->nullable();
             $table->date('reopen_on')->nullable();
             $table->timestamp('status_changed_at')->nullable();
@@ -61,10 +59,11 @@ return new class extends Migration
             $table->timestamp('review_flagged_at')->nullable();
         });
 
-        Schema::table('visits', function (Blueprint $table) {
+        // The column is new and empty. With the check off, MySQL adds the key without copying visits.
+        Schema::withoutForeignKeyConstraints(fn () => Schema::table('visits', function (Blueprint $table) {
             $table->foreignId('outlet_detail_id')->nullable()->constrained('outlet_details')->nullOnDelete();
             $table->json('outlet_detail_snapshot')->nullable();
-        });
+        }));
 
         Schema::create('approval_workflows', function (Blueprint $table) {
             $table->id();
@@ -177,11 +176,12 @@ return new class extends Migration
         });
 
         $this->backfillDetails();
-        $this->backfillCodeKeys();
 
+        // Before the backfill, which looks every code up in this index.
         Schema::table('outlets', function (Blueprint $table) {
             $table->unique(['divisi_id', 'code_key'], 'outlets_divisi_code_key_unique');
         });
+        $this->backfillCodeKeys();
     }
 
     public function down(): void
@@ -222,7 +222,6 @@ return new class extends Migration
             $table->dropIndex(['legacy_review']);
             $table->dropColumn([
                 'operational_status',
-                'limit_mode',
                 'version',
                 'code_key',
                 'legacy_review',
@@ -258,7 +257,6 @@ return new class extends Migration
                     'poto_kiri' => $outlet->poto_kiri,
                     'poto_kanan' => $outlet->poto_kanan,
                     'video' => $outlet->video,
-                    'limit' => null,
                     'source_register_id' => $outlet->register_id,
                     'version' => 1,
                     'created_at' => $outlet->created_at,
@@ -274,7 +272,7 @@ return new class extends Migration
         DB::table('outlets')
             ->whereNull('code_key')
             ->orderBy('id')
-            ->chunkById(1000, function ($outlets) use (&$taken): void {
+            ->chunkById(1000, fn ($outlets) => DB::transaction(function () use ($outlets, &$taken): void {
                 foreach ($outlets as $outlet) {
                     $key = mb_strtoupper(trim((string) $outlet->kode_outlet));
                     $groupKey = $outlet->divisi_id.'|'.$key;
@@ -292,7 +290,7 @@ return new class extends Migration
                         'legacy_review' => $isBranch ? 'BRANCH_CODE' : null,
                     ]);
                 }
-            });
+            }));
     }
 
     private function codeIsTaken(int $divisiId, string $key): bool

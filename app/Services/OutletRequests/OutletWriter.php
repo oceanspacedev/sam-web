@@ -65,6 +65,18 @@ class OutletWriter
         return $this->archive($outlet, $detail, $before, $detail->archiveSnapshot(), $actor, $request, $action, $meta);
     }
 
+    /** The radius is set by an admin in SAM Web, never by a request. */
+    public function setRadius(OutletDetail $detail, int $radius, User $admin): ?OutletChangeArchive
+    {
+        return $this->updateDetail(
+            $detail,
+            ['radius' => $radius],
+            $admin,
+            action: OutletChangeArchive::ACTION_UPDATE,
+            meta: ['path' => 'admin'],
+        );
+    }
+
     /** @param  array<string, mixed>  $attributes */
     public function updateMaster(
         Outlet $outlet,

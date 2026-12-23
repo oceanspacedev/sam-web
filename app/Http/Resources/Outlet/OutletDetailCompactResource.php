@@ -27,7 +27,7 @@ class OutletDetailCompactResource extends JsonResource
             'distric' => $this->distric,
             'latlong' => $this->latlong,
             'proposed_locations' => VisitPlace::proposedFor($this->resource, $request->user()),
-            'radius' => $this->effectiveRadius(),
+            'radius' => $this->radius,
             'region_id' => $this->region_id,
             'cluster_id' => $this->cluster_id,
         ];

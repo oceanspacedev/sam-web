@@ -2,7 +2,6 @@
 
 namespace App\Models;
 
-use App\Enums\LimitMode;
 use App\Enums\OperationalStatus;
 use App\Services\RegisterAttributeService;
 use App\Support\OrganizationalEffectiveGrants;
@@ -33,7 +32,6 @@ class Outlet extends Model
 
     protected $attributes = [
         'operational_status' => 'ACTIVE',
-        'limit_mode' => 'SHARED',
         'version' => 1,
     ];
 
@@ -44,15 +42,15 @@ class Outlet extends Model
         'limit' => 'integer',
         'radius' => 'integer',
         'operational_status' => OperationalStatus::class,
-        'limit_mode' => LimitMode::class,
         'version' => 'integer',
         'reopen_on' => 'date',
         'status_changed_at' => 'datetime',
     ];
 
+    /** What a request shows or writes. A change sends the approver back to look again. */
     public const VERSIONED_FIELDS = [
         'kode_outlet', 'nama_outlet', 'nama_pemilik_outlet', 'nomer_tlp_outlet', 'badanusaha_id', 'divisi_id',
-        'limit', 'limit_mode', 'operational_status',
+        'operational_status',
     ];
 
     /** legacy_review of a BASE-CBn master archived as a point of BASE; its code is provenance only. */
@@ -282,6 +280,17 @@ class Outlet extends Model
         return $query->whereNull('deleted_at');
     }
 
+    /** By code, by name, or by the name of one of its points: a branch goes by its own name. */
+    public function scopeMatching(Builder $query, string $search): Builder
+    {
+        $like = '%'.addcslashes($search, '%_\\').'%';
+
+        return $query->where(fn (Builder $q) => $q
+            ->where('outlets.kode_outlet', 'like', $like)
+            ->orWhere('outlets.nama_outlet', 'like', $like)
+            ->orWhereIn('outlets.id', OutletDetail::query()->where('name', 'like', $like)->select('outlet_id')));
+    }
+
     public function scopeFilter(Builder $query, ?string $search): Builder
     {
         if (empty($search)) {
@@ -289,8 +298,7 @@ class Outlet extends Model
         }
 
         return $query->where(function (Builder $q) use ($search) {
-            $q->where('kode_outlet', 'like', "%{$search}%")
-                ->orWhere('nama_outlet', 'like', "%{$search}%")
+            $q->matching($search)
                 ->orWhere('alamat_outlet', 'like', "%{$search}%")
                 ->orWhere('nama_pemilik_outlet', 'like', "%{$search}%");
         });

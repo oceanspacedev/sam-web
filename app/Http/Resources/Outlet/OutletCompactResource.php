@@ -34,7 +34,6 @@ class OutletCompactResource extends JsonResource
             'nama_outlet' => $this->nama_outlet,
             'status_outlet' => $this->status_outlet,
             'operational_status' => $this->operational_status?->value,
-            'limit_mode' => $this->limit_mode?->value,
             'latlong' => $point?->latlong,
             'radius' => $point?->radius,
             'badanusaha' => $this->whenLoaded('badanusaha', fn () => OrganizationalName::resource($this->badanusaha)),

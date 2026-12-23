@@ -316,7 +316,101 @@ test('a plan already absorbed by a NOO conversion does not occupy another active
         ->and(DB::table('plan_visits')->find($old)->merged_into_plan_id)->toBe($active);
 });
 
+test('the code makes a branch, also when its owner, phone and KTP differ from the master, and both keep their own', function () {
+    $unit = $this->orgUnit('BMO');
+    $sales = User::factory()->create();
+    $create = fn (string $code, string $owner, string $phone, string $ktp): Outlet => $this->customer($unit, [
+        'kode_outlet' => $code,
+        'nama_pemilik_outlet' => $owner,
+        'nomer_tlp_outlet' => $phone,
+        'register_id' => branchMergeRegister($unit, $sales->id, ['nama_pemilik_outlet' => $owner, 'ktp_outlet' => $ktp]),
+    ]);
+    $base = $create('OW100', 'Pak Budi', '081234567890', '3201000000000001');
+    $legacy = $create('OW100-CB1', 'Bu Sari', '089900001111', '3201000000000002');
+    $owner = fn (Outlet $outlet): array => Outlet::withTrashed()->findOrFail($outlet->id)->only(['nama_pemilik_outlet', 'nomer_tlp_outlet', 'register_id']);
+    $before = [$owner($base), $owner($legacy)];
+
+    branchMergeMigration()->up();
+
+    expect(branchMergeRow($legacy->id)->status)->toBe('MERGED')
+        ->and([$owner($base), $owner($legacy)])->toBe($before);
+});
+
+test('a limit of 0 or 1 is no limit, so the master keeps its own', function () {
+    $unit = $this->orgUnit('BML');
+    $base = $this->customer($unit, ['kode_outlet' => 'LM100', 'limit' => 0]);
+    $legacy = $this->customer($unit, ['kode_outlet' => 'LM100-CB1', 'limit' => 1]);
+    $credit = $this->customer($unit, ['kode_outlet' => 'LM100-CB2', 'limit' => 5000000]);
+
+    branchMergeMigration()->up();
+
+    expect(branchMergeRow($legacy->id)->status)->toBe('MERGED')
+        ->and(branchMergeRow($credit->id)->reason)->toBe('LIMIT_CONFLICT')
+        ->and($base->fresh()->limit)->toBe(0);
+});
+
+test('plans and planned visits of finished weeks all follow the master, and a plan with the same date is absorbed', function () {
+    $this->travelTo('2026-12-22 09:00:00');
+    $unit = $this->orgUnit('BMP');
+    $sales = User::factory()->create();
+    $base = $this->customer($unit, ['kode_outlet' => 'PL100']);
+    $legacy = $this->customer($unit, ['kode_outlet' => 'PL100-CB1']);
+    $baseVisit = branchMergeVisit($base->id, $sales->id, ['tipe_visit' => 'PLANNED', 'tanggal_visit' => '2026-07-06 09:00:00']);
+    $legacyVisit = branchMergeVisit($legacy->id, $sales->id, ['tipe_visit' => 'PLANNED', 'tanggal_visit' => '2026-07-08 09:00:00']);
+    branchMergePlan($base->id, $sales->id, '2026-07-06', ['schedule_scope' => 'weekly', 'realized_at' => '2026-07-06 09:00:00', 'realized_visit_id' => $baseVisit]);
+    $sameWeek = branchMergePlan($legacy->id, $sales->id, '2026-07-08', ['realized_at' => '2026-07-08 09:00:00', 'realized_visit_id' => $legacyVisit]);
+    $twin = branchMergePlan($base->id, $sales->id, '2026-06-07');
+    $sameDate = branchMergePlan($legacy->id, $sales->id, '2026-06-07');
+    $before = branchMergeState();
+
+    branchMergeMigration()->up();
+
+    $plans = DB::table('plan_visits')->get()->keyBy('id');
+    expect(branchMergeRow($legacy->id)->status)->toBe('MERGED')
+        ->and((int) $plans[$sameWeek]->visitable_id)->toBe($base->id)
+        ->and($plans[$sameWeek]->merged_at)->toBeNull()
+        ->and((int) DB::table('visits')->where('id', $legacyVisit)->value('visitable_id'))->toBe($base->id)
+        ->and((int) $plans[$sameDate]->visitable_id)->toBe($legacy->id)
+        ->and((int) $plans[$sameDate]->merged_into_plan_id)->toBe($twin)
+        ->and($plans[$sameDate]->review_reason)->toContain('PL100-CB1 digabung ke PL100');
+
+    branchMergeMigration()->down();
+    expect(branchMergeState())->toBe($before);
+});
+
+test('this week an outlet keeps one plan, the one of the master', function () {
+    $this->travelTo('2026-11-10 09:00:00');
+    $unit = $this->orgUnit('BMW');
+    $sales = User::factory()->create();
+    $base = $this->customer($unit, ['kode_outlet' => 'WK100']);
+    $legacy = $this->customer($unit, ['kode_outlet' => 'WK100-CB1']);
+    $weekly = branchMergePlan($base->id, $sales->id, '2026-11-09', ['schedule_scope' => 'weekly', 'period_end' => '2026-11-15']);
+    $daily = branchMergePlan($legacy->id, $sales->id, '2026-11-12');
+    $nextWeek = branchMergePlan($legacy->id, $sales->id, '2026-11-17');
+
+    branchMergeMigration()->up();
+
+    expect((int) DB::table('plan_visits')->where('id', $daily)->value('merged_into_plan_id'))->toBe($weekly)
+        ->and(DB::table('plan_visits')->where('visitable_id', $base->id)->orderBy('id')->pluck('id')->all())->toBe([$weekly, $nextWeek]);
+});
+
+test('a branch goes to the outlet in use when a deleted one holds the same base code', function () {
+    $unit = $this->orgUnit('BMD');
+    $deleted = $this->customer($unit, ['kode_outlet' => 'DL100']);
+    $deleted->delete();
+    $inUse = $this->customer($unit, ['kode_outlet' => 'TMP-DL100']);
+    DB::table('outlets')->where('id', $inUse->id)->update(['kode_outlet' => 'DL100', 'code_key' => null, 'legacy_review' => 'DUPLICATE_CODE']);
+    $legacy = $this->customer($unit, ['kode_outlet' => 'DL100-CB1']);
+
+    branchMergeMigration()->up();
+
+    expect((int) branchMergeRow($legacy->id)->master_outlet_id)->toBe($inUse->id)
+        ->and($inUse->details()->count())->toBe(2)
+        ->and($deleted->details()->count())->toBe(1);
+});
+
 test('a branch that is not clearly safe is flagged with its reasons and left untouched', function () {
+    $this->travelTo('2026-11-10 09:00:00');
     $sales = User::factory()->create();
     $cases = [
         'deleted branch' => ['BRANCH_DELETED', fn (array $u, Outlet $base, Outlet $branch) => $branch->delete()],
@@ -324,42 +418,29 @@ test('a branch that is not clearly safe is flagged with its reasons and left unt
         'two points on the branch' => ['BRANCH_POINTS', fn (array $u, Outlet $base, Outlet $branch) => $this->point($branch, $u)],
         'branch code held twice' => ['AMBIGUOUS_CODE', fn (array $u, Outlet $base, Outlet $branch) => DB::table('outlets')->where('id', $this->customer($u, ['kode_outlet' => 'TMP'.uniqid()])->id)
             ->update(['kode_outlet' => strtolower(' '.$branch->kode_outlet), 'code_key' => null, 'legacy_review' => 'DUPLICATE_CODE'])],
-        'base code held twice' => ['AMBIGUOUS_PARENT', fn (array $u, Outlet $base, Outlet $branch) => DB::table('outlets')->where('id', $this->customer($u, ['kode_outlet' => 'TMP'.uniqid()])->id)
-            ->update(['kode_outlet' => $base->kode_outlet.' ', 'code_key' => null, 'legacy_review' => 'DUPLICATE_CODE', 'deleted_at' => now()])],
+        'base code held by two outlets in use' => ['AMBIGUOUS_PARENT', fn (array $u, Outlet $base, Outlet $branch) => DB::table('outlets')->where('id', $this->customer($u, ['kode_outlet' => 'TMP'.uniqid()])->id)
+            ->update(['kode_outlet' => $base->kode_outlet.' ', 'code_key' => null, 'legacy_review' => 'DUPLICATE_CODE'])],
         'base only in another divisi' => ['NO_PARENT', fn (array $u, Outlet $base, Outlet $branch) => DB::table('outlets')->where('id', $base->id)
             ->update(['divisi_id' => $this->orgUnit('X'.uniqid(), $u['bu'])['div']->id])],
         'base in another badan usaha' => ['PARENT_SCOPE', fn (array $u, Outlet $base, Outlet $branch) => DB::table('outlets')->where('id', $base->id)
             ->update(['badanusaha_id' => $this->orgUnit('Y'.uniqid())['bu']->id])],
         'deleted base' => ['PARENT_DELETED', fn (array $u, Outlet $base, Outlet $branch) => $base->delete()],
         'closed base' => ['PARENT_CLOSED', fn (array $u, Outlet $base, Outlet $branch) => DB::table('outlets')->where('id', $base->id)->update(['operational_status' => 'TEMPORARILY_CLOSED'])],
-        'different owner' => ['OWNER_CONFLICT', function (array $u, Outlet $base, Outlet $branch) {
-            DB::table('outlets')->where('id', $base->id)->update(['nama_pemilik_outlet' => 'Pak Budi']);
-            DB::table('outlets')->where('id', $branch->id)->update(['nama_pemilik_outlet' => 'Bu Sari']);
-        }],
         'register shared with an unrelated master' => ['REGISTER_CONFLICT', function (array $u, Outlet $base, Outlet $branch) use ($sales) {
             $other = $this->customer($u, ['kode_outlet' => 'SHARED-REGISTER']);
             DB::table('outlets')->whereIn('id', [$branch->id, $other->id])->update(['register_id' => branchMergeRegister($u, $sales->id)]);
-        }],
-        'different registered KTP' => ['KTP_CONFLICT', function (array $u, Outlet $base, Outlet $branch) use ($sales) {
-            DB::table('outlets')->where('id', $base->id)->update(['register_id' => branchMergeRegister($u, $sales->id, ['ktp_outlet' => '3201 0000 0000 0001'])]);
-            DB::table('outlets')->where('id', $branch->id)->update(['register_id' => branchMergeRegister($u, $sales->id, ['ktp_outlet' => '3201000000000002'])]);
         }],
         'different shared limits' => ['LIMIT_CONFLICT', function (array $u, Outlet $base, Outlet $branch) {
             DB::table('outlets')->where('id', $base->id)->update(['limit' => 1000000]);
             DB::table('outlets')->where('id', $branch->id)->update(['limit' => 2000000]);
         }],
-        'per-point limits' => ['LIMIT_PER_DETAIL', fn (array $u, Outlet $base, Outlet $branch) => DB::table('outlets')->where('id', $base->id)->update(['limit_mode' => 'PER_DETAIL'])],
-        'plan key held by a deleted plan' => ['PLAN_KEY', function (array $u, Outlet $base, Outlet $branch) use ($sales) {
+        'plan date held by a deleted plan' => ['PLAN_KEY', function (array $u, Outlet $base, Outlet $branch) use ($sales) {
             branchMergePlan($base->id, $sales->id, '2026-11-10', ['deleted_at' => now()]);
-            branchMergePlan($branch->id, $sales->id, '2026-11-10', ['deleted_at' => now()]);
+            branchMergePlan($branch->id, $sales->id, '2026-11-10');
         }],
-        'daily and weekly plans in one week' => ['PLAN_WEEK', function (array $u, Outlet $base, Outlet $branch) use ($sales) {
+        'only the branch plan of this week is realized' => ['PLAN_WEEK', function (array $u, Outlet $base, Outlet $branch) use ($sales) {
             branchMergePlan($base->id, $sales->id, '2026-11-12');
-            branchMergePlan($branch->id, $sales->id, '2026-11-09', ['schedule_scope' => 'weekly', 'period_end' => '2026-11-15']);
-        }],
-        'PLANNED visits in one week' => ['PLANNED_WEEK', function (array $u, Outlet $base, Outlet $branch) use ($sales) {
-            branchMergeVisit($base->id, $sales->id, ['tipe_visit' => 'PLANNED', 'tanggal_visit' => '2026-11-09 09:00:00']);
-            branchMergeVisit($branch->id, $sales->id, ['tipe_visit' => 'PLANNED', 'tanggal_visit' => '2026-11-13 09:00:00']);
+            branchMergePlan($branch->id, $sales->id, '2026-11-09', ['schedule_scope' => 'weekly', 'period_end' => '2026-11-15', 'realized_at' => now()]);
         }],
         'open request on the master' => ['OPEN_REQUEST', fn (array $u, Outlet $base, Outlet $branch) => OutletRequest::query()->create([
             'type' => 'CLOSE_OUTLET', 'status' => 'PENDING', 'requested_by_id' => $sales->id, 'client_request_id' => (string) str()->uuid(),
@@ -466,7 +547,7 @@ test('a new master cannot take a -CBn code; the refusal points to Tambah Titik o
     $request = OutletRequest::query()->where('register_id', $register->id)->sole();
 
     $this->actingAs($ar, 'sanctum')
-        ->postJson("/api/outlet-requests/{$request->id}/decision", ['action' => 'APPROVE', 'kode_outlet' => 'GD100-CB4', 'limit' => 0])
+        ->patchJson("/api/registers/{$register->id}/confirm", ['status' => 'CONFIRMED', 'kode_outlet' => 'GD100-CB4', 'limit' => 0])
         ->assertStatus(422)
         ->assertJsonPath('data.reason', 'branch_code')
         ->assertJsonPath('data.existing_outlet_id', $base->id);

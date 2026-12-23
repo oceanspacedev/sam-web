@@ -36,7 +36,6 @@ class OutletChangeArchivePresenter
         'reset_count_yearly' => 'Jumlah Reset Tahunan',
         'name' => 'Nama Titik',
         'operational_status' => 'Status Operasional',
-        'limit_mode' => 'Mode Limit',
         'status_reason' => 'Alasan Status',
         'reopen_on' => 'Perkiraan Buka',
     ];

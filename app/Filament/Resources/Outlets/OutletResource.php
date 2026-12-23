@@ -2,7 +2,6 @@
 
 namespace App\Filament\Resources\Outlets;
 
-use App\Enums\LimitMode;
 use App\Enums\OperationalStatus;
 use App\Filament\Infolists\Components\StorageImageEntry;
 use App\Filament\Resources\Outlets\Pages\CreateOutlet;
@@ -65,7 +64,7 @@ class OutletResource extends Resource
         'DUPLICATE_CODE' => 'Kode ganda atau kosong',
     ];
 
-    private const REQUEST_NOTE = 'Data fisik, profil, organisasi, dan limit diubah melalui Pengajuan Outlet.';
+    private const REQUEST_NOTE = 'Data fisik, profil, dan organisasi diubah melalui Pengajuan Outlet.';
 
     public static function form(Schema $schema): Schema
     {
@@ -298,8 +297,7 @@ class OutletResource extends Resource
                                                 ->getOptionLabelUsing(fn ($value): ?string => OrganizationalHierarchyOptions::clusterLabel($value)),
                                         ]),
                                 ]),
-                            Section::make('Status & Limit Outlet')
-                                ->description(fn (string $operation): ?string => $operation === 'edit' ? self::REQUEST_NOTE : null)
+                            Section::make('Status, Limit & Radius')
                                 ->schema([
                                     Grid::make([
                                         'default' => 1,
@@ -314,22 +312,15 @@ class OutletResource extends Resource
                                             ])
                                             ->required(),
                                         TextInput::make('limit')
-                                            ->disabledOn('edit')
-                                            ->dehydrated(fn (string $operation): bool => $operation === 'create')
                                             ->required()
-                                            ->numeric()
+                                            ->integer()
+                                            ->minValue(0)
                                             ->label('Limit')
                                             ->default('0')
                                             ->placeholder('Masukkan limit outlet'),
-                                        TextInput::make('radius')
-                                            ->disabledOn('edit')
-                                            ->dehydrated(fn (string $operation): bool => $operation === 'create')
-                                            ->required()
-                                            ->numeric()
-                                            ->label('Radius')
-                                            ->default('100')
-                                            ->helperText('Default 100 meter untuk checkin sales visit')
-                                            ->placeholder('Masukkan radius outlet'),
+                                        self::radiusInput()
+                                            ->visible(fn (?Outlet $record): bool => $record === null || $record->details()->count() === 1)
+                                            ->formatStateUsing(fn (?Outlet $record, mixed $state): mixed => $record?->primaryDetail?->radius ?? $state),
                                     ]),
                                 ]),
                         ])
@@ -337,6 +328,18 @@ class OutletResource extends Resource
                     ])
                     ->columnSpanFull(),
             ]);
+    }
+
+    public static function radiusInput(): TextInput
+    {
+        return TextInput::make('radius')
+            ->label('Radius Check-in')
+            ->required()
+            ->integer()
+            ->minValue(1)
+            ->default(OutletDetail::DEFAULT_RADIUS)
+            ->suffix('meter')
+            ->helperText('Jarak terjauh sales dari toko saat check-in. Bawaan '.OutletDetail::DEFAULT_RADIUS.' meter.');
     }
 
     public static function infolist(Schema $schema): Schema
@@ -470,13 +473,9 @@ class OutletResource extends Resource
                                     TextEntry::make('limit')
                                         ->label('Limit')
                                         ->money('IDR'),
-                                    TextEntry::make('limit_mode')
-                                        ->label('Mode Limit')
-                                        ->formatStateUsing(fn (LimitMode $state): string => $state->label()),
                                     TextEntry::make('radius')
                                         ->label('Radius')
                                         ->state(self::pointState('radius'))
-                                        ->placeholder('Bawaan')
                                         ->suffix(' meter'),
                                 ]),
                             Section::make('Riwayat Reset')
@@ -514,11 +513,8 @@ class OutletResource extends Resource
 
         return collect(explode(',', (string) $reasons))
             ->map(fn (string $reason): string => match ($reason) {
-                'OWNER_CONFLICT' => 'Nama pemilik berbeda',
-                'KTP_CONFLICT' => 'Identitas pemilik berbeda',
                 'LIMIT_CONFLICT' => 'Limit berbeda',
-                'LIMIT_PER_DETAIL' => 'Limit diatur per gerai',
-                'PLAN_KEY', 'PLAN_WEEK', 'PLANNED_WEEK' => 'Jadwal atau kunjungan terencana bentrok',
+                'PLAN_KEY', 'PLAN_WEEK' => 'Rencana cabang sudah terealisasi, rencana induk belum',
                 'NO_PARENT' => 'Kode induk tidak ditemukan',
                 'AMBIGUOUS_PARENT' => 'Kode induk dimiliki beberapa outlet',
                 'AMBIGUOUS_CODE', 'NESTED_CODE' => 'Kode cabang tidak unik atau bertingkat',
@@ -574,7 +570,7 @@ class OutletResource extends Resource
                     ->sortable(),
                 TextColumn::make('nama_outlet')
                     ->label('Nama Outlet')
-                    ->searchable(),
+                    ->searchable(query: fn (Builder $query, string $search): Builder => $query->matching($search)),
                 TextColumn::make('nama_pemilik_outlet')
                     ->label('Nama Pemilik Outlet')
                     ->toggleable(isToggledHiddenByDefault: true),

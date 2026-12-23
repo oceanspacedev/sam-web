@@ -119,12 +119,6 @@ class OutletRequestActions
                 self::pointSelect()
                     ->required(fn (Get $get): bool => (bool) OutletRequestType::tryFrom((string) $get('type'))?->targetsDetail())
                     ->visible(fn (Get $get): bool => OutletRequestType::tryFrom((string) $get('type')) !== OutletRequestType::AddDetail),
-                TextInput::make('limit')
-                    ->label('Limit titik baru')
-                    ->numeric()
-                    ->minValue(0)
-                    ->helperText('Diisi bila master memakai limit per titik.')
-                    ->visible(fn (Get $get): bool => $get('type') === OutletRequestType::AddDetail->value),
                 Textarea::make('reason')->label('Alasan')->required(),
             ])
             ->action(fn (OutletRequest $record, array $data, Action $action) => self::run($action, function () use ($record, $data): void {
@@ -135,7 +129,6 @@ class OutletRequestActions
                     'outlet_id' => $data['outlet_id'],
                     'outlet_detail_id' => $data['outlet_detail_id'] ?? null,
                     'reason' => $data['reason'],
-                    'payload' => filled($data['limit'] ?? null) ? ['limit' => (int) $data['limit']] : [],
                 ]);
 
                 Notification::make()->title('Dialihkan ke '.OutletRequestType::from($data['type'])->label())
@@ -231,7 +224,7 @@ class OutletRequestActions
             ->getSearchResultsUsing(fn (string $search): array => Outlet::query()
                 ->visibleTo(Auth::user())
                 ->where('divisi_id', $record->divisi_id)
-                ->where(fn ($query) => $query->where('kode_outlet', 'like', "%{$search}%")->orWhere('nama_outlet', 'like', "%{$search}%"))
+                ->matching($search)
                 ->orderBy('kode_outlet')
                 ->limit(30)
                 ->get(['id', 'kode_outlet', 'nama_outlet', 'operational_status'])

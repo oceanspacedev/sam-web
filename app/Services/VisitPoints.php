@@ -47,8 +47,8 @@ class VisitPoints
 
     /**
      * The place a check-in binds to. With `outlet_detail_id` only that point is
-     * considered; without it (older apps) a point is used only when exactly one
-     * visitable point contains the GPS. Never a guess between several.
+     * considered. Older apps cannot name one, so they get the nearest visitable
+     * point whose radius holds the GPS.
      */
     public function forCheckin(User $user, Outlet $outlet, mixed $detailId, string $latlongIn): VisitPlace
     {
@@ -68,15 +68,8 @@ class VisitPoints
 
         $here = $points
             ->map(fn (OutletDetail $point): VisitPlace => $this->nearest(collect([$point]), $from, $user)[0])
-            ->filter(fn (VisitPlace $place): bool => $place->contains($from));
-
-        if ($here->count() > 1) {
-            throw $this->refusal(
-                'detail_ambiguous',
-                'Ada beberapa gerai outlet ini di lokasi Anda. Perbarui aplikasi lalu pilih gerai yang dikunjungi.',
-                ['details' => $here->map(fn (VisitPlace $place) => ['id' => $place->point->id, 'name' => $place->point->name])->values()->all()],
-            );
-        }
+            ->filter(fn (VisitPlace $place): bool => $place->contains($from))
+            ->sortBy(fn (VisitPlace $place): float => $place->distanceFrom($from) ?? INF);
 
         return $here->first() ?? throw $this->outOfRadius(...$this->nearest($points, $from, $user));
     }
@@ -135,11 +128,10 @@ class VisitPoints
 
         return $this->refusal(
             'out_of_radius',
-            sprintf('Anda berada %d m dari gerai %s, di luar radius %d m.', (int) round($distance), $point->name, $point->effectiveRadius()),
+            sprintf('Anda berada %d m dari gerai %s. Mendekatlah ke gerai untuk check-in.', (int) round($distance), $point->name),
             [
                 'outlet_detail_id' => $point->id,
                 'distance_m' => (int) round($distance),
-                'radius_m' => $point->effectiveRadius(),
             ],
         );
     }

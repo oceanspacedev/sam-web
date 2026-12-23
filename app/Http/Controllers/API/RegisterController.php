@@ -805,8 +805,7 @@ class RegisterController extends Controller
 
             $this->dispatchNotification(
                 'Register '.$register->nama_outlet.' sudah dikonfirmasi oleh '.
-                Auth::user()->nama_lengkap.PHP_EOL.
-                'Dengan limit : Rp '.number_format($request->limit, 0, ',', '.'),
+                Auth::user()->nama_lengkap,
                 $recipients
             );
 

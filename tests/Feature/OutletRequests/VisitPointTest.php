@@ -8,7 +8,10 @@ use App\Models\OutletDetail;
 use App\Models\PlanVisit;
 use App\Models\Visit;
 use App\Services\FileUploadService;
+use App\Support\FilamentMorphVisitableSearch;
+use App\Support\VisitTargetSelectOptions;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Tests\Concerns\BuildsOutletLifecycle;
 
@@ -135,7 +138,7 @@ test('check-in refuses a point outside the radius, closed, of another outlet, or
     checkIn($this, $this->sales, ['outlet_id' => $this->outlet->id, 'outlet_detail_id' => $this->branch->id, 'latlong_in' => '-6.2,106.8'])
         ->assertStatus(400)
         ->assertJsonPath('data.reason', 'out_of_radius')
-        ->assertJsonPath('data.radius_m', 50);
+        ->assertJsonPath('meta.message', fn (string $message): bool => str_contains($message, 'Mendekatlah') && ! str_contains($message, 'radius'));
 
     $other = $this->customer($this->jakarta, ['kode_outlet' => 'SJ002']);
     checkIn($this, $this->sales, ['outlet_id' => $this->outlet->id, 'outlet_detail_id' => $this->primaryPoint($other)->id, 'latlong_in' => '-6.2,106.8'])
@@ -155,21 +158,31 @@ test('check-in refuses a point outside the radius, closed, of another outlet, or
     expect(Visit::query()->count())->toBe(0);
 });
 
-test('an older app without a point checks in only when exactly one visitable point is in radius', function () {
+test('a point without a usable radius takes check-ins within 100 meters', function (?int $stored) {
+    DB::table('outlet_details')->where('id', $this->branch->id)->update(['radius' => $stored]);
+    $from = fn (string $latlong) => checkIn($this, $this->sales, ['outlet_id' => $this->outlet->id, 'outlet_detail_id' => $this->branch->id, 'latlong_in' => $latlong]);
+
+    $from('-6.901000,107.600000')->assertStatus(400)->assertJsonPath('data.reason', 'out_of_radius');
+    $from('-6.900800,107.600000')->assertOk()->assertJsonPath('data.outlet_detail_snapshot.radius', 100);
+})->with([null, 0, -2]);
+
+test('an older app without a point checks in at the nearest visitable point whose radius holds it', function () {
     checkIn($this, $this->sales, ['outlet_id' => $this->outlet->id, 'latlong_in' => '-7.5,110.0'])
         ->assertStatus(400)
         ->assertJsonPath('data.reason', 'out_of_radius');
 
-    $twin = $this->point($this->outlet, $this->bandung, ['latlong' => '-6.900100,107.600100']);
-    checkIn($this, $this->sales, ['outlet_id' => $this->outlet->id, 'latlong_in' => '-6.9,107.6'])
-        ->assertStatus(400)
-        ->assertJsonPath('data.reason', 'detail_ambiguous')
-        ->assertJsonCount(2, 'data.details');
+    $this->point($this->outlet, $this->bandung, ['latlong' => '-6.900000,107.600000', 'operational_status' => OperationalStatus::Closed]);
+    $first = $this->point($this->outlet, $this->bandung, ['latlong' => '-6.900100,107.600100']);
+    $this->point($this->outlet, $this->bandung, ['latlong' => '-6.900100,107.600100']);
 
-    $twin->update(['operational_status' => OperationalStatus::Closed]);
     checkIn($this, $this->sales, ['outlet_id' => $this->outlet->id, 'latlong_in' => '-6.9,107.6'])
         ->assertOk()
         ->assertJsonPath('data.outlet_detail_id', $this->branch->id);
+
+    $other = $this->scopedUser([$this->jakarta, $this->bandung], ['ViewAny:Outlet', 'View:Outlet']);
+    checkIn($this, $other, ['outlet_id' => $this->outlet->id, 'latlong_in' => '-6.9001,107.6001'])
+        ->assertOk()
+        ->assertJsonPath('data.outlet_detail_id', $first->id);
 });
 
 test('a closed outlet takes no check-in, and a visit started before a closure can still check out', function () {
@@ -216,6 +229,22 @@ test('visit targets list a master once, with its active accessible points and th
         ->getJson('/api/visit/targets?search=Sejahtera')
         ->assertOk()
         ->assertJsonCount(0, 'data');
+});
+
+test('an outlet is found by the name of its branch in SAM App, plan targets and SAM Web visit search', function () {
+    $this->branch->update(['name' => 'Megalab Cellular']);
+    $this->customer($this->jakarta, ['kode_outlet' => 'SJ002', 'nama_outlet' => 'Toko Lain']);
+    $visitId = checkIn($this, $this->sales, ['outlet_id' => $this->outlet->id, 'latlong_in' => '-6.9,107.6'])->assertOk()->json('data.id');
+
+    foreach (['/api/visit/targets?search=megalab', '/api/outlet?search=megalab'] as $url) {
+        expect(collect($this->getJson($url)->assertOk()->json('data'))->pluck('id')->all())->toBe([$this->outlet->id]);
+    }
+
+    $visits = Visit::query();
+    FilamentMorphVisitableSearch::apply($visits, 'megalab');
+
+    expect(array_keys(VisitTargetSelectOptions::searchOutlets('megalab', $this->sales)))->toBe([$this->outlet->id])
+        ->and($visits->pluck('id')->all())->toBe([$visitId]);
 });
 
 test('a sales who covers only the branch never sees the primary point in visit detail, lists or plans', function () {

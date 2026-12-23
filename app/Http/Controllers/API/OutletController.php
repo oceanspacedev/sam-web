@@ -87,7 +87,6 @@ class OutletController extends Controller
                 'nama_outlet',
                 'status_outlet',
                 'operational_status',
-                'limit_mode',
                 'latlong',
                 'radius',
                 'badanusaha_id',

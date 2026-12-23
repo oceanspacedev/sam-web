@@ -7,6 +7,7 @@ use App\Models\Register;
 use App\Models\SystemSetting;
 use App\Models\User;
 use App\Models\Visit;
+use App\Services\OutletRequests\OutletRequestEngine;
 use App\Support\PlanVisitReportPeriod;
 use App\Support\PlanVisitReportWeek;
 use App\Support\PlanVisitWeeklyReport;
@@ -83,7 +84,7 @@ test('only a NOO that made a new customer is a new outlet; a redirected NOO coun
         ->postJson("/api/outlet-requests/{$request->id}/decision", $decision)
         ->assertOk();
 
-    $decide($created, ['action' => 'APPROVE', 'kode_outlet' => 'NEW001', 'limit' => 500000]);
+    app(OutletRequestEngine::class)->setCommercialTerms($created, $this->ar, 'NEW001', 500000, approveIfNotFinal: true);
     $decide($created, ['action' => 'APPROVE'])->assertJsonPath('data.result.new_customer', true);
     $decide($redirected, ['action' => 'REDIRECT', 'reason' => 'Pemilik sama', 'outlet_id' => $existing->id, 'type' => 'ADD_DETAIL']);
     $decide($duplicate, ['action' => 'DUPLICATE', 'reason' => 'Gerai sama', 'outlet_id' => $existing->id, 'outlet_detail_id' => $this->primaryPoint($existing)->id]);

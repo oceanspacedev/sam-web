@@ -10,6 +10,7 @@ use App\Services\OutletRequests\OutletWriter;
 use Filament\Actions\DeleteAction;
 use Filament\Resources\Pages\EditRecord;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -26,11 +27,15 @@ class EditOutlet extends EditRecord
 
                 app(OutletWriter::class)->updateMaster(
                     $outlet,
-                    collect($data)->only(['kode_outlet', 'status_outlet'])->all(),
+                    Arr::only($data, ['kode_outlet', 'status_outlet', 'limit']),
                     Auth::user(),
                     action: OutletChangeArchive::ACTION_UPDATE,
                     meta: ['path' => 'admin'],
                 );
+
+                if (isset($data['radius'])) {
+                    app(OutletWriter::class)->setRadius($outlet->primaryDetail()->firstOrFail(), (int) $data['radius'], Auth::user());
+                }
             });
         } catch (OutletRequestRuleException $refusal) {
             throw ValidationException::withMessages(['data.kode_outlet' => $refusal->getMessage()]);

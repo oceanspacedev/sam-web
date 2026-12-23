@@ -44,7 +44,8 @@ class OutletRequestResource extends JsonResource
             'nama_outlet' => $seesTarget ? $this->subjectName() : $this->register?->nama_outlet,
             'kode_outlet' => $seesTarget ? $this->subjectCode() : null,
             'reason' => $this->reason,
-            'payload' => $this->payload ? [...$this->payload, ...$this->areaNames()] : (object) [],
+            // The credit limit AR sets on a NOO stays in SAM Web.
+            'payload' => $this->payload ? (object) [...Arr::except($this->payload, 'limit'), ...$this->areaNames()] : (object) [],
             'before' => $seesTarget ? $this->before : null,
             'evidence' => $this->evidence ?? [],
             'result' => $seesTarget ? $this->result : Arr::only($this->result ?? [], ['replacement_request_id', 'new_customer']),

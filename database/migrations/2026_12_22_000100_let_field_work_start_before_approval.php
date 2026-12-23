@@ -9,9 +9,10 @@ return new class extends Migration
 {
     public function up(): void
     {
-        Schema::table('visits', function (Blueprint $table) {
+        // The column is new and empty. With the check off, MySQL adds the key without copying visits.
+        Schema::withoutForeignKeyConstraints(fn () => Schema::table('visits', function (Blueprint $table) {
             $table->foreignId('outlet_request_id')->nullable()->constrained('outlet_requests')->nullOnDelete();
-        });
+        }));
 
         Schema::table('approval_request_steps', function (Blueprint $table) {
             $table->timestamp('pending_since')->nullable();

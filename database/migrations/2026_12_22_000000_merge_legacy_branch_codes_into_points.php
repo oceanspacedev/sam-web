@@ -18,6 +18,8 @@ return new class extends Migration
 
     private const POINT_TABLES = ['outlet_change_archives', 'outlet_observations', 'outlet_requests'];
 
+    private const ABSORBED_PLANS = 'absorbed_plans';
+
     private const OPEN_REQUEST_STATUSES = ['DRAFT', 'PENDING', 'REVISION'];
 
     public function up(): void
@@ -102,9 +104,8 @@ return new class extends Migration
         $branch = DB::table('outlets')->where('id', $branchId)->lockForUpdate()->first();
         $base = $this->parseBranch($branch->kode_outlet)[0];
         $parents = $this->outletsWithCode((int) $branch->divisi_id, $base);
-        $master = $parents->count() === 1
-            ? DB::table('outlets')->where('id', $parents->first()->id)->lockForUpdate()->first()
-            : null;
+        $parent = $this->parentAmong($parents);
+        $master = $parent ? DB::table('outlets')->where('id', $parent->id)->lockForUpdate()->first() : null;
         $points = DB::table('outlet_details')->where('outlet_id', $branch->id)->orderBy('id')->get();
         $reasons = $this->conflicts($branch, $base, $parents, $master, $points);
 
@@ -121,6 +122,22 @@ return new class extends Migration
         $this->merge($branch, $base, $master, $points->sole());
     }
 
+    /** The outlet in use holds the code. A deleted one with the same code is an earlier entry of it. */
+    private function parentAmong(Collection $parents): ?object
+    {
+        $inUse = $parents->whereNull('deleted_at');
+
+        return match (1) {
+            $inUse->count() => $inUse->first(),
+            $parents->count() => $parents->first(),
+            default => null,
+        };
+    }
+
+    /**
+     * The code alone says whose branch it is. The owner, phone and KTP of a
+     * branch are often those of whoever runs that store, so they block nothing.
+     */
     private function conflicts(object $branch, string $base, Collection $parents, ?object $master, Collection $points): array
     {
         $reasons = [];
@@ -182,19 +199,7 @@ return new class extends Migration
             $reasons[] = 'POINT_SCOPE';
         }
 
-        $group = $this->mergedGroup($master);
-
-        if ($this->clashes($group->map(fn (object $outlet) => $this->ownerName($outlet)), $this->ownerName($branch))) {
-            $reasons[] = 'OWNER_CONFLICT';
-        }
-
-        if ($this->clashes($group->map(fn (object $outlet) => $this->ktp($outlet)), $this->ktp($branch))) {
-            $reasons[] = 'KTP_CONFLICT';
-        }
-
-        if ($group->concat([$branch])->contains(fn (object $outlet): bool => $outlet->limit_mode !== 'SHARED')) {
-            $reasons[] = 'LIMIT_PER_DETAIL';
-        } elseif ($this->clashes($group->map(fn (object $outlet) => $this->limit($outlet)), $this->limit($branch))) {
+        if (! in_array($this->limit($branch), [null, $this->limit($master)], true)) {
             $reasons[] = 'LIMIT_CONFLICT';
         }
 
@@ -216,48 +221,50 @@ return new class extends Migration
 
     private function scheduleConflicts(int $branchId, int $masterId): array
     {
-        $reasons = [];
+        return $this->twinPlans($branchId, $masterId)
+            ->reject(fn (array $pair): bool => ! $this->isLive($pair['plan']) || $this->covers($pair['twin'], $pair['plan']))
+            ->pluck('reason')
+            ->unique()
+            ->values()
+            ->all();
+    }
+
+    /**
+     * Branch plans that cannot stand next to a plan of the master: the unique
+     * key of plan_visits is taken, or both wait in a week that is not over.
+     * Finished weeks may hold several plans of one outlet, as they always did.
+     *
+     * @return Collection<int, array{plan: object, twin: object, reason: string}>
+     */
+    private function twinPlans(int $branchId, int $masterId): Collection
+    {
         $branchPlans = $this->plans($branchId);
         $masterPlans = $this->plans($masterId, $branchPlans->pluck('user_id')->unique());
-
-        if ($this->sharePlanKey($branchPlans, $masterPlans)) {
-            $reasons[] = 'PLAN_KEY';
-        }
-
-        if ($this->shareActivePlanWeek($branchPlans, $masterPlans)) {
-            $reasons[] = 'PLAN_WEEK';
-        }
-
-        if ($this->sharePlannedVisitWeek($branchId, $masterId)) {
-            $reasons[] = 'PLANNED_WEEK';
-        }
-
-        return $reasons;
-    }
-
-    private function sharePlanKey(Collection $branch, Collection $master): bool
-    {
-        $key = fn (object $plan): string => $plan->user_id.'|'.$plan->schedule_scope.'|'.Carbon::parse($plan->period_start)->toDateString();
-        $taken = $master->whereNotNull('period_start')->map($key)->flip();
-
-        return $branch->whereNotNull('period_start')->contains(fn (object $plan): bool => $taken->has($key($plan)));
-    }
-
-    private function shareActivePlanWeek(Collection $branch, Collection $master): bool
-    {
+        $key = fn (object $plan): string => $plan->user_id.'|'.$plan->schedule_scope.'|'.($plan->period_start === null ? 'id'.$plan->id : Carbon::parse($plan->period_start)->toDateString());
         $week = fn (object $plan): string => $plan->user_id.'|'.$this->week($plan->period_start ?? $plan->tanggal_visit);
-        $taken = $master->whereNull('deleted_at')->whereNull('merged_at')->map($week)->flip();
+        $byKey = $masterPlans->keyBy($key);
+        $byWeek = $masterPlans->filter(fn (object $plan): bool => $this->isLive($plan) && $this->isOpenWeek($plan))->keyBy($week);
 
-        return $branch->whereNull('deleted_at')->whereNull('merged_at')->contains(fn (object $plan): bool => $taken->has($week($plan)));
+        return $branchPlans->map(fn (object $plan): ?array => match (true) {
+            $byKey->has($key($plan)) => ['plan' => $plan, 'twin' => $byKey[$key($plan)], 'reason' => 'PLAN_KEY'],
+            $this->isLive($plan) && $byWeek->has($week($plan)) => ['plan' => $plan, 'twin' => $byWeek[$week($plan)], 'reason' => 'PLAN_WEEK'],
+            default => null,
+        })->filter()->values();
     }
 
-    private function sharePlannedVisitWeek(int $branchId, int $masterId): bool
+    private function covers(object $twin, object $plan): bool
     {
-        $week = fn (object $visit): string => $visit->user_id.'|'.$this->week($visit->tanggal_visit);
-        $branch = $this->plannedVisits($branchId);
-        $taken = $this->plannedVisits($masterId, $branch->pluck('user_id')->unique())->map($week)->flip();
+        return $this->isLive($twin) && ($plan->realized_at === null || $twin->realized_at !== null);
+    }
 
-        return $branch->contains(fn (object $visit): bool => $taken->has($week($visit)));
+    private function isLive(object $plan): bool
+    {
+        return $plan->deleted_at === null && $plan->merged_at === null;
+    }
+
+    private function isOpenWeek(object $plan): bool
+    {
+        return $this->week($plan->period_start ?? $plan->tanggal_visit) >= $this->week(now()->toDateString());
     }
 
     private function merge(object $branch, string $base, object $master, object $point): void
@@ -274,13 +281,34 @@ return new class extends Migration
             'merged_at' => now(),
         ]);
 
+        $twins = $this->twinPlans((int) $branch->id, (int) $master->id);
+        $this->absorbPlans($mergeId, $branch, $master, $twins);
         $this->moveVisits($mergeId, $branch->id, $master->id, $point, $pointId);
-        $this->moveHistory($mergeId, $branch, $master->id, $pointId);
+        $this->moveHistory($mergeId, $branch, $master->id, $pointId, $twins->pluck('plan.id'));
 
         DB::table('outlets')->where('id', $branch->id)->update([
             'deleted_at' => now(),
             'legacy_review' => self::MERGED_REVIEW,
         ]);
+    }
+
+    /**
+     * One plan per outlet: the plan of the master stands for the one of the
+     * branch, which stays on the archived branch and shows as Digabung.
+     */
+    private function absorbPlans(int $mergeId, object $branch, object $master, Collection $twins): void
+    {
+        $absorbed = $twins->filter(fn (array $pair): bool => $this->isLive($pair['plan']));
+        $this->remember($mergeId, self::ABSORBED_PLANS, $absorbed->map(fn (array $pair): array => ['ref_id' => $pair['plan']->id]));
+
+        foreach ($absorbed as $pair) {
+            DB::table('plan_visits')->where('id', $pair['plan']->id)->update([
+                'merged_at' => now(),
+                'merged_into_plan_id' => $pair['twin']->id,
+                'review_reason' => "{$branch->kode_outlet} digabung ke {$master->kode_outlet} yang sudah punya rencana di minggu ini; rencana ini digabung.",
+                'review_flagged_at' => now(),
+            ]);
+        }
     }
 
     private function attachPreservingPrimary(object $point, int $masterId): int
@@ -337,10 +365,11 @@ return new class extends Migration
         $visits->update(['visitable_id' => $masterId]);
     }
 
-    private function moveHistory(int $mergeId, object $branch, int $masterId, int $pointId): void
+    private function moveHistory(int $mergeId, object $branch, int $masterId, int $pointId, Collection $stayingPlanIds): void
     {
         foreach (self::TARGET_TABLES as $table) {
-            $query = DB::table($table)->where('visitable_type', self::OUTLET)->where('visitable_id', $branch->id);
+            $query = DB::table($table)->where('visitable_type', self::OUTLET)->where('visitable_id', $branch->id)
+                ->when($table === 'plan_visits', fn (Builder $plans) => $plans->whereNotIn('id', $stayingPlanIds));
             $this->remember($mergeId, $table, $query->pluck('id')->map(fn ($id): array => ['ref_id' => $id]));
             $query->update(['visitable_id' => $masterId]);
         }
@@ -367,7 +396,12 @@ return new class extends Migration
     {
         $this->assertPointUnused($merge);
         $refs = DB::table('outlet_branch_merge_refs')->where('merge_id', $merge->id)->get();
-        foreach ($refs->groupBy('ref_table') as $table => $rows) {
+        [$absorbed, $moved] = $refs->partition(fn (object $ref): bool => $ref->ref_table === self::ABSORBED_PLANS);
+        DB::table('plan_visits')->whereIn('id', $absorbed->pluck('ref_id'))->update([
+            'merged_at' => null, 'merged_into_plan_id' => null, 'review_reason' => null, 'review_flagged_at' => null,
+        ]);
+
+        foreach ($moved->groupBy('ref_table') as $table => $rows) {
             if (! in_array($table, ['visits', 'registers', ...self::TARGET_TABLES, ...self::POINT_TABLES], true)) {
                 throw new RuntimeException('Unrecognized legacy reference.');
             }
@@ -477,16 +511,6 @@ return new class extends Migration
         }
     }
 
-    private function mergedGroup(object $master): Collection
-    {
-        $legacyIds = DB::table('outlet_branch_merges')
-            ->where('status', 'MERGED')
-            ->where('master_outlet_id', $master->id)
-            ->pluck('legacy_outlet_id');
-
-        return collect([$master])->concat(DB::table('outlets')->whereIn('id', $legacyIds)->get());
-    }
-
     private function outletsWithCode(int $divisiId, string $code): Collection
     {
         return DB::table('outlets')
@@ -502,45 +526,13 @@ return new class extends Migration
             ->where('visitable_type', self::OUTLET)
             ->where('visitable_id', $outletId)
             ->when($userIds !== null, fn ($query) => $query->whereIn('user_id', $userIds->all()))
-            ->get(['user_id', 'schedule_scope', 'period_start', 'tanggal_visit', 'deleted_at', 'merged_at']);
+            ->get(['id', 'user_id', 'schedule_scope', 'period_start', 'tanggal_visit', 'realized_at', 'deleted_at', 'merged_at']);
     }
 
-    private function plannedVisits(int $outletId, ?Collection $userIds = null): Collection
-    {
-        return DB::table('visits')
-            ->where('visitable_type', self::OUTLET)
-            ->where('visitable_id', $outletId)
-            ->where('tipe_visit', 'PLANNED')
-            ->whereNull('deleted_at')
-            ->when($userIds !== null, fn ($query) => $query->whereIn('user_id', $userIds->all()))
-            ->get(['user_id', 'tanggal_visit']);
-    }
-
-    private function clashes(Collection $groupValues, string|int|null $value): bool
-    {
-        return $value !== null && $groupValues->contains(fn ($other): bool => $other !== null && $other !== $value);
-    }
-
-    private function ownerName(object $outlet): ?string
-    {
-        $name = preg_replace('/\s+/u', ' ', mb_strtoupper(trim((string) $outlet->nama_pemilik_outlet)));
-
-        return in_array($name, ['', '-', '0'], true) ? null : $name;
-    }
-
-    private function ktp(object $outlet): ?string
-    {
-        $ktp = $outlet->register_id === null
-            ? null
-            : DB::table('registers')->where('id', $outlet->register_id)->value('ktp_outlet');
-        $ktp = preg_replace('/[^0-9A-Z]/', '', mb_strtoupper((string) $ktp));
-
-        return preg_match('/^0*$/', $ktp) === 1 ? null : $ktp;
-    }
-
+    /** The approval form demands a number, so 0 and 1 were typed for customers without a limit. */
     private function limit(object $outlet): ?int
     {
-        return $outlet->limit === null ? null : (int) $outlet->limit;
+        return (int) $outlet->limit > 1 ? (int) $outlet->limit : null;
     }
 
     private function week(string $date): string

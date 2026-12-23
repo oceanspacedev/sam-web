@@ -49,7 +49,7 @@ class OutletsRelationManager extends RelationManager
                     ->searchable(),
                 TextColumn::make('nama_outlet')
                     ->label('Nama Outlet')
-                    ->searchable(),
+                    ->searchable(query: fn (Builder $query, string $search): Builder => $query->matching($search)),
                 TextColumn::make('status_outlet')
                     ->label('Status Outlet'),
                 TextColumn::make('badanusaha.name')

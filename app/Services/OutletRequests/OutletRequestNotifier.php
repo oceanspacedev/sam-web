@@ -26,7 +26,7 @@ class OutletRequestNotifier
     private const RELATIONS = ['allSteps', 'requestedBy', 'outlet.details', 'detail', 'register'];
 
     /** The events that put somebody to work after a request was sent. */
-    private const MOVES_ON = ['RESUBMITTED', 'STEP_APPROVED', 'REVISION_REQUESTED'];
+    private const MOVES_ON = ['RESUBMITTED', 'STEP_APPROVED', 'REVISION_REQUESTED', 'REQUESTER_LEFT'];
 
     public function __construct(private OutletRequestAuthority $authority) {}
 
@@ -162,7 +162,7 @@ class OutletRequestNotifier
 
     private function submitter(OutletRequest $request): string
     {
-        return 'diajukan '.($request->requestedBy?->nama_lengkap ?? '-');
+        return 'diajukan '.($request->requestedBy?->nama_lengkap ?? '-').($request->requesterLeft() ? ' (sudah keluar)' : '');
     }
 
     /** Names the outlet only as far as the reader may see it, like the request itself does. */

@@ -27,7 +27,7 @@ use Throwable;
  */
 class OutletRequestController extends Controller
 {
-    private const RELATIONS = ['allSteps', 'requestedBy:id,nama_lengkap', 'outlet', 'outlet.details', 'detail', 'register', 'replacement'];
+    private const RELATIONS = ['allSteps', 'requestedBy:id,nama_lengkap,deleted_at', 'outlet', 'outlet.details', 'detail', 'register', 'replacement'];
 
     public function __construct(
         private OutletRequestEngine $engine,

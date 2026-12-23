@@ -192,6 +192,50 @@ test('a returned request goes back to the superior, and nobody decides their own
     expect(inboxOf($this, $this->sales))->toBe([]);
 });
 
+test('a request returned to somebody who left goes back to the superior, who approves or rejects it', function (string $action, string $status, ?string $reason) {
+    $request = askRename($this);
+    $colleague = $this->requester([$this->unit]);
+    $again = fn () => $this->actingAs($colleague, 'sanctum')->postJson('/api/outlet-requests', [
+        'type' => 'UPDATE_PROFILE', 'outlet_id' => $this->outlet->id,
+        'client_request_id' => (string) Str::uuid(), 'payload' => ['nama_outlet' => $request->payload['nama_outlet']],
+    ]);
+    app(OutletRequestEngine::class)->decide($request, $this->asm, ['action' => 'REVISE', 'reason' => 'Salah ketik']);
+    $this->artisan('outlet-requests:ask-deciders')->expectsOutput('Kembali ke pemeriksa: 0')->assertSuccessful();
+    expect($request->fresh()->status->value)->toBe('REVISION');
+
+    $this->sales->delete();
+    $again()->assertStatus(409)->assertJsonPath('data.reason', 'already_requested');
+    $this->artisan('outlet-requests:ask-deciders')->expectsOutput('Kembali ke pemeriksa: 1')->assertSuccessful();
+    $this->artisan('outlet-requests:ask-deciders')->expectsOutput('Kembali ke pemeriksa: 0')->assertSuccessful();
+
+    expect(inboxOf($this, $this->asm))->toBe([$request->id])->and(inboxOf($this, $this->rgm))->toBe([]);
+    $decide = fn (string $action) => $this->actingAs($this->asm, 'sanctum')
+        ->postJson("/api/outlet-requests/{$request->id}/decision", ['action' => $action, 'reason' => 'Sudah dicek']);
+    $this->actingAs($this->asm, 'sanctum')->getJson("/api/outlet-requests/{$request->id}")->assertOk()
+        ->assertJsonPath('data.actions.can_approve', true)
+        ->assertJsonPath('data.actions.can_reject', true)
+        ->assertJsonPath('data.actions.can_revise', false);
+    $decide('REVISE')->assertStatus(422)->assertJsonPath('data.reason', 'requester_left');
+    $decide($action)->assertOk()->assertJsonPath('data.status', $status);
+    expect($again()->json('data.reason'))->toBe($reason);
+})->with([
+    'rejected, so a colleague can send it' => ['REJECT', 'REJECTED', null],
+    'approved, so there is nothing left to change' => ['APPROVE', 'APPROVED', 'no_change'],
+]);
+
+test('a request returned at a later step keeps the approvals it had when its requester leaves', function () {
+    placeInRoleTree($this);
+    configureRoute('UPDATE_PROFILE', $this->asm, $this->rgm);
+    $request = askRename($this);
+    approveAs($this, $this->asm, $request)->assertOk();
+    app(OutletRequestEngine::class)->decide($request->fresh(), $this->rgm, ['action' => 'REVISE', 'reason' => 'Salah ketik']);
+    $this->sales->delete();
+    $this->artisan('outlet-requests:ask-deciders')->assertSuccessful();
+
+    expect(inboxOf($this, $this->asm))->toBe([])->and(inboxOf($this, $this->rgm))->toBe([$request->id]);
+    approveAs($this, $this->rgm, $request)->assertOk()->assertJsonPath('data.status', 'APPROVED');
+});
+
 test('a loop in the reporting line ends, and leads to the others in it once', function () {
     $this->rgm->update(['tm_id' => $this->sales->id]);
 

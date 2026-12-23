@@ -50,6 +50,11 @@ class OutletRequest extends Model
         return $this->belongsTo(User::class, 'requested_by_id')->withTrashed();
     }
 
+    public function requesterLeft(): bool
+    {
+        return $this->requestedBy?->trashed() ?? false;
+    }
+
     public function register(): BelongsTo
     {
         return $this->belongsTo(Register::class)->withTrashed();

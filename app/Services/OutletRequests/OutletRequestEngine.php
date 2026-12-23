@@ -16,6 +16,7 @@ use App\Models\OutletRequest;
 use App\Models\Register;
 use App\Models\User;
 use App\Support\SalesHierarchy;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
@@ -345,6 +346,38 @@ class OutletRequestEngine
         });
     }
 
+    /**
+     * Nobody can correct what was returned to a requester who has left, so it
+     * goes back to whoever returned it, to be approved or rejected.
+     *
+     * @return int how many went back
+     */
+    public function takeBackFromLeavers(): int
+    {
+        return OutletRequest::query()
+            ->where('status', Status::Revision)
+            ->whereHas('requestedBy', fn (Builder $requester) => $requester->onlyTrashed())
+            ->get()
+            ->sum(fn (OutletRequest $request): int => rescue(fn (): int => $this->takeBack($request), 0));
+    }
+
+    private function takeBack(OutletRequest $request): int
+    {
+        return DB::transaction(function () use ($request): int {
+            $request = $this->locked($request);
+
+            if ($request->status !== Status::Revision || ! $request->requesterLeft()) {
+                return 0;
+            }
+
+            $request->forceFill(['status' => Status::Pending])->save();
+            $this->restartRoute($request, keepApprovals: true);
+            $this->record($request, 'REQUESTER_LEFT', Status::Revision, Status::Pending, null, 'Pengaju sudah keluar');
+
+            return 1;
+        });
+    }
+
     private function approve(OutletRequest $request, ApprovalRequestStep $step, User $actor, ?string $reason, ?OutletRequestRuleException &$stale): OutletRequest
     {
         if ($this->authority->isCommercialStep($request, $step) && blank($request->payload['kode_outlet'] ?? null)) {
@@ -390,6 +423,10 @@ class OutletRequestEngine
 
     private function revise(OutletRequest $request, ApprovalRequestStep $step, User $actor, string $reason): OutletRequest
     {
+        if ($request->requesterLeft()) {
+            throw OutletRequestRuleException::because('requester_left', 'Pengaju sudah keluar, tidak ada yang bisa memperbaiki. Setujui atau tolak pengajuan ini.');
+        }
+
         $this->markStep($step, ApprovalStepStatus::Revision, $actor, $reason);
         $request->forceFill(['status' => Status::Revision])->save();
         $this->record($request, 'REVISION_REQUESTED', Status::Pending, Status::Revision, $actor, $reason, ['step' => $step->role_name]);

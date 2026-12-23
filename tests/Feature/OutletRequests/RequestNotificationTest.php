@@ -311,6 +311,27 @@ test('a new superior gets the message, also when the request has waited for days
     expect(messaged($this))->toBe(['628111111107']);
 });
 
+test('who returned a request hears it is back when its requester left, once', function () {
+    $request = submitRename($this);
+    decideOn($request, $this->asm, 'REVISE', ['reason' => 'Salah ketik']);
+    $register = $this->pendingNoo($this->unit, $this->sales, ['nama_outlet' => 'Toko NOO']);
+    decideOn(app(OutletRequestEngine::class)->openNoo($register), $this->ar, 'REVISE', ['reason' => 'Foto buram']);
+    messaged($this);
+    $this->travel(1)->minutes();
+    $this->sales->delete();
+
+    foreach (range(1, 2) as $run) {
+        $this->artisan('outlet-requests:ask-deciders')->assertSuccessful();
+    }
+
+    expect(messaged($this))->toEqualCanonicalizing(['628111111102', '628111111104'])
+        ->and(counts($this, $this->asm))->toBe([1, 1])
+        ->and(counts($this, $this->ar))->toBe([1, 1]);
+    bell($this, $this->asm)->assertJsonPath('data.0.label', 'Perlu persetujuan')
+        ->assertJsonPath('data.0.body', 'Ubah Profil/Pemilik, diajukan BUDI (sudah keluar)');
+    bell($this, $this->ar)->assertJsonPath('data.0.body', 'NOO, diajukan BUDI (sudah keluar)');
+});
+
 test('a message still in the queue is dropped once somebody decided', function () {
     Queue::fake();
     $request = submitRename($this);

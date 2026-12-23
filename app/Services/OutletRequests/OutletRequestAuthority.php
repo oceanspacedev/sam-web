@@ -286,7 +286,7 @@ class OutletRequestAuthority
         return [
             'can_approve' => $step !== null,
             'can_reject' => $rejectable !== null,
-            'can_revise' => $step !== null,
+            'can_revise' => $step !== null && ! $request->requesterLeft(),
             'can_redirect' => $step !== null && $isNoo,
             'can_set_code' => $step !== null && $this->isCommercialStep($request, $step),
             'can_cancel' => $isRequester && $request->status->isOpen(),

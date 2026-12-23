@@ -129,11 +129,12 @@ class OutletRequestController extends Controller
             $this->media->discard(OutletRequestMedia::paths($staged));
 
             // Refused because it was stored already: the same submission, sent again after its answer got lost.
-            if (! $clientRequestId || ! $outletRequest->events()->where('data->client_request_id', $clientRequestId)->exists()) {
+            // A request that was returned since then still waits for this correction.
+            $waits = in_array($outletRequest->refresh()->status, [OutletRequestStatus::Draft, OutletRequestStatus::Revision], true);
+
+            if (! $clientRequestId || $waits || ! $outletRequest->events()->where('data->client_request_id', $clientRequestId)->exists()) {
                 throw $e;
             }
-
-            $outletRequest->refresh();
         }
 
         return $this->respond($outletRequest->load([...self::RELATIONS, 'events']), $this->outcome($outletRequest, 'Pengajuan dikirim ulang'));

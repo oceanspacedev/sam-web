@@ -348,6 +348,21 @@ test('a corrected request sent again after a lost answer is recognised, and its 
     $send('c0ffee00-0000-4000-8000-000000000002')->assertUnprocessable();
 });
 
+test('a correction that is refused is not taken for the one that was sent before the request came back', function () {
+    $noo = OutletRequest::query()->where('register_id', nooRegister($this)->id)->sole();
+    $revise = fn () => $this->actingAs($this->ar, 'sanctum')->postJson("/api/outlet-requests/{$noo->id}/decision", ['action' => 'REVISE', 'reason' => 'GPS salah'])->assertOk();
+    $send = fn (string $latlong) => $this->actingAs($this->sales, 'sanctum')->postJson("/api/outlet-requests/{$noo->id}/resubmit", [
+        'client_request_id' => 'c0ffee00-0000-4000-8000-000000000001', 'reason' => 'GPS diperbaiki', 'payload' => ['latlong' => $latlong],
+    ]);
+
+    $revise();
+    $send('-7.57,110.82')->assertOk()->assertJsonPath('data.status', 'PENDING');
+    $revise();
+
+    $send('di sini')->assertUnprocessable()->assertJsonValidationErrors('latlong');
+    $send('-7.58,110.83')->assertOk()->assertJsonPath('data.status', 'PENDING');
+});
+
 test('a NOO correction validates its fields on the server and ignores the rest', function () {
     $register = nooRegister($this);
     $noo = OutletRequest::query()->where('register_id', $register->id)->sole();

@@ -126,7 +126,6 @@ class AuditResource extends Resource
             Section::make('User & Subject')
                 ->schema([
                     TextEntry::make('causer.nama_lengkap')->label('User'),
-                    TextEntry::make('causer.email')->label('Email')->visible(fn (Activity $record) => filled($record->causer?->email)),
                     TextEntry::make('subject_type')
                         ->label('Subject')
                         ->formatStateUsing(fn (?string $state) => $state ? class_basename($state) : '-'),
@@ -165,7 +164,7 @@ class AuditResource extends Resource
     {
         return parent::getEloquentQuery()
             ->where('log_name', 'filament-admin')
-            ->with('causer:id,nama_lengkap,email');
+            ->with('causer:id,nama_lengkap');
     }
 
     public static function canCreate(): bool

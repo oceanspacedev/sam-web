@@ -4,6 +4,7 @@ namespace App\Filament\Infolists\Components;
 
 use App\Support\StorageDisk;
 use Filament\Infolists\Components\ImageEntry;
+use Illuminate\Database\Eloquent\Model;
 
 class StorageImageEntry extends ImageEntry
 {
@@ -16,7 +17,7 @@ class StorageImageEntry extends ImageEntry
         $this->openUrlInNewTab();
     }
 
-    public function getImageUrl(?string $state = null): ?string
+    public function getImageUrl(?string $state = null, ?Model $relatedRecord = null): ?string
     {
         if (filled($state) && ((filter_var($state, FILTER_VALIDATE_URL) !== false) || str($state)->startsWith('data:'))) {
             return $state;

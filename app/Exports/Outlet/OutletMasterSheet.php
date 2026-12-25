@@ -94,7 +94,7 @@ class OutletMasterSheet implements FromCollection, ShouldAutoSize, WithColumnFor
         });
     }
 
-    public function styles(Worksheet $sheet)
+    public function styles(Worksheet $sheet): ?array
     {
         $sheet->getStyle('A1:F1')->getFill()
             ->setFillType(Fill::FILL_SOLID)
@@ -104,7 +104,7 @@ class OutletMasterSheet implements FromCollection, ShouldAutoSize, WithColumnFor
             ->setBold(true)
             ->getColor()->setRGB('FFFFFF');
 
-        return $sheet;
+        return null;
     }
 
     protected function textColumns(): array

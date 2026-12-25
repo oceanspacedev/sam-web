@@ -8,11 +8,13 @@ use App\Filament\Resources\Visits\Pages\EditVisit;
 use App\Filament\Resources\Visits\Pages\ListVisits;
 use App\Filament\Resources\Visits\Pages\ViewVisit;
 use App\Models\Outlet;
+use App\Models\OutletDetail;
 use App\Models\Register;
 use App\Models\User;
 use App\Models\Visit;
 use App\Services\FilenameGeneratorService;
 use App\Services\SystemSettingResolver;
+use App\Services\VisitPoints;
 use App\Support\FilamentMorphVisitableSearch;
 use App\Support\FilamentOrganizationalScope;
 use App\Support\FilamentTableEagerLoad;
@@ -21,6 +23,7 @@ use App\Support\ScopedUserSelectOptions;
 use App\Support\StorageDisk;
 use App\Support\VisitTargetSelectOptions;
 use Carbon\Carbon;
+use Closure;
 use Filament\Actions\BulkActionGroup;
 use Filament\Actions\DeleteBulkAction;
 use Filament\Actions\EditAction;
@@ -101,6 +104,113 @@ class VisitResource extends Resource
         ]);
     }
 
+    /**
+     * A new or changed target is checked on the server: a register only while
+     * it is an open prospect its settings allow visiting.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    public static function assertTargetAvailable(array $data, ?Visit $record = null): void
+    {
+        $type = (string) ($data['visitable_type'] ?? $record?->visitable_type);
+        $targetId = (int) ($data['visitable_id'] ?? $record?->visitable_id);
+
+        if ($type !== Register::class || ($record && $record->visitable_type === $type && (int) $record->visitable_id === $targetId)) {
+            return;
+        }
+
+        $register = Register::query()->find($targetId);
+        $refusal = match (true) {
+            $register === null => 'Register tidak ditemukan.',
+            ! app(SystemSettingResolver::class)->allowsRegisterVisitForModel($register) => 'Setting sistem tidak mengizinkan visit ke LEAD/NOO untuk target ini.',
+            default => $register->prospectRefusal(),
+        };
+
+        if ($refusal !== null) {
+            throw ValidationException::withMessages(['data.visitable_id' => $refusal]);
+        }
+    }
+
+    /**
+     * The point a new or re-targeted outlet visit was made at: chosen on the
+     * form, never guessed, and checked here (of the outlet, active, visitable
+     * by the sales and visible to the admin). Its snapshot is saved with it.
+     * An edit that keeps the target and point keeps the recorded snapshot; a
+     * new sales must still cover that point.
+     *
+     * @param  array<string, mixed>  $data
+     * @return array<string, mixed>
+     */
+    public static function placeVisit(array $data, ?Visit $record = null): array
+    {
+        $type = (string) ($data['visitable_type'] ?? $record?->visitable_type);
+        $targetId = (int) ($data['visitable_id'] ?? $record?->visitable_id);
+        $sales = User::query()->with('role')->find($data['user_id'] ?? $record?->user_id);
+        $pointId = filled($data['outlet_detail_id'] ?? null) ? (int) $data['outlet_detail_id'] : null;
+        $sameTarget = $record && $record->visitable_type === $type && (int) $record->visitable_id === $targetId;
+        unset($data['outlet_detail_id']);
+
+        if ($type !== Outlet::class) {
+            return $sameTarget ? $data : [...$data, 'outlet_detail_id' => null, 'outlet_detail_snapshot' => null, 'outlet_request_id' => null];
+        }
+
+        if ($sameTarget && ($pointId === null || $pointId === (int) $record->outlet_detail_id)) {
+            if ($record->outlet_detail_id && (int) $record->user_id !== (int) $sales?->id
+                && ! ($sales && OutletDetail::query()->whereKey($record->outlet_detail_id)->visibleTo($sales)->exists())) {
+                throw ValidationException::withMessages(['data.user_id' => 'Gerai kunjungan ini di luar wilayah sales yang dipilih.']);
+            }
+
+            return $data;
+        }
+
+        $outlet = Outlet::query()->find($targetId);
+        $point = $pointId && $outlet && $sales
+            ? app(VisitPoints::class)->assignable($sales, Auth::user(), $outlet)->firstWhere('id', $pointId)
+            : null;
+
+        if (! $point) {
+            throw ValidationException::withMessages(['data.outlet_detail_id' => $pointId
+                ? 'Gerai tidak aktif, bukan bagian outlet ini, atau di luar wilayah sales maupun wilayah Anda.'
+                : 'Pilih gerai yang dikunjungi.']);
+        }
+
+        return [
+            ...$data,
+            'outlet_detail_id' => $point->id,
+            'outlet_detail_snapshot' => $point->snapshot(),
+            'outlet_request_id' => $point->undecidedSource()?->id,
+        ];
+    }
+
+    /**
+     * Points the form offers for an outlet visit, plus the point the visit
+     * already records (by its recorded name) so an edit can keep it.
+     *
+     * @return array<int, string>
+     */
+    public static function pointOptions(mixed $userId, mixed $outletId, ?Visit $record = null): array
+    {
+        $sales = $userId ? User::query()->with('role')->find($userId) : null;
+        $outlet = $outletId ? Outlet::query()->find($outletId) : null;
+        $options = $sales && $outlet && Auth::user()
+            ? app(VisitPoints::class)->assignable($sales, Auth::user(), $outlet)
+                ->mapWithKeys(fn (OutletDetail $point): array => [$point->id => $point->name.($point->alamat_outlet ? ' — '.$point->alamat_outlet : '')])
+                ->all()
+            : [];
+
+        if ($record?->outlet_detail_id && (int) $record->visitable_id === (int) $outletId && $record->isOutletVisit()) {
+            $options[$record->outlet_detail_id] ??= ($record->snapshotFor(Auth::user())['name'] ?? 'Gerai #'.$record->outlet_detail_id).' (tercatat)';
+        }
+
+        return $options;
+    }
+
+    private static function clearTarget(callable $set): void
+    {
+        $set('visitable_id', null);
+        $set('outlet_detail_id', null);
+    }
+
     public static function form(Schema $schema): Schema
     {
         return $schema
@@ -115,7 +225,7 @@ class VisitResource extends Resource
                                     ->live()
                                     ->afterStateUpdated(function (callable $set, callable $get, string $context) {
                                         if ($context !== 'edit' || $get('tipe_visit') !== 'EXTRACALL') {
-                                            $set('visitable_id', null);
+                                            self::clearTarget($set);
                                         }
                                     })
                                     ->label('Tanggal Visit'),
@@ -137,7 +247,7 @@ class VisitResource extends Resource
                                     ])
                                     ->default('EXTRACALL')
                                     ->live()
-                                    ->afterStateUpdated(fn (callable $set) => $set('visitable_id', null)),
+                                    ->afterStateUpdated(fn (callable $set) => self::clearTarget($set)),
                                 Placeholder::make('jadwal')
                                     ->label('Jadwal')
                                     ->content(fn (?Visit $record): string => $record?->loadMissing('realizedPlanVisit')->plannedScheduleLabel() ?? '-')
@@ -146,7 +256,7 @@ class VisitResource extends Resource
                                     ->searchable()
                                     ->required()
                                     ->live()
-                                    ->afterStateUpdated(fn (callable $set) => $set('visitable_id', null))
+                                    ->afterStateUpdated(fn (callable $set) => self::clearTarget($set))
                                     ->label('Pilih User')
                                     ->placeholder('Cari User berdasarkan nama lengkap')
                                     ->options(fn (): array => ScopedUserSelectOptions::search(Auth::user(), ''))
@@ -172,7 +282,7 @@ class VisitResource extends Resource
                                     ->required()
                                     ->live()
                                     ->default(Outlet::class)
-                                    ->afterStateUpdated(fn (callable $set) => $set('visitable_id', null)),
+                                    ->afterStateUpdated(fn (callable $set) => self::clearTarget($set)),
                                 Select::make('visitable_id')
                                     ->label('Target')
                                     ->required()
@@ -280,17 +390,30 @@ class VisitResource extends Resource
                                     })
                                     ->live()
                                     ->afterStateUpdated(function ($state, callable $set, callable $get) {
-                                        $type = (string) $get('visitable_type');
-                                        if ($state && $type === Outlet::class) {
-                                            $outlet = Outlet::find($state);
-                                            $set('latlong_in', $outlet?->latlong ?? null);
-                                        } elseif ($state && $type === Register::class) {
-                                            $register = Register::find($state);
-                                            $set('latlong_in', $register?->latlong ?? null);
-                                        } else {
-                                            $set('latlong_in', null);
+                                        $set('outlet_detail_id', null);
+                                        $set('latlong_in', null);
+
+                                        if ($state && $get('visitable_type') === Register::class) {
+                                            $set('latlong_in', Register::find($state)?->latlong);
+                                        } elseif ($state && $get('visitable_type') === Outlet::class) {
+                                            $options = self::pointOptions($get('user_id'), $state);
+
+                                            if (count($options) === 1) {
+                                                $set('outlet_detail_id', array_key_first($options));
+                                                $set('latlong_in', OutletDetail::find(array_key_first($options))?->latlong);
+                                            }
                                         }
                                     }),
+                                Select::make('outlet_detail_id')
+                                    ->label('Gerai')
+                                    ->helperText('Gerai aktif yang dapat dikunjungi sales dan ada di wilayah Anda.')
+                                    ->visible(fn (callable $get): bool => $get('visitable_type') === Outlet::class && filled($get('visitable_id')))
+                                    ->required(fn (callable $get, ?Visit $record): bool => ! $record
+                                        || $record->visitable_type !== $get('visitable_type')
+                                        || (int) $record->visitable_id !== (int) $get('visitable_id'))
+                                    ->options(fn (callable $get, ?Visit $record): array => self::pointOptions($get('user_id'), $get('visitable_id'), $record))
+                                    ->live()
+                                    ->afterStateUpdated(fn ($state, callable $set) => $set('latlong_in', $state ? OutletDetail::find($state)?->latlong : null)),
                             ])
                             ->columns(2),
                         Section::make('Location & Timing')
@@ -421,6 +544,31 @@ class VisitResource extends Resource
                                         ->tooltip(fn ($record) => $record->isOutletVisit() ? 'Outlet' : 'Register'),
                                 ])
                                 ->columns(2),
+                            Section::make('Gerai Dikunjungi')
+                                ->visible(fn (Visit $record): bool => $record->isOutletVisit())
+                                ->description(fn (Visit $record): ?string => $record->outlet_detail_snapshot === null
+                                    ? 'Kunjungan ini tercatat sebelum gerai disimpan per kunjungan.'
+                                    : 'Data gerai saat kunjungan, bukan data outlet saat ini.')
+                                ->schema([
+                                    TextEntry::make('visited_point')->label('Gerai')->state(self::visited('name'))->placeholder('-'),
+                                    TextEntry::make('approval_note')
+                                        ->label('Catatan persetujuan')
+                                        ->state(fn (Visit $record): ?string => $record->approvalNote())
+                                        ->color('warning')
+                                        ->visible(fn (Visit $record): bool => $record->approvalNote() !== null),
+                                    TextEntry::make('visited_distric')->label('Distrik')->state(self::visited('distric'))->placeholder('-'),
+                                    TextEntry::make('visited_alamat')->label('Alamat')->state(self::visited('alamat_outlet'))->placeholder('-')->columnSpanFull(),
+                                    TextEntry::make('visited_latlong')
+                                        ->label('Lokasi Gerai')
+                                        ->state(self::visited('latlong'))
+                                        ->url(fn (?string $state): ?string => $state ? "https://www.google.com/maps/place/{$state}" : null, shouldOpenInNewTab: true)
+                                        ->color('primary')
+                                        ->placeholder('-'),
+                                    TextEntry::make('visited_radius')->label('Radius')->state(self::visited('radius'))->suffix(' meter')->placeholder('-'),
+                                    TextEntry::make('visited_region')->label('Region')->state(self::visited('region.name'))->placeholder('-'),
+                                    TextEntry::make('visited_cluster')->label('Cluster')->state(self::visited('cluster.name'))->placeholder('-'),
+                                ])
+                                ->columns(2),
                             Section::make('Location & Timing')
                                 ->schema([
                                     TextEntry::make('latlong_in')
@@ -472,6 +620,11 @@ class VisitResource extends Resource
             ]);
     }
 
+    private static function visited(string $path): Closure
+    {
+        return fn (Visit $record): mixed => data_get($record->snapshotFor(Auth::user()), $path);
+    }
+
     public static function table(Table $table): Table
     {
         return $table
@@ -494,6 +647,7 @@ class VisitResource extends Resource
                 TextColumn::make('visitable.nama_outlet')
                     ->label('Target')
                     ->formatStateUsing(fn ($state) => $state ?? '-')
+                    ->description(fn (Visit $record): ?string => $record->approvalNote())
                     ->searchable(),
                 TextColumn::make('tipe_visit')
                     ->label('Tipe Visit')
@@ -626,6 +780,7 @@ class VisitResource extends Resource
             ->with([
                 ...FilamentTableEagerLoad::visitableTarget(),
                 'realizedPlanVisit',
+                'outletRequest:id,type,status',
             ]);
     }
 

@@ -2,7 +2,60 @@
 
 use App\Models\User;
 use App\Models\WhatsappOtp;
+use App\Services\WhatsAppGateway;
+use GuzzleHttp\Client;
+use GuzzleHttp\Handler\MockHandler;
+use GuzzleHttp\HandlerStack;
+use GuzzleHttp\Middleware;
+use GuzzleHttp\Psr7\Response;
 use Illuminate\Support\Facades\Hash;
+
+/**
+ * Answer WagHub requests with the given responses. Messages are only sent outside the testing environment.
+ */
+function answerWagHubWith(array $responses, array &$history): void
+{
+    $stack = HandlerStack::create(new MockHandler($responses));
+    $stack->push(Middleware::history($history));
+
+    config(['services.whatsapp_gateway.url' => 'https://waghub.mekayastudio.com', 'services.whatsapp_gateway.token' => 'wag-secret']);
+    app()->bind(WhatsAppGateway::class, fn (): WhatsAppGateway => new WhatsAppGateway(new Client(['handler' => $stack])));
+    app()['env'] = 'production';
+}
+
+test('request OTP login mengirim kode lewat WagHub', function (): void {
+    $this->freezeSecond();
+    $user = User::factory()->create([
+        'whatsapp_number' => '6281234567890',
+        'whatsapp_verified_at' => now(),
+    ]);
+    $history = [];
+    answerWagHubWith([new Response(201)], $history);
+
+    $this->postJson('/api/login/whatsapp/request-otp', ['whatsapp_number' => '081234567890'])->assertStatus(200);
+
+    $payload = json_decode((string) $history[0]['request']->getBody(), true);
+    $otp = WhatsappOtp::query()->where('user_id', $user->id)->firstOrFail();
+
+    expect($payload['purpose'])->toBe('otp')
+        ->and($payload['recipient']['value'])->toBe('6281234567890')
+        ->and($payload['expires_at'])->toBe($otp->expires_at->toIso8601String());
+});
+
+test('request OTP login gagal dan kodenya hangus saat WagHub menolak', function (): void {
+    $user = User::factory()->create([
+        'whatsapp_number' => '6281234567890',
+        'whatsapp_verified_at' => now(),
+    ]);
+    $history = [];
+    answerWagHubWith([new Response(422, [], '{"message":"purpose not allowed"}')], $history);
+
+    $this->postJson('/api/login/whatsapp/request-otp', ['whatsapp_number' => '081234567890'])
+        ->assertStatus(502)
+        ->assertJsonPath('meta.message', 'Gagal mengirim OTP WhatsApp.');
+
+    expect(WhatsappOtp::query()->where('user_id', $user->id)->firstOrFail()->expires_at->isFuture())->toBeFalse();
+});
 
 test('user terverifikasi dapat request OTP login WhatsApp', function (): void {
     $user = User::factory()->create([

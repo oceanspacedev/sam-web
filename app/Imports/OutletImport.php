@@ -5,8 +5,11 @@ namespace App\Imports;
 use App\Exports\Outlet\OutletImportErrorsExport;
 use App\Jobs\SendImportNotification;
 use App\Models\Outlet;
+use App\Models\OutletChangeArchive;
 use App\Models\PlanVisit;
 use App\Models\User;
+use App\Services\OutletRequests\OutletRequestAuthority;
+use App\Services\OutletRequests\OutletWriter;
 use App\Support\ImportOrganizationalResolver;
 use App\Support\ImportSpreadsheetValidator;
 use App\Support\ImportSummaryStore;
@@ -192,18 +195,15 @@ class OutletImport implements OnEachRow, ShouldQueue, WithChunkReading, WithEven
         // Cari outlet existing berdasarkan kode_outlet (lookup) dan divisi sumber
         $sourceDivisiId = $this->resolveDivisionIdFromSource($data, $targetBadanUsahaName, $targetDivisiName, $divisiId);
         $existing = $this->findExistingOutlet($lookupCode, $targetKodeOutlet, $divisiId, $sourceDivisiId, $badanusahaId);
-        $targetScope = Outlet::make([
-            'badanusaha_id' => $badanusahaId,
-            'divisi_id' => $divisiId,
-            'region_id' => $regionId,
-            'cluster_id' => $clusterId,
-        ]);
+        $importer = $this->importer();
 
-        if ($existing) {
-            $this->assertImporterCanWriteOutlet($existing, $lookupCode, 'sumber');
+        if ($existing && $importer && ! $existing->isWhollyCoveredBy($importer)) {
+            throw new Exception("User import tidak memiliki akses ke semua titik outlet {$lookupCode}.");
         }
 
-        $this->assertImporterCanWriteOutlet($targetScope, $targetKodeOutlet, 'target');
+        if ($importer && ! app(OutletRequestAuthority::class)->covers($importer, [[$badanusahaId, $divisiId, $regionId, $clusterId]])) {
+            throw new Exception("User import tidak memiliki akses ke outlet target {$targetKodeOutlet}.");
+        }
 
         // Validasi uniqueness kode_outlet dalam divisi
         if ($this->mode === 'update') {
@@ -250,13 +250,7 @@ class OutletImport implements OnEachRow, ShouldQueue, WithChunkReading, WithEven
                 }
             }
 
-            // kode_outlet boleh sama dengan milik sendiri, tapi tidak boleh sama dengan outlet lain dalam divisi yang sama
-            $duplicate = Outlet::where('kode_outlet', $targetKodeOutlet)
-                ->where('divisi_id', $divisiId)
-                ->where('id', '!=', $existing->id)
-                ->first();
-
-            if ($duplicate) {
+            if (Outlet::findByCode($divisiId, $targetKodeOutlet, $existing->id)) {
                 $message = "Kode outlet {$targetKodeOutlet} sudah dipakai oleh outlet lain di divisi ini.";
 
                 if ($trackSummary) {
@@ -270,11 +264,7 @@ class OutletImport implements OnEachRow, ShouldQueue, WithChunkReading, WithEven
             }
         } else {
             // MODE CREATE: kode_outlet harus unique dalam divisi target
-            $duplicate = Outlet::where('kode_outlet', $targetKodeOutlet)
-                ->where('divisi_id', $divisiId)
-                ->first();
-
-            if ($duplicate) {
+            if (Outlet::findByCode($divisiId, $targetKodeOutlet)) {
                 $message = "Kode outlet {$targetKodeOutlet} sudah dipakai di divisi ini.";
 
                 if ($trackSummary) {
@@ -325,13 +315,13 @@ class OutletImport implements OnEachRow, ShouldQueue, WithChunkReading, WithEven
         ];
 
         if ($existing) {
-            $existing->fill(
-                array_filter(
-                    $payload,
-                    static fn ($value) => $value !== null,
-                ),
+            $this->writer()->updateMaster(
+                $existing,
+                array_filter($payload, static fn ($value) => $value !== null),
+                $importer,
+                action: OutletChangeArchive::ACTION_UPDATE,
+                meta: ['path' => 'import'],
             );
-            $existing->save();
 
             if ($trackSummary) {
                 $this->incrementUpdated();
@@ -349,7 +339,7 @@ class OutletImport implements OnEachRow, ShouldQueue, WithChunkReading, WithEven
         );
 
         if ($persistNew) {
-            Outlet::create($attributes);
+            $this->writer()->createMaster($attributes);
 
             if ($trackSummary) {
                 $this->incrementCreated();
@@ -564,15 +554,9 @@ class OutletImport implements OnEachRow, ShouldQueue, WithChunkReading, WithEven
         }
     }
 
-    private function assertImporterCanWriteOutlet(Outlet $outlet, string $kodeOutlet, string $scopeLabel): void
+    private function writer(): OutletWriter
     {
-        $importer = $this->importer();
-
-        if (! $importer || $outlet->isVisibleTo($importer)) {
-            return;
-        }
-
-        throw new Exception("User import tidak memiliki akses ke outlet {$scopeLabel} {$kodeOutlet}.");
+        return app(OutletWriter::class);
     }
 
     private function importer(): ?User

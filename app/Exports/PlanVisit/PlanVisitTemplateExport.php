@@ -4,11 +4,12 @@ namespace App\Exports\PlanVisit;
 
 use App\Exports\Outlet\OutletMasterSheet;
 use App\Exports\User\UserMasterSheet;
+use Maatwebsite\Excel\Concerns\Export;
 use Maatwebsite\Excel\Concerns\Exportable;
 use Maatwebsite\Excel\Concerns\ShouldAutoSize;
 use Maatwebsite\Excel\Concerns\WithMultipleSheets;
 
-class PlanVisitTemplateExport implements ShouldAutoSize, WithMultipleSheets
+class PlanVisitTemplateExport implements Export, ShouldAutoSize, WithMultipleSheets
 {
     use Exportable;
 

@@ -43,7 +43,7 @@ class WhatsAppOtpService
         ]);
 
         try {
-            $this->whatsApp->sendOtp($number, $otp);
+            $this->whatsApp->sendOtp($number, $otp, $expiresAt);
         } catch (Throwable $exception) {
             $otpRecord->forceFill(['expires_at' => now()])->save();
 

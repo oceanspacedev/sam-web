@@ -3,8 +3,9 @@
 namespace App\Observers;
 
 use App\Models\User;
-use Illuminate\Support\Facades\Log;
+use App\Support\SalesHierarchy;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Log;
 
 class UserObserver
 {
@@ -14,7 +15,7 @@ class UserObserver
     public function created(User $user): void
     {
         $this->cleanupOrganizationalPivots($user);
-        Cache::forget('diagram_jabatan:tree:v2');
+        $this->forgetReportingLine();
     }
 
     /**
@@ -23,7 +24,7 @@ class UserObserver
     public function updated(User $user): void
     {
         $this->cleanupOrganizationalPivots($user);
-        Cache::forget('diagram_jabatan:tree:v2');
+        $this->forgetReportingLine();
     }
 
     /**
@@ -31,7 +32,7 @@ class UserObserver
      */
     public function deleted(User $user): void
     {
-        Cache::forget('diagram_jabatan:tree:v2');
+        $this->forgetReportingLine();
     }
 
     /**
@@ -39,7 +40,7 @@ class UserObserver
      */
     public function restored(User $user): void
     {
-        Cache::forget('diagram_jabatan:tree:v2');
+        $this->forgetReportingLine();
     }
 
     /**
@@ -47,7 +48,13 @@ class UserObserver
      */
     public function forceDeleted(User $user): void
     {
+        $this->forgetReportingLine();
+    }
+
+    private function forgetReportingLine(): void
+    {
         Cache::forget('diagram_jabatan:tree:v2');
+        app(SalesHierarchy::class)->forget();
     }
 
     /**

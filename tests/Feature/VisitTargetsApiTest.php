@@ -175,6 +175,85 @@ test('visit targets nearest recommendation excludes targets outside radius', fun
         ->and($radius5Data->contains(fn (array $target): bool => $target['id'] === $mid->id))->toBeFalse();
 });
 
+test('visit targets nearest list keeps a target at the exact user position', function () {
+    $hierarchy = createVisitTargetsHierarchy();
+    $user = createVisitTargetsUser($hierarchy);
+
+    // On MySQL the distance cosine for this exact point rounds to just above 1, where ACOS returns
+    // NULL and the target used to drop out of the list; the clamped formula keeps it at 0 km.
+    $here = createOutletForVisitTarget($hierarchy, 1, '-6.0013,106.8000');
+    $near = createOutletForVisitTarget($hierarchy, 2, '-6.0013,106.8100'); // ~1.1 km
+
+    $response = $this->actingAs($user, 'sanctum')
+        ->getJson('/api/visit/targets?context=extracall&lat=-6.0013&lng=106.8000&limit=100');
+
+    $response->assertStatus(200);
+
+    expect(collect($response->json('data'))->pluck('id')->all())->toBe([$here->id, $near->id]);
+});
+
+test('visit targets search with coordinates lists the nearest matches first for extracall context', function () {
+    $hierarchy = createVisitTargetsHierarchy();
+    $user = createVisitTargetsUser($hierarchy);
+    SystemSetting::factory()->global()->allowRegisterVisit(true)->create();
+
+    $far = createOutletForVisitTarget($hierarchy, 1, '-6.2000,106.9000'); // ~11 km
+    $near = createOutletForVisitTarget($hierarchy, 2, '-6.2000,106.8010'); // ~0.1 km
+    $outsideRadius = createOutletForVisitTarget($hierarchy, 3, '-6.2000,107.7000'); // ~100 km
+    $noLocation = createOutletForVisitTarget($hierarchy, 4, '-');
+    $mid = createOutletForVisitTarget($hierarchy, 5, '-6.2000,106.8500'); // ~5.5 km
+    $register = createRegisterForVisitTarget($hierarchy, $user, 6, 'PENDING'); // -6.2000,106.8166, ~1.8 km
+
+    // "00" is in every kode_outlet (OUT-0001, REG-0006), so outlets and the register all match.
+    $response = $this->actingAs($user, 'sanctum')
+        ->getJson('/api/visit/targets?context=extracall&search=00&lat=-6.2000&lng=106.8000');
+
+    $response->assertStatus(200);
+
+    expect(collect($response->json('data'))->map(fn (array $target): string => $target['type'].'-'.$target['id'])->all())
+        ->toBe([
+            'outlet-'.$near->id,
+            'register-'.$register->id,
+            'outlet-'.$mid->id,
+            'outlet-'.$far->id,
+            'outlet-'.$outsideRadius->id,
+            'outlet-'.$noLocation->id,
+        ]);
+});
+
+test('visit targets search with coordinates keeps the nearest matches within the limit', function () {
+    $hierarchy = createVisitTargetsHierarchy();
+    $user = createVisitTargetsUser($hierarchy);
+
+    // Names run against distance: "Outlet 1" is the farthest (~5.5 km), "Outlet 5" the nearest (~1.1 km).
+    $outlets = collect(range(1, 5))->mapWithKeys(fn (int $index): array => [
+        $index => createOutletForVisitTarget($hierarchy, $index, sprintf('-6.2000,%.4f', 106.8000 + ((6 - $index) * 0.0100))),
+    ]);
+
+    $response = $this->actingAs($user, 'sanctum')
+        ->getJson('/api/visit/targets?context=extracall&search=Outlet&lat=-6.2000&lng=106.8000&limit=2');
+
+    $response->assertStatus(200);
+
+    expect(collect($response->json('data'))->pluck('id')->all())
+        ->toBe([$outlets[5]->id, $outlets[4]->id]);
+});
+
+test('visit targets search without coordinates stays in name order', function () {
+    $hierarchy = createVisitTargetsHierarchy();
+    $user = createVisitTargetsUser($hierarchy);
+
+    $far = createOutletForVisitTarget($hierarchy, 1, '-6.2000,106.9000');
+    $near = createOutletForVisitTarget($hierarchy, 2, '-6.2000,106.8010');
+
+    $response = $this->actingAs($user, 'sanctum')
+        ->getJson('/api/visit/targets?context=extracall&search=Outlet');
+
+    $response->assertStatus(200);
+
+    expect(collect($response->json('data'))->pluck('id')->all())->toBe([$far->id, $near->id]);
+});
+
 test('visit targets excludes approved and rejected registers for visit', function () {
     $hierarchy = createVisitTargetsHierarchy();
     $user = createVisitTargetsUser($hierarchy);

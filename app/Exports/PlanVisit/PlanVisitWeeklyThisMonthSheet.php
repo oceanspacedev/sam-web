@@ -42,7 +42,7 @@ class PlanVisitWeeklyThisMonthSheet implements FromCollection, WithColumnFormatt
             ->where('period_end', '>=', $start)
             ->with([
                 'visitable' => fn (MorphTo $morphTo) => $morphTo->morphWith([
-                    Outlet::class => ['badanusaha', 'divisi', 'region', 'cluster'],
+                    Outlet::class => ['badanusaha', 'divisi'],
                     Register::class => ['badanusaha', 'divisi', 'region', 'cluster'],
                 ]),
                 'realizedVisit',
@@ -51,6 +51,7 @@ class PlanVisitWeeklyThisMonthSheet implements FromCollection, WithColumnFormatt
             ->get();
 
         return $plans->map(function (PlanVisit $p) {
+            $prospect = $p->isRegisterVisit() ? $p->visitable : null;
             $targetType = '-';
             if ($p->isOutletVisit()) {
                 $targetType = 'Outlet';
@@ -70,12 +71,12 @@ class PlanVisitWeeklyThisMonthSheet implements FromCollection, WithColumnFormatt
                 'Jenis Target' => $targetType,
                 'Kode Outlet' => $p->visitable?->kode_outlet ?? '-',
                 'Nama Outlet' => $p->visitable?->nama_outlet ?? '-',
-                'Distrik' => $p->visitable?->distric ?? '-',
-                'Region' => $p->visitable?->region?->name ?? '-',
-                'Cluster' => $p->visitable?->cluster?->name ?? '-',
+                'Distrik' => $prospect?->distric ?? '-',
+                'Region' => $prospect?->region?->name ?? '-',
+                'Cluster' => $prospect?->cluster?->name ?? '-',
                 'Badan Usaha' => $p->visitable?->badanusaha?->name ?? '-',
                 'Divisi' => $p->visitable?->divisi?->name ?? '-',
-                'Status Realisasi' => $p->realized_at ? 'Sudah Realisasi' : 'Belum Realisasi',
+                'Status Realisasi' => $p->merged_at ? 'Digabung' : ($p->realized_at ? 'Sudah Realisasi' : 'Belum Realisasi'),
                 'Tanggal Realisasi' => $p->realized_at ? Carbon::parse($p->realized_at)->format('Y-m-d H:i') : '-',
             ];
         });

@@ -16,6 +16,7 @@ class CheckinVisitRequest extends FormRequest
         return [
             'outlet_id' => ['nullable', 'integer', 'exists:outlets,id', 'required_without:register_id', 'prohibited_if:register_id,*'],
             'register_id' => ['nullable', 'integer', 'exists:registers,id', 'required_without:outlet_id', 'prohibited_if:outlet_id,*'],
+            'outlet_detail_id' => ['nullable', 'integer', 'prohibits:register_id'],
             'picture_visit' => ['required', 'file', 'image', 'mimes:jpg,jpeg,png', 'max:10240'],
             'latlong_in' => ['required', 'string', 'regex:/^-?\d+(\.\d+)?,-?\d+(\.\d+)?$/'],
             'tipe_visit' => ['required', 'string', 'in:PLANNED,EXTRACALL'],

@@ -2,6 +2,8 @@
 
 namespace App\Http\Resources\Register;
 
+use App\Services\OutletRequests\OutletRequestAuthority;
+use App\Services\SystemSettingResolver;
 use App\Support\OrganizationalName;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
@@ -51,8 +53,8 @@ class RegisterResource extends JsonResource
     public function toArray(Request $request): array
     {
         $systemSettings = $request->attributes->get('system_setting_resolver');
-        if (! $systemSettings instanceof \App\Services\SystemSettingResolver) {
-            $systemSettings = app(\App\Services\SystemSettingResolver::class);
+        if (! $systemSettings instanceof SystemSettingResolver) {
+            $systemSettings = app(SystemSettingResolver::class);
             $request->attributes->set('system_setting_resolver', $systemSettings);
         }
 
@@ -104,6 +106,17 @@ class RegisterResource extends JsonResource
             'created_at' => Carbon::parse($this->created_at)->getPreciseTimestamp(3),
             'updated_at' => Carbon::parse($this->updated_at)->getPreciseTimestamp(3),
 
+            'outlet_request_id' => $this->whenLoaded('latestOutletRequest', fn () => $this->latestOutletRequest?->id),
+            'outlet_request_status' => $this->whenLoaded('latestOutletRequest', fn () => $this->latestOutletRequest?->status->value),
+            'outlet_request_step' => $this->whenLoaded('latestOutletRequest', fn () => $this->latestOutletRequest?->activeStep()?->role_name),
+            'match_result' => $this->match_result,
+            'matched_outlet_id' => $this->whenLoaded('matchedOutlet', fn () => $this->matchedOutlet->id),
+            'matched_outlet' => $this->whenLoaded('matchedOutlet', fn () => [
+                'id' => $this->matchedOutlet->id,
+                'kode_outlet' => $this->matchedOutlet->kode_outlet,
+                'nama_outlet' => $this->matchedOutlet->nama_outlet,
+            ]),
+
             // Relationships
             'region' => $this->whenLoaded('region', function () {
                 return OrganizationalName::resource($this->region);
@@ -140,10 +153,25 @@ class RegisterResource extends JsonResource
             ];
         }
 
-        return [
+        $flags = [
             'can_confirm' => $user->can('confirm', $this->resource),
             'can_reject' => $user->can('reject', $this->resource),
             'can_approve' => $user->can('approve', $this->resource),
+        ];
+
+        if (! $this->relationLoaded('latestOutletRequest') || ! $this->latestOutletRequest) {
+            return $flags;
+        }
+
+        $outletRequest = $this->latestOutletRequest;
+        $engine = $outletRequest->status->isOpen()
+            ? app(OutletRequestAuthority::class)->actions($user, $outletRequest)
+            : ['can_set_code' => false, 'can_reject' => false, 'can_approve' => false];
+
+        return [
+            'can_confirm' => $flags['can_confirm'] && $engine['can_set_code'],
+            'can_reject' => $flags['can_reject'] && $engine['can_reject'],
+            'can_approve' => $flags['can_approve'] && $engine['can_approve'] && $this->status === 'CONFIRMED',
         ];
     }
 }

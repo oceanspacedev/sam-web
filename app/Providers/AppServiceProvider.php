@@ -20,11 +20,15 @@ use App\Observers\PlanVisitObserver;
 use App\Observers\RegisterObserver;
 use App\Observers\UserObserver;
 use App\Observers\VisitObserver;
+use App\Services\OutletRequests\OutletRequestAuthority;
+use App\Services\SystemSettingResolver;
+use App\Support\SalesHierarchy;
 use App\Support\StorageDisk;
 use App\Support\WhatsAppNumber;
 use Dedoc\Scramble\Scramble;
 use Dedoc\Scramble\Support\Generator\OpenApi;
 use Dedoc\Scramble\Support\Generator\SecurityScheme;
+use Filament\Forms\Components\FileUpload;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
@@ -45,7 +49,9 @@ class AppServiceProvider extends ServiceProvider
     {
         // One resolver per request/job: list cells and API resources reuse the
         // loaded settings; SystemSetting events flush it after a change.
-        $this->app->scoped(\App\Services\SystemSettingResolver::class);
+        $this->app->scoped(SystemSettingResolver::class);
+        $this->app->scoped(SalesHierarchy::class);
+        $this->app->scoped(OutletRequestAuthority::class);
     }
 
     /**
@@ -72,7 +78,11 @@ class AppServiceProvider extends ServiceProvider
     {
         config([
             'livewire.temporary_file_upload.disk' => StorageDisk::temporary(),
+            // The largest upload of the panel, a store video. Every other field keeps the 12 MB below.
+            'livewire.temporary_file_upload.rules' => ['required', 'file', 'max:51200'],
         ]);
+
+        FileUpload::configureUsing(fn (FileUpload $upload): FileUpload => $upload->maxSize(12288));
     }
 
     /**

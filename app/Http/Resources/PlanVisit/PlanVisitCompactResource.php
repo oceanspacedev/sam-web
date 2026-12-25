@@ -2,6 +2,9 @@
 
 namespace App\Http\Resources\PlanVisit;
 
+use App\Http\Resources\Outlet\OutletDetailCompactResource;
+use App\Models\Outlet;
+use App\Services\SystemSettingResolver;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
@@ -35,8 +38,8 @@ class PlanVisitCompactResource extends JsonResource
     public function toArray(Request $request): array
     {
         $systemSettings = $request->attributes->get('system_setting_resolver');
-        if (! $systemSettings instanceof \App\Services\SystemSettingResolver) {
-            $systemSettings = app(\App\Services\SystemSettingResolver::class);
+        if (! $systemSettings instanceof SystemSettingResolver) {
+            $systemSettings = app(SystemSettingResolver::class);
             $request->attributes->set('system_setting_resolver', $systemSettings);
         }
 
@@ -49,6 +52,9 @@ class PlanVisitCompactResource extends JsonResource
         $targetType = $isRegisterVisit ? 'register' : 'outlet';
         $targetTypeLabel = $isRegisterVisit ? 'REGISTER' : 'OUTLET';
         $targetBadgeLabel = $isRegisterVisit ? $registerType : 'OUTLET';
+        $place = ! $isRegisterVisit && $this->visitable instanceof Outlet
+            ? $this->visitable->pointFor($request->user())
+            : $this->visitable;
 
         return [
             'id' => $this->id,
@@ -79,39 +85,46 @@ class PlanVisitCompactResource extends JsonResource
                 'nama_lengkap' => $this->creator->nama_lengkap,
             ] : null),
             'can_delete' => $this->canBeDeletedFromApp(),
-            'visitable' => $this->whenLoaded('visitable', function () use ($systemSettings, $targetType, $targetTypeLabel, $registerType, $targetBadgeLabel) {
+            'review_reason' => $this->review_reason,
+            'can_check_in' => $this->review_reason === null,
+            'visitable' => $this->whenLoaded('visitable', function () use ($systemSettings, $targetType, $targetTypeLabel, $registerType, $targetBadgeLabel, $place, $isRegisterVisit, $request) {
                 return [
                     'id' => $this->visitable?->id,
                     'kode_outlet' => $this->visitable?->kode_outlet,
                     'nama_outlet' => $this->visitable?->nama_outlet,
-                    'distric' => $this->visitable?->distric,
-                    'latlong' => $this->visitable?->latlong,
-                    'alamat_outlet' => $this->visitable?->alamat_outlet,
+                    'distric' => $place?->distric,
+                    'latlong' => $place?->latlong,
+                    'alamat_outlet' => $place?->alamat_outlet,
                     'target_type' => $targetType,
                     'target_type_label' => $targetTypeLabel,
                     'type_register' => $registerType,
                     'register_type' => $registerType,
                     'target_badge_label' => $targetBadgeLabel,
-                    'radius' => $this->visitable_type === \App\Models\Outlet::class
-                        ? ($this->visitable?->radius ? (int) $this->visitable->radius : 100)
+                    'radius' => $this->visitable_type === Outlet::class
+                        ? ($place?->radius ? (int) $place->radius : 100)
                         : $systemSettings->defaultRegisterRadiusForIds(
                             $this->visitable?->badanusaha_id ? (int) $this->visitable->badanusaha_id : null,
                             $this->visitable?->divisi_id ? (int) $this->visitable->divisi_id : null,
                             $this->visitable?->region_id ? (int) $this->visitable->region_id : null,
                             $this->visitable?->cluster_id ? (int) $this->visitable->cluster_id : null,
                         ),
+                    'operational_status' => $isRegisterVisit ? null : $this->visitable?->operational_status?->value,
+                    'details' => $this->when(
+                        ! $isRegisterVisit && (bool) $this->visitable?->relationLoaded('details'),
+                        fn () => OutletDetailCompactResource::collection($this->visitable->detailsFor($request->user())),
+                    ),
                 ];
             }),
             // Backward compatibility
-            'outlet' => $this->whenLoaded('visitable', function () {
+            'outlet' => $this->whenLoaded('visitable', function () use ($place) {
                 return $this->isOutletVisit() ? [
                     'id' => $this->visitable?->id,
                     'kode_outlet' => $this->visitable?->kode_outlet,
                     'nama_outlet' => $this->visitable?->nama_outlet,
-                    'distric' => $this->visitable?->distric,
-                    'latlong' => $this->visitable?->latlong,
-                    'alamat_outlet' => $this->visitable?->alamat_outlet,
-                    'radius' => $this->visitable?->radius ? (int) $this->visitable->radius : 100,
+                    'distric' => $place?->distric,
+                    'latlong' => $place?->latlong,
+                    'alamat_outlet' => $place?->alamat_outlet,
+                    'radius' => $place?->radius ? (int) $place->radius : 100,
                 ] : null;
             }),
             'register' => $this->whenLoaded('visitable', function () use ($systemSettings) {

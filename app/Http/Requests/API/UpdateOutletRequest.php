@@ -19,6 +19,8 @@ class UpdateOutletRequest extends FormRequest
             'nama_pemilik_outlet' => ['nullable', 'string', 'max:255'],
             'nomer_tlp_outlet' => ['nullable', 'string', 'max:50'],
             'latlong' => ['nullable', 'string', 'regex:/^-?\d+(\.\d+)?,-?\d+(\.\d+)?$/'],
+            'outlet_detail_id' => ['sometimes', 'nullable', 'integer'],
+            'client_request_id' => ['sometimes', 'nullable', 'string', 'max:64'],
         ];
 
         // Prefer named upload fields that match DB columns.

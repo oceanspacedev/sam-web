@@ -2,15 +2,20 @@
 
 namespace App\Models;
 
+use App\Enums\OperationalStatus;
 use App\Services\RegisterAttributeService;
+use App\Support\OrganizationalEffectiveGrants;
 use App\Traits\CleansUpMedia;
 use App\Traits\HasOrganizationalScope;
+use Closure;
 use DateTimeInterface;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\Relations\MorphMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
 
@@ -25,13 +30,105 @@ class Outlet extends Model
         'id',
     ];
 
+    protected $attributes = [
+        'operational_status' => 'ACTIVE',
+        'version' => 1,
+    ];
+
     protected $casts = [
         'custom_attributes' => 'array',
         'last_reset_at' => 'datetime',
         'reset_count_yearly' => 'integer',
         'limit' => 'integer',
         'radius' => 'integer',
+        'operational_status' => OperationalStatus::class,
+        'version' => 'integer',
+        'reopen_on' => 'date',
+        'status_changed_at' => 'datetime',
     ];
+
+    /** What a request shows or writes. A change sends the approver back to look again. */
+    public const VERSIONED_FIELDS = [
+        'kode_outlet', 'nama_outlet', 'nama_pemilik_outlet', 'nomer_tlp_outlet', 'badanusaha_id', 'divisi_id',
+        'operational_status',
+    ];
+
+    /** legacy_review of a BASE-CBn master archived as a point of BASE; its code is provenance only. */
+    public const BRANCH_MERGED = 'BRANCH_MERGED';
+
+    protected static function booted(): void
+    {
+        static::restoring(fn (self $outlet): ?bool => $outlet->legacy_review === self::BRANCH_MERGED ? false : null);
+
+        static::saving(function (self $outlet): void {
+            if (! $outlet->exists || $outlet->isDirty('kode_outlet')) {
+                $outlet->code_key = self::codeKey($outlet->kode_outlet);
+            }
+
+            if ($outlet->exists && $outlet->isDirty(self::VERSIONED_FIELDS)) {
+                $outlet->version = (int) $outlet->getOriginal('version') + 1;
+            }
+        });
+    }
+
+    public static function codeKey(?string $kodeOutlet): ?string
+    {
+        $key = mb_strtoupper(trim((string) $kodeOutlet));
+
+        return $key === '' ? null : $key;
+    }
+
+    /** BASE for a legacy branch code BASE-CB<digits>, null for any other code. */
+    public static function branchBaseCode(?string $kodeOutlet): ?string
+    {
+        if (preg_match('/^(.+)-CB\d+$/u', (string) self::codeKey($kodeOutlet), $match) !== 1) {
+            return null;
+        }
+
+        return trim($match[1]) === '' ? null : trim($match[1]);
+    }
+
+    public static function findByCode(int $divisiId, ?string $kodeOutlet, ?int $exceptId = null): ?self
+    {
+        $key = self::codeKey($kodeOutlet);
+
+        if ($key === null) {
+            return null;
+        }
+
+        return self::withTrashed()
+            ->where('divisi_id', $divisiId)
+            ->where(fn (Builder $query) => $query->where('code_key', $key)->orWhere('kode_outlet', $kodeOutlet))
+            ->where(fn (Builder $query) => $query->whereNull('legacy_review')->orWhere('legacy_review', '!=', self::BRANCH_MERGED))
+            ->when($exceptId, fn (Builder $query) => $query->whereKeyNot($exceptId))
+            ->orderBy('id')
+            ->first();
+    }
+
+    public function details(): HasMany
+    {
+        return $this->hasMany(OutletDetail::class)->orderBy('id');
+    }
+
+    public function primaryDetail(): HasOne
+    {
+        return $this->hasOne(OutletDetail::class)->oldestOfMany();
+    }
+
+    public function requests(): HasMany
+    {
+        return $this->hasMany(OutletRequest::class);
+    }
+
+    public function observations(): HasMany
+    {
+        return $this->hasMany(OutletObservation::class);
+    }
+
+    public function isOperational(): bool
+    {
+        return $this->operational_status === null || $this->operational_status === OperationalStatus::Active;
+    }
 
     protected array $mediaCleanupFields = [
         'poto_shop_sign',
@@ -183,6 +280,17 @@ class Outlet extends Model
         return $query->whereNull('deleted_at');
     }
 
+    /** By code, by name, or by the name of one of its points: a branch goes by its own name. */
+    public function scopeMatching(Builder $query, string $search): Builder
+    {
+        $like = '%'.addcslashes($search, '%_\\').'%';
+
+        return $query->where(fn (Builder $q) => $q
+            ->where('outlets.kode_outlet', 'like', $like)
+            ->orWhere('outlets.nama_outlet', 'like', $like)
+            ->orWhereIn('outlets.id', OutletDetail::query()->where('name', 'like', $like)->select('outlet_id')));
+    }
+
     public function scopeFilter(Builder $query, ?string $search): Builder
     {
         if (empty($search)) {
@@ -190,8 +298,7 @@ class Outlet extends Model
         }
 
         return $query->where(function (Builder $q) use ($search) {
-            $q->where('kode_outlet', 'like', "%{$search}%")
-                ->orWhere('nama_outlet', 'like', "%{$search}%")
+            $q->matching($search)
                 ->orWhere('alamat_outlet', 'like', "%{$search}%")
                 ->orWhere('nama_pemilik_outlet', 'like', "%{$search}%");
         });
@@ -235,6 +342,97 @@ class Outlet extends Model
             ->limit($limit);
     }
 
+    public function scopeVisibleTo(Builder $query, User $user): Builder
+    {
+        if (! $user->role) {
+            return $query->whereRaw('1 = 0');
+        }
+
+        if ($user->role->hasFullAccess()) {
+            return $query;
+        }
+
+        return $query->whereHas('details', fn (Builder $details) => $details->visibleTo($user));
+    }
+
+    public function scopeWithAccessibleDetails(Builder $query, User $user, bool $activeOnly = false): Builder
+    {
+        return $query->with(['details' => self::accessibleDetails($user, $activeOnly)]);
+    }
+
+    /** The `details` eager-load constraint of {@see scopeWithAccessibleDetails()}, for nested loads. */
+    public static function accessibleDetails(User $user, bool $activeOnly = false): Closure
+    {
+        return fn (HasMany $details) => $details
+            ->visibleTo($user)
+            ->when($activeOnly, fn (Builder $points) => $points->active())
+            ->with(OutletDetail::PLACE_RELATIONS);
+    }
+
+    /** @return Collection<int, OutletDetail> */
+    public function detailsFor(?User $viewer): Collection
+    {
+        if (! $viewer) {
+            return new Collection;
+        }
+
+        if (! $this->relationLoaded('details')) {
+            return $this->details()->visibleTo($viewer)->with(OutletDetail::PLACE_RELATIONS)->get();
+        }
+
+        return $this->details->filter(fn (OutletDetail $detail): bool => $detail->isVisibleTo($viewer))->values();
+    }
+
+    public function pointFor(?User $viewer, ?int $preferredId = null): ?OutletDetail
+    {
+        $points = $this->detailsFor($viewer);
+
+        return ($preferredId ? $points->firstWhere('id', $preferredId) : null) ?? $points->first();
+    }
+
+    public function isVisibleTo(User $user): bool
+    {
+        if (! $user->role) {
+            return false;
+        }
+
+        if ($user->role->hasFullAccess()) {
+            return true;
+        }
+
+        $grants = $user->getEffectiveOrganizationalGrants();
+
+        return $this->details->contains(fn (OutletDetail $detail): bool => OrganizationalEffectiveGrants::coversRecord(
+            $grants,
+            $detail->badanusaha_id ? (int) $detail->badanusaha_id : null,
+            $detail->divisi_id ? (int) $detail->divisi_id : null,
+            $detail->region_id ? (int) $detail->region_id : null,
+            $detail->cluster_id ? (int) $detail->cluster_id : null,
+        ));
+    }
+
+    public function isWhollyCoveredBy(User $user): bool
+    {
+        if (! $user->role) {
+            return false;
+        }
+
+        if ($user->role->hasFullAccess()) {
+            return true;
+        }
+
+        $grants = $user->getEffectiveOrganizationalGrants();
+        $points = $this->details()->get(['id', 'badanusaha_id', 'divisi_id', 'region_id', 'cluster_id']);
+
+        return $points->isNotEmpty() && $points->every(fn (OutletDetail $detail): bool => OrganizationalEffectiveGrants::coversRecord(
+            $grants,
+            $detail->badanusaha_id ? (int) $detail->badanusaha_id : null,
+            $detail->divisi_id ? (int) $detail->divisi_id : null,
+            $detail->region_id ? (int) $detail->region_id : null,
+            $detail->cluster_id ? (int) $detail->cluster_id : null,
+        ));
+    }
+
     /**
      * Scope query to outlets accessible by the given user based on RBAC.
      * Uses effective OR grants from the user's organizational pivots.
@@ -249,7 +447,7 @@ class Outlet extends Model
 
         $grants = $user->getEffectiveOrganizationalGrants();
 
-        return \App\Support\OrganizationalEffectiveGrants::applyOrColumns($query, $grants, $query->getModel()->getTable(), [
+        return OrganizationalEffectiveGrants::applyOrColumns($query, $grants, $query->getModel()->getTable(), [
             'badanusaha' => 'badanusaha_id',
             'divisi' => 'divisi_id',
             'region' => 'region_id',

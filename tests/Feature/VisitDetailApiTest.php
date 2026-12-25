@@ -138,7 +138,7 @@ test('monitor user can fetch another user visit detail', function (): void {
         ->assertJsonPath('data.outlet.kode_outlet', 'VISIT-DETAIL-002');
 });
 
-test('monitor visit detail lookup ignores current cluster assignments', function (): void {
+test('a monitor opens a visit where it took place, not by the sales current assignment, and nothing outside scope', function (): void {
     $permission = Permission::firstOrCreate([
         'name' => 'ViewAny:Visit',
         'guard_name' => 'web',
@@ -170,6 +170,12 @@ test('monitor visit detail lookup ignores current cluster assignments', function
     ]);
 
     $this->actingAs($monitor, 'sanctum')
+        ->getJson("/api/visit/{$visit->id}")
+        ->assertNotFound();
+
+    $monitor->clusters()->attach($visitHierarchy['cluster_id']);
+
+    $this->actingAs($monitor->fresh(), 'sanctum')
         ->getJson("/api/visit/{$visit->id}")
         ->assertOk()
         ->assertJsonPath('data.id', $visit->id)

@@ -116,8 +116,8 @@ it('does not n+1 when loading outlet admin table relations', function (): void {
             ->each(function (Outlet $outlet): void {
                 $outlet->badanusaha?->name;
                 $outlet->divisi?->name;
-                $outlet->region?->name;
-                $outlet->cluster?->name;
+                OutletResource::shownPoint($outlet)?->region?->name;
+                OutletResource::shownPoint($outlet)?->cluster?->name;
             });
     });
 });

@@ -9,6 +9,7 @@ use App\Models\Region;
 use App\Models\Role;
 use App\Services\OrganizationalCacheService;
 use App\Support\OrganizationalPivotSync;
+use App\Support\SalesHierarchy;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Cache;
 
@@ -50,6 +51,10 @@ class OrganizationalObserver
         $class = get_class($model);
 
         Cache::forget('diagram_jabatan:tree:v2');
+
+        if ($class === Role::class) {
+            app(SalesHierarchy::class)->forget();
+        }
 
         match ($class) {
             BadanUsaha::class => $this->cacheService->clearBadanUsahaCache(),

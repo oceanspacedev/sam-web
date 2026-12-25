@@ -10,7 +10,13 @@
  * that invariants hold across all valid executions.
  */
 
+use App\Http\Middleware\RateLimitUploads;
+use App\Models\BadanUsaha;
+use App\Models\Cluster;
+use App\Models\Division;
 use App\Models\Outlet;
+use App\Models\Region;
+use App\Models\Role;
 use App\Models\User;
 use App\Models\Visit;
 use Illuminate\Http\UploadedFile;
@@ -24,7 +30,7 @@ beforeEach(function () {
     Storage::fake('s3');
 
     // Disable rate limiting middleware that requires Redis
-    $this->withoutMiddleware(\App\Http\Middleware\RateLimitUploads::class);
+    $this->withoutMiddleware(RateLimitUploads::class);
 });
 
 /**
@@ -34,12 +40,12 @@ function createUserWithHierarchy(): array
 {
     $suffix = uniqid();
 
-    $bu = \App\Models\BadanUsaha::create(['code' => 'BU_'.$suffix, 'name' => 'BU-'.$suffix]);
-    $div = \App\Models\Division::create(['code' => 'DIV_'.$suffix, 'name' => 'DIV-'.$suffix, 'badanusaha_id' => $bu->id]);
-    $reg = \App\Models\Region::create(['code' => 'REG_'.$suffix, 'name' => 'REG-'.$suffix, 'badanusaha_id' => $bu->id, 'divisi_id' => $div->id]);
-    $clus = \App\Models\Cluster::create(['code' => 'CLUS_'.$suffix, 'name' => 'CLUS-'.$suffix, 'badanusaha_id' => $bu->id, 'divisi_id' => $div->id, 'region_id' => $reg->id]);
+    $bu = BadanUsaha::create(['code' => 'BU_'.$suffix, 'name' => 'BU-'.$suffix]);
+    $div = Division::create(['code' => 'DIV_'.$suffix, 'name' => 'DIV-'.$suffix, 'badanusaha_id' => $bu->id]);
+    $reg = Region::create(['code' => 'REG_'.$suffix, 'name' => 'REG-'.$suffix, 'badanusaha_id' => $bu->id, 'divisi_id' => $div->id]);
+    $clus = Cluster::create(['code' => 'CLUS_'.$suffix, 'name' => 'CLUS-'.$suffix, 'badanusaha_id' => $bu->id, 'divisi_id' => $div->id, 'region_id' => $reg->id]);
 
-    $role = \App\Models\Role::create([
+    $role = Role::create([
         'name' => 'DM-'.$suffix,
         'can_access_web' => true,
         'organizational_scope_level' => 'cluster',
@@ -80,13 +86,14 @@ function createOutletInScope(array $hierarchy): Outlet
 }
 
 /**
- * Helper to generate valid checkin data
+ * Helper to generate valid checkin data: at the outlet, since the server
+ * now refuses a check-in outside the point's radius.
  */
 function generateValidCheckinData(int $outletId): array
 {
     return [
         'outlet_id' => $outletId,
-        'latlong_in' => fake()->latitude(-8, -6).','.fake()->longitude(106, 115),
+        'latlong_in' => Outlet::query()->find($outletId)?->latlong ?? fake()->latitude(-8, -6).','.fake()->longitude(106, 115),
         'tipe_visit' => 'EXTRACALL',
         'picture_visit' => UploadedFile::fake()->image('checkin.jpg', 800, 600),
     ];
@@ -193,10 +200,10 @@ test('Property 18b: Checkin Outlet Validation - checkin at outlet outside scope 
 
         // Create a different organizational hierarchy (outside user's scope)
         $otherSuffix = uniqid('other');
-        $otherBu = \App\Models\BadanUsaha::create(['code' => 'OTHER_BU_'.$otherSuffix, 'name' => 'OTHER-BU-'.$otherSuffix]);
-        $otherDiv = \App\Models\Division::create(['code' => 'OTHER_DIV_'.$otherSuffix, 'name' => 'OTHER-DIV-'.$otherSuffix, 'badanusaha_id' => $otherBu->id]);
-        $otherReg = \App\Models\Region::create(['code' => 'OTHER_REG_'.$otherSuffix, 'name' => 'OTHER-REG-'.$otherSuffix, 'badanusaha_id' => $otherBu->id, 'divisi_id' => $otherDiv->id]);
-        $otherClus = \App\Models\Cluster::create(['code' => 'OTHER_CLUS_'.$otherSuffix, 'name' => 'OTHER-CLUS-'.$otherSuffix, 'badanusaha_id' => $otherBu->id, 'divisi_id' => $otherDiv->id, 'region_id' => $otherReg->id]);
+        $otherBu = BadanUsaha::create(['code' => 'OTHER_BU_'.$otherSuffix, 'name' => 'OTHER-BU-'.$otherSuffix]);
+        $otherDiv = Division::create(['code' => 'OTHER_DIV_'.$otherSuffix, 'name' => 'OTHER-DIV-'.$otherSuffix, 'badanusaha_id' => $otherBu->id]);
+        $otherReg = Region::create(['code' => 'OTHER_REG_'.$otherSuffix, 'name' => 'OTHER-REG-'.$otherSuffix, 'badanusaha_id' => $otherBu->id, 'divisi_id' => $otherDiv->id]);
+        $otherClus = Cluster::create(['code' => 'OTHER_CLUS_'.$otherSuffix, 'name' => 'OTHER-CLUS-'.$otherSuffix, 'badanusaha_id' => $otherBu->id, 'divisi_id' => $otherDiv->id, 'region_id' => $otherReg->id]);
 
         // Create outlet in different scope
         $outletOutsideScope = Outlet::create([

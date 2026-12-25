@@ -3,6 +3,7 @@
 namespace App\Exports\PlanVisit;
 
 use App\Support\PlanVisitReportPeriod;
+use Maatwebsite\Excel\Concerns\Export;
 use Maatwebsite\Excel\Concerns\WithMultipleSheets;
 
 /**
@@ -13,7 +14,7 @@ use Maatwebsite\Excel\Concerns\WithMultipleSheets;
  * the 17-column template of PlanVisitWeeklyReportExport. One week is exported
  * as that single sheet, unchanged.
  */
-class PlanVisitPeriodReportExport implements WithMultipleSheets
+class PlanVisitPeriodReportExport implements Export, WithMultipleSheets
 {
     /**
      * @param  array<string, mixed>  $report  result of PlanVisitWeeklyReport::forTeamPeriod()

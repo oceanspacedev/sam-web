@@ -9,6 +9,7 @@ use Filament\Actions\Exports\ExportColumn;
 use Filament\Actions\Exports\Models\Export;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\MorphTo;
+use Illuminate\Support\Facades\Auth;
 
 class VisitExporter extends BaseExporter
 {
@@ -19,8 +20,9 @@ class VisitExporter extends BaseExporter
         return $query->with([
             'user.role',
             'realizedPlanVisit',
+            'outletRequest:id,type,status',
             'visitable' => fn (MorphTo $morphTo) => $morphTo->morphWith([
-                Outlet::class => ['badanusaha', 'divisi', 'region', 'cluster'],
+                Outlet::class => ['badanusaha', 'divisi'],
                 Register::class => ['badanusaha', 'divisi', 'region', 'cluster'],
             ]),
         ]);
@@ -87,11 +89,11 @@ class VisitExporter extends BaseExporter
 
             ExportColumn::make('visitable_region')
                 ->label('Region')
-                ->formatStateUsing(fn ($state, Visit $record): string => $record->visitable?->region?->name ?: '-'),
+                ->formatStateUsing(fn ($state, Visit $record): string => $record->placeFor(Auth::user())['region'] ?: '-'),
 
             ExportColumn::make('visitable_cluster')
                 ->label('Cluster')
-                ->formatStateUsing(fn ($state, Visit $record): string => $record->visitable?->cluster?->name ?: '-'),
+                ->formatStateUsing(fn ($state, Visit $record): string => $record->placeFor(Auth::user())['cluster'] ?: '-'),
 
             ExportColumn::make('picture_visit_in')
                 ->label('Foto CI')
@@ -128,6 +130,10 @@ class VisitExporter extends BaseExporter
             ExportColumn::make('laporan_visit')
                 ->label('Laporan')
                 ->default('-'),
+
+            ExportColumn::make('approval_note')
+                ->label('Catatan Persetujuan')
+                ->formatStateUsing(fn ($state, Visit $record): string => $record->approvalNote() ?? '-'),
         ];
     }
 

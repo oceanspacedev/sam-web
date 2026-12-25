@@ -32,6 +32,7 @@ class UserResource extends JsonResource
             'whatsapp_number' => $this->whatsapp_number,
             'nomor_whatsapp' => $this->whatsapp_number,
             'whatsapp_verified_at' => $this->whatsapp_verified_at,
+            'whatsapp_notifications' => $this->whatsapp_notifications,
 
             // Support multiple: return arrays
             'badan_usahas' => $this->whenLoaded('badanUsahas', function () {

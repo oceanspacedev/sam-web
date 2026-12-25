@@ -5,6 +5,7 @@ namespace App\Http\Resources\Visit;
 use App\Http\Resources\Outlet\OutletResource;
 use App\Http\Resources\Register\RegisterResource;
 use App\Http\Resources\UserResource;
+use App\Models\Outlet;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
@@ -44,11 +45,14 @@ class VisitResource extends JsonResource
             'id' => $this->id,
             'tanggal_visit' => Carbon::parse($this->tanggal_visit)->getPreciseTimestamp(3),
             'user_id' => $this->user_id,
-            'visitable_type' => $this->visitable_type === \App\Models\Outlet::class ? 'outlet' : 'register',
+            'visitable_type' => $this->visitable_type === Outlet::class ? 'outlet' : 'register',
             'visitable_id' => $this->visitable_id,
             // Backward compatibility
             'outlet_id' => $this->outlet_id,
             'register_id' => $this->register_id,
+            'outlet_detail_id' => $this->outlet_detail_id,
+            'outlet_detail_snapshot' => $this->resource->snapshotFor($request->user()),
+            'approval_note' => $this->resource->approvalNote(),
             'tipe_visit' => $this->tipe_visit,
             'latlong_in' => $this->latlong_in,
             'latlong_out' => $this->latlong_out,
@@ -63,7 +67,7 @@ class VisitResource extends JsonResource
             // Relationships
             'visitable' => $this->whenLoaded('visitable', function () {
                 if ($this->isOutletVisit()) {
-                    return $this->visitable ? new OutletResource($this->visitable) : null;
+                    return $this->visitable ? (new OutletResource($this->visitable))->preferringPoint($this->outlet_detail_id) : null;
                 }
 
                 return $this->visitable ? new RegisterResource($this->visitable) : null;
@@ -71,7 +75,7 @@ class VisitResource extends JsonResource
             // Backward compatibility
             'outlet' => $this->whenLoaded('visitable', function () {
                 return $this->isOutletVisit() && $this->visitable
-                    ? new OutletResource($this->visitable)
+                    ? (new OutletResource($this->visitable))->preferringPoint($this->outlet_detail_id)
                     : null;
             }),
             'register' => $this->whenLoaded('visitable', function () {

@@ -424,12 +424,12 @@
                     this.$refs.roleTree.replaceChildren();
 
                     const esc = (v) => String(v ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-                    const chip = (label, val, extra) => `<span class="ochip ${extra || ''}">${label} <b>${val}</b></span>`;
+                    const chip = (label, val, extra) => `<span class="ochip ${extra || ''}">${label} <b>${val}<\/b><\/span>`;
                     const levelLabels = { bu: 'Badan Usaha', div: 'Division', reg: 'Region', clu: 'Cluster' };
                     const userChip = (node, level) => {
                         const count = node.user_count || 0;
                         if (!count) return '';
-                        return `<button type="button" class="ochip ochip-action ochip-user" data-node-id="${esc(String(node.id))}" data-level="${esc(level)}" data-node-name="${esc(node.name || '-')}" data-node-code="${esc(node.code || '')}" data-area-label="${esc(levelLabels[level] || 'area')}" aria-label="Lihat daftar user ${esc(node.name || '-')}">User <b>${count}</b></button>`;
+                        return `<button type="button" class="ochip ochip-action ochip-user" data-node-id="${esc(String(node.id))}" data-level="${esc(level)}" data-node-name="${esc(node.name || '-')}" data-node-code="${esc(node.code || '')}" data-area-label="${esc(levelLabels[level] || 'area')}" aria-label="Lihat daftar user ${esc(node.name || '-')}">User <b>${count}<\/b><\/button>`;
                     };
 
                     const lvlRing = {
@@ -453,10 +453,10 @@
                             clu: userChip(node, level),
                         }[level];
                         li.innerHTML = `<div class="${cardBase} ${lvlRing[level]}">` +
-                            (hasKids ? `<span class="toggle"></span>` : '') +
-                            `<div class="oname">${esc(node.name || '-')}</div>` +
-                            (node.code ? `<div class="ocode">${esc(node.code)}</div>` : '') +
-                            `<div class="obadges">${badges}</div></div>`;
+                            (hasKids ? `<span class="toggle"><\/span>` : '') +
+                            `<div class="oname">${esc(node.name || '-')}<\/div>` +
+                            (node.code ? `<div class="ocode">${esc(node.code)}<\/div>` : '') +
+                            `<div class="obadges">${badges}<\/div><\/div>`;
                         if (hasKids) {
                             const ul = document.createElement('ul');
                             ul.style.display = expanded ? 'flex' : 'none';
@@ -475,13 +475,13 @@
                         const hasKids = !!(node.children && node.children.length);
                         const expanded = depth < 2;
                         const sc = node.scope_level || '';
-                        const badges = `<span class="ochip ${scopeCls[sc] || ''}">scope: <b>${esc(sc)}</b></span>` +
-                            (node.can_access_web ? `<span class="ochip">web <b class="text-emerald-600 dark:text-emerald-400">✓</b></span>` : `<span class="ochip">web <b class="text-gray-400">✗</b></span>`) +
-                            (hasKids ? `<span class="ochip" style="background:rgb(245 158 11);color:#fff;border-color:rgb(245 158 11)"><b style="color:#fff">${node.children.length}</b></span>` : '');
+                        const badges = `<span class="ochip ${scopeCls[sc] || ''}">scope: <b>${esc(sc)}<\/b><\/span>` +
+                            (node.can_access_web ? `<span class="ochip">web <b class="text-emerald-600 dark:text-emerald-400">✓<\/b><\/span>` : `<span class="ochip">web <b class="text-gray-400">✗<\/b><\/span>`) +
+                            (hasKids ? `<span class="ochip" style="background:rgb(245 158 11);color:#fff;border-color:rgb(245 158 11)"><b style="color:#fff">${node.children.length}<\/b><\/span>` : '');
                         li.innerHTML = `<div class="${cardBase} ${lvlRing.role}">` +
-                            (hasKids ? `<span class="toggle"></span>` : '') +
-                            `<div class="oname">${esc(node.name)}</div>` +
-                            `<div class="obadges">${badges}</div></div>`;
+                            (hasKids ? `<span class="toggle"><\/span>` : '') +
+                            `<div class="oname">${esc(node.name)}<\/div>` +
+                            `<div class="obadges">${badges}<\/div><\/div>`;
                         if (hasKids) {
                             const ul = document.createElement('ul');
                             ul.style.display = expanded ? 'flex' : 'none';

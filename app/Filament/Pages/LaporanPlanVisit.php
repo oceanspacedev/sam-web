@@ -315,6 +315,20 @@ class LaporanPlanVisit extends Page implements HasTable
                         ->alignCenter()
                         ->sortable()
                         ->toggleable(isToggledHiddenByDefault: true),
+                    TextColumn::make('total_activities')
+                        ->wrapHeader()
+                        ->label('Total Aktivitas')
+                        ->tooltip('Semua kunjungan valid, terencana dan extracall.')
+                        ->numeric()
+                        ->alignCenter()
+                        ->sortable(),
+                    TextColumn::make('unique_outlets')
+                        ->wrapHeader()
+                        ->label('Toko Terjangkau')
+                        ->tooltip('Outlet berbeda yang benar-benar dikunjungi; beberapa gerai satu outlet dihitung satu.')
+                        ->numeric()
+                        ->alignCenter()
+                        ->sortable(),
                 ])
                     ->label(fn (): string => 'Kunjungan Minggu '.$this->period()->weekLabel())
                     ->alignment(Alignment::Center),
@@ -416,7 +430,7 @@ class LaporanPlanVisit extends Page implements HasTable
         return Section::make()
             ->contained(false)
             ->gridContainer()
-            ->columns(['default' => 1, 'sm' => 2, 'xl' => 5])
+            ->columns(['default' => 1, 'sm' => 2, 'xl' => 4])
             ->schema(fn (): array => $this->stats());
     }
 
@@ -463,6 +477,24 @@ class LaporanPlanVisit extends Page implements HasTable
                 ->icon('heroicon-o-bolt')
                 ->description(self::formatPercent($summary['persen_extracall']).' dari plan')
                 ->descriptionColor('info'),
+            Stat::make('Total Aktivitas', $number($summary['total_activities']))
+                ->icon('heroicon-o-map-pin')
+                ->description('Kunjungan valid, terencana dan extracall'),
+            Stat::make('Toko Terjangkau', $number($summary['unique_outlets']))
+                ->icon('heroicon-o-building-storefront')
+                ->description('Outlet berbeda yang dikunjungi'),
+            Stat::make('Titik Aktif', $number($summary['active_details']))
+                ->icon('heroicon-o-map')
+                ->description('Gerai yang masih aktif di outlet yang dikunjungi'),
+            Stat::make('Prospek Dikunjungi', $number($summary['unique_prospects']))
+                ->icon('heroicon-o-user-group')
+                ->description('Prospek unik yang belum tertaut ke outlet'),
+            Stat::make('Outlet Baru', $number($summary['new_outlets']))
+                ->icon('heroicon-o-building-office-2')
+                ->description('Pelanggan baru dari NOO yang disetujui'),
+            Stat::make('Tambah Titik', $number($summary['added_details']))
+                ->icon('heroicon-o-plus-circle')
+                ->description('Gerai tambahan yang disetujui'),
         ];
     }
 
@@ -479,6 +511,8 @@ class LaporanPlanVisit extends Page implements HasTable
                     Text::make('Kunjungan dibedakan menurut jenisnya: terencana atau dadakan.'),
                     Text::make('Ambang warna status, porsi plan, dan LEAD/NOO diatur per wilayah di System Settings: tiap baris memakai aturan wilayah sales itu, ringkasan memakai aturan wilayah Anda.'),
                     Text::make('Lebih dari satu minggu: tiap minggu dihitung sendiri lalu dijumlahkan. Toko yang di-plan di dua minggu dihitung dua plan, dan plan hanya tervisit oleh kunjungan di minggu yang sama.'),
+                    Text::make('Toko Terjangkau dan Prospek Dikunjungi menghitung setiap toko atau prospek satu kali dalam periode yang dipilih, meski dikunjungi beberapa sales atau pada minggu berbeda. Titik Aktif memakai status gerai saat ini.'),
+                    Text::make('NOO yang menghasilkan pelanggan baru masuk ke Outlet Baru. Jika NOO dialihkan untuk membuka gerai pelanggan lama, hasilnya masuk ke Tambah Titik. Keduanya dicatat untuk sales pengaju pada tanggal persetujuan akhir.'),
                     Text::make('Filter Atasan menampilkan seluruh tim di bawahnya (semua tingkat, mis. RGM → ASM → sales), tetap terbatas pada wilayah akses Anda.'),
                     Text::make('Minggu yang belum selesai berstatus Sementara dan ditampilkan abu-abu.'),
                 ]),
@@ -635,6 +669,8 @@ class LaporanPlanVisit extends Page implements HasTable
                 'plan_tervisit' => (int) $row['plan_tervisit'],
                 'plan_tidak_tervisit' => (int) $row['plan_tidak_tervisit'],
                 'extracall' => (int) $row['extracall'],
+                'total_activities' => (int) $row['total_activities'],
+                'unique_outlets' => (int) $row['unique_outlets'],
                 'persen_plan_visit' => $row['persen_plan_visit'],
                 'persen_extracall' => $row['persen_extracall'],
                 'porsi_plan' => $row['porsi_plan'],

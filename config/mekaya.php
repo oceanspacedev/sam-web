@@ -19,9 +19,4 @@ return [
         'favicon' => 'icon/samsam.png',
     ],
 
-    'settings' => [
-        'name' => env('APP_NAME', 'Mekaya'),
-        'email' => env('MAIL_FROM_ADDRESS', 'admin@admin.com'),
-    ],
-
 ];

@@ -2,35 +2,43 @@
 
 namespace App\Http\Controllers\API;
 
-use App\Exceptions\Api\BadRequestException;
-use App\Exceptions\Api\FileUploadException;
+use App\Enums\OutletRequestStatus;
+use App\Enums\OutletRequestType;
+use App\Exceptions\Api\OutletRequestRuleException;
 use App\Exceptions\Api\ResourceNotFoundException;
-use App\Http\Controllers\API\Traits\HasMediaUpload;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\API\UpdateOutletRequest;
 use App\Http\Resources\Outlet\OutletChangeArchiveResource;
 use App\Http\Resources\Outlet\OutletCompactResource;
 use App\Http\Resources\Outlet\OutletResource;
-use App\Jobs\DeleteStorageFilesJob;
 use App\Models\Outlet;
-use App\Models\OutletChangeArchive;
-use App\Services\FileUploadService;
-use App\Services\MediaProcessingService;
-use App\Support\StorageDisk;
-use Carbon\Carbon;
+use App\Models\OutletDetail;
+use App\Models\OutletRequest;
+use App\Models\User;
+use App\Services\OutletRequests\OutletMaintenance;
+use App\Services\OutletRequests\OutletRequestAuthority;
+use App\Services\OutletRequests\OutletRequestEngine;
+use App\Services\OutletRequests\OutletRequestMedia;
+use App\Services\RegisterAttributeService;
+use App\Services\VisitPoints;
+use App\Support\VisitPlace;
+use Closure;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
+use Ramsey\Uuid\Uuid;
 use Throwable;
 
 class OutletController extends Controller
 {
-    use HasMediaUpload;
-
     private const OUTLET_STATUS_FILTERS = [
         'MAINTAIN' => 'MAINTAIN',
         'MAINTANCE' => 'MAINTAIN',
@@ -39,8 +47,14 @@ class OutletController extends Controller
         'UNPRODUCTIVE' => 'UNPRODUCTIVE',
     ];
 
+    private const LAST_APP_VERSION_WITH_ONE_LOCATION = '2.8.2';
+
     public function __construct(
-        protected FileUploadService $fileUpload
+        private OutletRequestAuthority $authority,
+        private OutletRequestEngine $requests,
+        private OutletRequestMedia $media,
+        private OutletMaintenance $maintenance,
+        private VisitPoints $visitPoints,
     ) {}
 
     public function fetch(Request $request)
@@ -78,6 +92,7 @@ class OutletController extends Controller
                 'kode_outlet',
                 'nama_outlet',
                 'status_outlet',
+                'operational_status',
                 'latlong',
                 'radius',
                 'badanusaha_id',
@@ -87,8 +102,7 @@ class OutletController extends Controller
             ]);
         }
 
-        // Apply organizational scope using pivot assignments
-        $query->visibleTo($user);
+        $query->visibleTo($user)->withAccessibleDetails($user);
 
         // Apply search filter
         if ($request->filled('search')) {
@@ -99,9 +113,15 @@ class OutletController extends Controller
             $query->where('status_outlet', $status);
         }
 
-        foreach (['badanusaha_id', 'divisi_id', 'region_id', 'cluster_id'] as $field) {
+        foreach (['badanusaha_id', 'divisi_id'] as $field) {
             if ($request->filled($field)) {
                 $query->where($field, $request->integer($field));
+            }
+        }
+
+        foreach (['region_id', 'cluster_id'] as $field) {
+            if ($request->filled($field)) {
+                $query->whereHas('details', fn (Builder $details) => $details->visibleTo($user)->where($field, $request->integer($field)));
             }
         }
 
@@ -161,389 +181,242 @@ class OutletController extends Controller
     public function show(Request $request, int $id)
     {
         $user = Auth::user();
-        $outlet = Outlet::with(['badanusaha', 'cluster', 'region', 'divisi'])
-            ->visibleTo($user)
-            ->where('id', $id)
-            ->first();
+        $outlet = $this->visibleOutlet($user, $id);
 
-        if (! $outlet) {
-            throw new ResourceNotFoundException('Outlet tidak ditemukan');
-        }
-
-        return (new OutletResource($outlet))->additional([
-            'meta' => [
-                'code' => 200,
-                'status' => 'success',
-                'message' => 'berhasil',
-            ],
-            'errors' => null,
-        ]);
-    }
-
-    public function update(UpdateOutletRequest $request, int $id)
-    {
-        $user = Auth::user();
-        $temporaryFiles = [];
-        $mediaQueue = [];
-        $originalMediaPaths = [];
-        $mediaDispatched = false;
-
-        try {
-            Log::channel('outlet')->info('Pembaruan outlet dimulai', [
-                'user_id' => $user->id,
-                'outlet_id' => $id,
-            ]);
-
-            $outlet = Outlet::visibleTo($user)->where('id', $id)->first();
-            if (! $outlet) {
-                Log::channel('outlet')->warning('Pembaruan outlet gagal: outlet tidak ditemukan', [
-                    'user_id' => $user->id,
-                    'outlet_id' => $id,
-                ]);
-
-                throw new ResourceNotFoundException('Outlet tidak ditemukan');
-            }
-
-            $beforeArchive = $outlet->changeArchiveSnapshot();
-
-            // Proses foto dengan field name sesuai kolom DB (poto_*)
-            foreach ([
-                'poto_shop_sign',
-                'poto_depan',
-                'poto_kanan',
-                'poto_kiri',
-                'poto_ktp',
-            ] as $field) {
-                $file = $request->file($field);
-                if (! $file) {
-                    continue;
-                }
-
-                if (! $file->isValid()) {
-                    throw (new FileUploadException('File foto tidak valid'))
-                        ->withData(['field' => $field]);
-                }
-
-                try {
-                    $temporaryPath = $this->fileUpload->storeTemporary($file, 'tmp');
-                } catch (Throwable $e) {
-                    throw (new FileUploadException('Gagal mengupload foto'))
-                        ->withData(['field' => $field]);
-                }
-
-                if (! array_key_exists($field, $originalMediaPaths)) {
-                    $originalMediaPaths[$field] = $outlet->{$field};
-                }
-
-                $temporaryFiles[] = $temporaryPath;
-                $mediaQueue[] = [
-                    'field' => $field,
-                    'tmp_path' => $temporaryPath,
-                    'old_path' => $originalMediaPaths[$field],
-                    'preserve_old_path' => true,
-                    'type' => MediaProcessingService::getFileTypeFromField($field, 'outlet'),
-                ];
-                $outlet->{$field} = $temporaryPath;
-            }
-
-            // Proses foto (mendukung photo0..4 dan photos[])
-            $photoFiles = [];
-            for ($i = 0; $i <= 4; $i++) {
-                $f = $request->file('photo'.$i);
-                if ($f) {
-                    $photoFiles[] = $f;
-                }
-            }
-            if ($request->hasFile('photos')) {
-                foreach ((array) $request->file('photos') as $pf) {
-                    if ($pf) {
-                        $photoFiles[] = $pf;
-                    }
-                }
-            }
-
-            foreach ($photoFiles as $file) {
-                if (! $file->isValid()) {
-                    throw new FileUploadException('File foto tidak valid');
-                }
-                $original = $file->getClientOriginalName();
-                // Tentukan kolom tujuan berdasarkan pola nama (kompatibel lama)
-                if (Str::contains($original, 'fotodepan')) {
-                    $targetField = 'poto_depan';
-                } elseif (Str::contains($original, 'fotokanan')) {
-                    $targetField = 'poto_kanan';
-                } elseif (Str::contains($original, 'fotokiri')) {
-                    $targetField = 'poto_kiri';
-                } elseif (Str::contains($original, 'fotoktp')) {
-                    $targetField = 'poto_ktp';
-                } else {
-                    $targetField = 'poto_shop_sign';
-                }
-
-                try {
-                    $temporaryPath = $this->fileUpload->storeTemporary($file, 'tmp');
-                } catch (Throwable $e) {
-                    throw new FileUploadException('Gagal mengupload foto');
-                }
-
-                if (! array_key_exists($targetField, $originalMediaPaths)) {
-                    $originalMediaPaths[$targetField] = $outlet->{$targetField};
-                }
-
-                $temporaryFiles[] = $temporaryPath;
-                $mediaQueue[] = [
-                    'field' => $targetField,
-                    'tmp_path' => $temporaryPath,
-                    'old_path' => $originalMediaPaths[$targetField],
-                    'preserve_old_path' => true,
-                    'type' => MediaProcessingService::getFileTypeFromField($targetField, 'outlet'),
-                ];
-                $outlet->{$targetField} = $temporaryPath;
-            }
-
-            // Proses video (opsional)
-            $videoFile = $request->file('video');
-            if ($videoFile) {
-                if (! $videoFile->isValid()) {
-                    throw (new FileUploadException('File video tidak valid'))
-                        ->withData(['field' => 'video']);
-                }
-
-                try {
-                    $temporaryPath = $this->fileUpload->storeTemporary($videoFile, 'tmp');
-                } catch (Throwable $e) {
-                    throw (new FileUploadException('Gagal mengupload video'))
-                        ->withData(['field' => 'video']);
-                }
-
-                if (! array_key_exists('video', $originalMediaPaths)) {
-                    $originalMediaPaths['video'] = $outlet->video;
-                }
-
-                $temporaryFiles[] = $temporaryPath;
-                $mediaQueue[] = [
-                    'field' => 'video',
-                    'tmp_path' => $temporaryPath,
-                    'old_path' => $originalMediaPaths['video'],
-                    'preserve_old_path' => true,
-                    'type' => MediaProcessingService::getFileTypeFromField('video', 'outlet'),
-                ];
-                $outlet->video = $temporaryPath;
-            }
-
-            // Update field teks - hanya jika ada di request (untuk mendukung partial update)
-            if ($request->filled('alamat_outlet')) {
-                $outlet->alamat_outlet = $request->alamat_outlet;
-            }
-            if ($request->filled('nama_pemilik_outlet')) {
-                $outlet->nama_pemilik_outlet = strtoupper($request->nama_pemilik_outlet);
-            }
-            if ($request->filled('nomer_tlp_outlet')) {
-                $outlet->nomer_tlp_outlet = $request->nomer_tlp_outlet;
-            }
-            if ($request->filled('latlong')) {
-                $outlet->latlong = $request->latlong;
-            }
-
-            // Auto-activate outlet when updated (set status to MAINTAIN)
-            // This reverts archived outlets (UNMAINTAIN) back to active status
-            if ($outlet->status_outlet !== 'MAINTAIN') {
-                $outlet->status_outlet = 'MAINTAIN';
-                Log::channel('outlet')->info('Status outlet diaktifkan otomatis ke MAINTAIN', [
-                    'outlet_id' => $outlet->id,
-                    'kode_outlet' => $outlet->kode_outlet,
-                    'previous_status' => $outlet->getOriginal('status_outlet'),
-                ]);
-            }
-
-            $outlet->save();
-
-            $archive = $outlet->recordChangeArchive(
-                OutletChangeArchive::ACTION_UPDATE,
-                $user,
-                $beforeArchive,
-                $outlet->changeArchiveSnapshot(),
-                $this->archiveRequestMeta($request)
-            );
-
-            if ($mediaQueue !== []) {
-                $mediaDispatched = $this->dispatchMediaJob('outlet', $outlet->id, $mediaQueue);
-                if (! $mediaDispatched) {
-                    foreach ($originalMediaPaths as $field => $oldPath) {
-                        $outlet->{$field} = $oldPath;
-                    }
-                    $outlet->save();
-
-                    throw new FileUploadException('Gagal mengantrekan media outlet');
-                }
-            }
-
-            Log::channel('outlet')->info('Pembaruan outlet berhasil', [
-                'user_id' => $user->id,
-                'outlet_id' => $outlet->id,
-                'kode_outlet' => $outlet->kode_outlet,
-            ]);
-
-            // Reload with relationships for response
-            $outlet->load(['badanusaha', 'cluster', 'region', 'divisi']);
-
-            return (new OutletResource($outlet))->additional([
+        return (new OutletResource($outlet))
+            ->withAllowedRequestTypes($this->authority->allowedTypes($user, $outlet))
+            ->measuredByServerOnly($this->appMissesLocations($request, $user, $outlet))
+            ->additional([
                 'meta' => [
                     'code' => 200,
                     'status' => 'success',
-                    'message' => 'Outlet berhasil diupdate',
-                    'archive_id' => $archive?->id,
+                    'message' => 'berhasil',
                 ],
                 'errors' => null,
             ]);
+    }
+
+    /**
+     * SAM App up to 2.8.2 measures only to the location shown here. It would stop a check-in the
+     * server accepts at a branch, or at the new address of a move under review.
+     */
+    private function appMissesLocations(Request $request, User $user, Outlet $outlet): bool
+    {
+        $version = trim((string) $request->header(RegisterAttributeService::APP_VERSION_HEADER));
+
+        if (version_compare($version, self::LAST_APP_VERSION_WITH_ONE_LOCATION, '>')) {
+            return false;
+        }
+
+        $known = $outlet->pointFor($user)?->latlong;
+
+        return $this->visitPoints->visitable($user, $outlet)
+            ->flatMap(fn (OutletDetail $point) => VisitPlace::of($point, $user))
+            ->contains(fn (VisitPlace $place): bool => $place->point->latlong !== $known);
+    }
+
+    /**
+     * Older app versions update an outlet directly. That write now becomes
+     * requests: address, GPS and photos as Koreksi Data Titik on the chosen
+     * point (`outlet_detail_id`, or the only point the user can access), owner
+     * and KTP as Ubah Profil. Missing data is saved at once (200); changing a
+     * set value waits for approval (202). A closed outlet never reopens here.
+     */
+    public function update(UpdateOutletRequest $request, int $id): JsonResponse
+    {
+        $user = $request->user();
+        $outlet = $this->visibleOutlet($user, $id);
+        $files = $this->legacyFiles($request);
+        $point = array_filter($request->only(['alamat_outlet', 'latlong']), 'filled');
+        $profile = array_filter([
+            'nama_pemilik_outlet' => $request->filled('nama_pemilik_outlet') ? Str::upper($request->input('nama_pemilik_outlet')) : null,
+            'nomer_tlp_outlet' => $request->input('nomer_tlp_outlet'),
+        ], 'filled');
+
+        $submissions = [];
+
+        if ($point !== [] || Arr::only($files, OutletRequestType::MEDIA_FIELDS) !== []) {
+            $detail = OutletMaintenance::pointFor($outlet->details, $request->input('outlet_detail_id'));
+            $submissions[] = [OutletRequestType::UpdateDetail, $detail->id, $point];
+        }
+
+        if ($profile !== [] || Arr::only($files, OutletRequestType::PROFILE_MEDIA_FIELDS) !== []) {
+            $submissions[] = [OutletRequestType::UpdateProfile, null, $profile];
+        }
+
+        if ($submissions === []) {
+            throw OutletRequestRuleException::because('no_change', 'Tidak ada data yang berubah dari data saat ini.');
+        }
+
+        $staged = $this->media->stageFiles($files);
+
+        try {
+            $outcomes = DB::transaction(function () use ($user, $outlet, $submissions, $staged, $request): array {
+                // Before any plain read, which would hide what another transaction commits while this one waits.
+                Outlet::query()->whereKey($outlet->id)->lockForUpdate()->value('id');
+
+                return array_map(
+                    fn (array $submission) => $this->submitLegacy($user, $outlet, $submission, $staged['media'], $request->input('client_request_id')),
+                    $submissions,
+                );
+            });
         } catch (Throwable $e) {
-            if (! $mediaDispatched && $temporaryFiles !== []) {
-                $this->cleanupTemporaryFiles($temporaryFiles);
-            }
+            $this->media->discard(OutletRequestMedia::paths($staged));
 
             throw $e;
         }
+
+        [$created, $refusals] = collect($outcomes)->partition(fn ($outcome): bool => $outcome instanceof OutletRequest);
+        $used = $created
+            ->filter(fn (OutletRequest $outletRequest): bool => $outletRequest->wasRecentlyCreated)
+            ->flatMap(fn (OutletRequest $outletRequest): array => Arr::only($staged['media'], $outletRequest->type->mediaFields()));
+        $this->media->discard(array_values(array_diff($staged['media'], $used->all())));
+
+        if ($created->isEmpty()) {
+            throw $refusals->sortByDesc(fn (OutletRequestRuleException $refusal): bool => $refusal->reason() === 'already_requested')->first();
+        }
+
+        $ids = $created->pluck('id')->values()->all();
+        $saved = $refusals->every(fn (OutletRequestRuleException $refusal): bool => $refusal->reason() === 'no_change')
+            && $created->every(fn (OutletRequest $outletRequest): bool => $outletRequest->status === OutletRequestStatus::Approved);
+
+        Log::channel('outlet')->info('Pembaruan outlet versi lama diteruskan sebagai pengajuan', [
+            'user_id' => $user->id,
+            'outlet_id' => $outlet->id,
+            'outlet_request_ids' => $ids,
+        ]);
+
+        return (new OutletResource($this->visibleOutlet($user, $id)))->additional([
+            'meta' => [
+                'code' => $saved ? 200 : 202,
+                'status' => 'success',
+                'message' => $saved
+                    ? 'Data outlet tersimpan.'
+                    : 'Data yang masih kosong langsung tersimpan. Perubahan data yang sudah terisi berlaku setelah disetujui.',
+                'archive_id' => $created->pluck('result.archive_id')->filter()->first(),
+                'outlet_request_ids' => $ids,
+            ],
+            'errors' => null,
+        ])->response()->setStatusCode($saved ? 200 : 202);
+    }
+
+    /** The request, or the refusal when there is nothing new to send for this part. */
+    private function submitLegacy(User $user, Outlet $outlet, array $submission, array $media, ?string $clientRequestId): OutletRequest|OutletRequestRuleException
+    {
+        [$type, $detailId, $payload] = $submission;
+
+        try {
+            return $this->requests->submit($user, [
+                'type' => $type->value,
+                'outlet_id' => $outlet->id,
+                'outlet_detail_id' => $detailId,
+                'client_request_id' => $clientRequestId
+                    ? Uuid::uuid5(Uuid::NAMESPACE_URL, 'legacy-outlet-update:'.$clientRequestId.':'.$type->value)->toString()
+                    : (string) Str::uuid(),
+                'reason' => 'Diajukan dari pembaruan outlet aplikasi versi lama.',
+                'payload' => $payload,
+            ], Arr::only($media, $type->mediaFields()));
+        } catch (OutletRequestRuleException $refusal) {
+            if (in_array($refusal->reason(), ['no_change', 'already_requested'], true)) {
+                return $refusal;
+            }
+
+            throw $refusal;
+        }
     }
 
     /**
-     * Reset outlet data (owner info + media)
+     * Files by outlet column. Unnamed photo0..4 and photos[] map by their file
+     * name, the later one winning, as the old endpoint did.
+     *
+     * @return array<string, UploadedFile>
+     */
+    private function legacyFiles(Request $request): array
+    {
+        $files = [];
+
+        foreach ([...OutletRequestMedia::PHOTO_FIELDS, 'video'] as $field) {
+            if (($file = $request->file($field)) instanceof UploadedFile) {
+                $files[$field] = $file;
+            }
+        }
+
+        $unnamed = [
+            ...array_map(fn (int $i) => $request->file('photo'.$i), range(0, 4)),
+            ...(array) $request->file('photos', []),
+        ];
+
+        foreach (array_filter($unnamed, fn ($file) => $file instanceof UploadedFile) as $file) {
+            $name = $file->getClientOriginalName();
+            $field = match (true) {
+                Str::contains($name, 'fotodepan') => 'poto_depan',
+                Str::contains($name, 'fotokanan') => 'poto_kanan',
+                Str::contains($name, 'fotokiri') => 'poto_kiri',
+                Str::contains($name, 'fotoktp') => 'poto_ktp',
+                default => 'poto_shop_sign',
+            };
+            $files[$field] = $file;
+        }
+
+        return $files;
+    }
+
+    /**
+     * Clears a point's address, GPS and photos (KTP kept), and the owner of a
+     * single-point outlet. A multi-point outlet needs `outlet_detail_id`.
      * PATCH /outlet/{id}/reset
      */
-    public function reset(Request $request, int $id)
+    public function reset(Request $request, int $id): JsonResponse
     {
-        $user = Auth::user();
-
-        return DB::transaction(function () use ($request, $id, $user) {
-            // Use lockForUpdate to prevent race condition
-            $outlet = Outlet::visibleTo($user)->where('id', $id)->lockForUpdate()->first();
-
-            if (! $outlet) {
-                throw new ResourceNotFoundException('Outlet tidak ditemukan');
-            }
-
-            if (! $user || Gate::denies('reset', $outlet)) {
-                abort(403, 'Anda tidak memiliki akses untuk reset data outlet ini.');
-            }
-
-            $beforeArchive = $outlet->changeArchiveSnapshot();
-
-            [$now, $resetCount] = $this->enforceResetLimits(
-                $outlet->last_reset_at,
-                (int) $outlet->reset_count_yearly,
-                'Reset data outlet'
-            );
-
-            Log::channel('outlet')->info('Reset outlet dimulai', [
-                'user_id' => $user->id,
-                'outlet_id' => $outlet->id,
-                'kode_outlet' => $outlet->kode_outlet,
-            ]);
-
-            // Delete all media files (keep KTP photo)
-            $mediaFields = ['poto_depan', 'poto_kanan', 'poto_kiri', 'poto_shop_sign', 'video'];
-
-            foreach ($mediaFields as $field) {
-                $outlet->{$field} = null;
-            }
-
-            // Reset owner fields.
-            $outlet->nama_pemilik_outlet = null;
-            $outlet->nomer_tlp_outlet = null;
-            // `alamat_outlet` tidak nullable, gunakan placeholder yang konsisten.
-            $outlet->alamat_outlet = '-';
-            // Reset location as part of "reset data" for consistency.
-            $outlet->latlong = null;
-
-            $outlet->last_reset_at = $now;
-            $outlet->reset_count_yearly = $resetCount + 1;
-            $outlet->save();
-
-            $archive = $outlet->recordChangeArchive(
-                OutletChangeArchive::ACTION_RESET_DATA,
-                $user,
-                $beforeArchive,
-                $outlet->changeArchiveSnapshot(),
-                $this->archiveRequestMeta($request)
-            );
-
-            Log::channel('outlet')->info('Reset outlet berhasil', [
-                'user_id' => $user->id,
-                'outlet_id' => $outlet->id,
-                'kode_outlet' => $outlet->kode_outlet,
-                'last_reset_at' => $outlet->last_reset_at,
-                'reset_count_yearly' => $outlet->reset_count_yearly,
-            ]);
-
-            return response()->json([
-                'meta' => [
-                    'code' => 200,
-                    'status' => 'success',
-                    'message' => 'Media outlet berhasil direset',
-                    'archive_id' => $archive?->id,
-                ],
-                'data' => null,
-                'errors' => null,
-            ]);
-        });
+        return $this->resetPoint($request, $id, locationOnly: false);
     }
 
     /**
-     * Reset outlet location (lat/long) and track reset count.
+     * Clears a point's GPS with its address and photos, so it is captured again.
      * PATCH /outlet/{id}/reset-location
      */
-    public function resetLocation(Request $request, int $id)
+    public function resetLocation(Request $request, int $id): JsonResponse
     {
-        $user = Auth::user();
+        return $this->resetPoint($request, $id, locationOnly: true);
+    }
 
-        return DB::transaction(function () use ($request, $id, $user) {
-            // Use lockForUpdate to prevent race condition
-            $outlet = Outlet::visibleTo($user)->where('id', $id)->lockForUpdate()->first();
+    private function resetPoint(Request $request, int $id, bool $locationOnly): JsonResponse
+    {
+        $request->validate(['outlet_detail_id' => ['sometimes', 'nullable', 'integer']]);
+        $user = $request->user();
 
-            if (! $outlet) {
-                throw new ResourceNotFoundException('Outlet tidak ditemukan');
+        return DB::transaction(function () use ($request, $id, $user, $locationOnly): JsonResponse {
+            $outlet = $this->visibleOutlet($user, $id, lock: true);
+
+            if (Gate::forUser($user)->denies($locationOnly ? 'resetLocation' : 'reset', $outlet)) {
+                abort(403, $locationOnly
+                    ? 'Anda tidak memiliki akses untuk reset lokasi outlet ini.'
+                    : 'Anda tidak memiliki akses untuk reset data outlet ini.');
             }
 
-            if (! $user || Gate::denies('resetLocation', $outlet)) {
-                abort(403, 'Anda tidak memiliki akses untuk reset lokasi outlet ini.');
-            }
+            $point = OutletMaintenance::pointFor($outlet->details, $request->input('outlet_detail_id'));
+            $archive = $this->maintenance->reset($outlet, $point, $user, $locationOnly, $this->archiveRequestMeta($request));
+            $outlet->refresh();
 
-            $beforeArchive = $outlet->changeArchiveSnapshot();
-
-            [$now, $resetCount] = $this->enforceResetLimits(
-                $outlet->last_reset_at,
-                (int) $outlet->reset_count_yearly,
-                'Reset lokasi outlet'
-            );
-
-            // Reset lokasi sekaligus data pendukung (alamat + media) agar outlet perlu update ulang.
-            // KTP dipertahankan.
-            $mediaFields = ['poto_depan', 'poto_kanan', 'poto_kiri', 'poto_shop_sign', 'video'];
-            foreach ($mediaFields as $field) {
-                $outlet->{$field} = null;
-            }
-
-            $outlet->latlong = null;
-            // `alamat_outlet` tidak nullable, gunakan placeholder yang konsisten.
-            $outlet->alamat_outlet = '-';
-            $outlet->last_reset_at = $now;
-            $outlet->reset_count_yearly = $resetCount + 1;
-            $outlet->save();
-
-            $archive = $outlet->recordChangeArchive(
-                OutletChangeArchive::ACTION_RESET_LOCATION,
-                $user,
-                $beforeArchive,
-                $outlet->changeArchiveSnapshot(),
-                $this->archiveRequestMeta($request)
-            );
-
-            Log::channel('outlet')->info('Reset lokasi outlet', [
-                'user_id' => $user?->id,
+            Log::channel('outlet')->info($locationOnly ? 'Reset lokasi outlet' : 'Reset outlet berhasil', [
+                'user_id' => $user->id,
                 'outlet_id' => $outlet->id,
-                'kode_outlet' => $outlet->kode_outlet,
+                'outlet_detail_id' => $point->id,
                 'reset_count_yearly' => $outlet->reset_count_yearly,
-                'last_reset_at' => $outlet->last_reset_at,
             ]);
+
+            if (! $locationOnly) {
+                return response()->json([
+                    'meta' => [
+                        'code' => 200,
+                        'status' => 'success',
+                        'message' => 'Media outlet berhasil direset',
+                        'archive_id' => $archive?->id,
+                    ],
+                    'data' => null,
+                    'errors' => null,
+                ]);
+            }
 
             return response()->json([
                 'meta' => [
@@ -555,6 +428,7 @@ class OutletController extends Controller
                     'last_reset_at' => $outlet->last_reset_at,
                     'reset_count_yearly' => $outlet->reset_count_yearly,
                     'archive_id' => $archive?->id,
+                    'outlet_detail_id' => $point->id,
                 ],
                 'errors' => null,
             ]);
@@ -569,14 +443,11 @@ class OutletController extends Controller
         ]);
 
         $user = Auth::user();
-        $outlet = Outlet::visibleTo($user)->where('id', $id)->first();
-
-        if (! $outlet) {
-            throw new ResourceNotFoundException('Outlet tidak ditemukan');
-        }
+        $outlet = $this->visibleOutlet($user, $id);
 
         $perPage = min($request->integer('per_page', 10), 50);
         $archives = $outlet->changeArchives()
+            ->where($this->visibleArchives($outlet))
             ->with(['actor:id,nama_lengkap', 'restoredBy:id,nama_lengkap'])
             ->latest()
             ->paginate($perPage);
@@ -597,52 +468,32 @@ class OutletController extends Controller
         ])->response();
     }
 
+    /** Writes back what a reset or legacy update archived; never code, organisation, limit or status. */
     public function restoreArchive(Request $request, int $id, int $archiveId)
     {
         $user = Auth::user();
 
         return DB::transaction(function () use ($request, $id, $archiveId, $user) {
-            $outlet = Outlet::visibleTo($user)->where('id', $id)->lockForUpdate()->first();
+            $outlet = $this->visibleOutlet($user, $id, lock: true);
 
-            if (! $outlet) {
-                throw new ResourceNotFoundException('Outlet tidak ditemukan');
-            }
-
-            if (! $user || (! $user->can('Reset:Outlet') && ! $user->can('Update:Outlet'))) {
+            if (! $user->can('Reset:Outlet') && ! $user->can('Update:Outlet')) {
                 abort(403, 'Anda tidak memiliki akses untuk restore data outlet ini.');
             }
 
             $sourceArchive = $outlet->changeArchives()
                 ->whereKey($archiveId)
+                ->where($this->visibleArchives($outlet))
                 ->lockForUpdate()
-                ->first();
+                ->first()
+                ?? throw new ResourceNotFoundException('Arsip perubahan outlet tidak ditemukan');
 
-            if (! $sourceArchive) {
-                throw new ResourceNotFoundException('Arsip perubahan outlet tidak ditemukan');
+            if ($sourceArchive->outlet_detail_id === null && ! $outlet->isWhollyCoveredBy($user)) {
+                abort(403, 'Memulihkan arsip master memerlukan akses ke semua titik outlet ini.');
             }
 
-            $beforeArchive = $outlet->changeArchiveSnapshot();
-            $outlet->forceFill(Outlet::restorableValues($sourceArchive->old_values ?? []));
-            $outlet->save();
-            $outlet->refresh();
+            $restoreArchive = $this->maintenance->restore($outlet, $sourceArchive, $user, $this->archiveRequestMeta($request));
 
-            $restoreArchive = $outlet->recordChangeArchive(
-                OutletChangeArchive::ACTION_RESTORE,
-                $user,
-                $beforeArchive,
-                $outlet->changeArchiveSnapshot(),
-                $this->archiveRequestMeta($request),
-                $sourceArchive
-            );
-
-            $sourceArchive->forceFill([
-                'restored_by_user_id' => $user->id,
-                'restored_at' => now(),
-            ])->save();
-
-            $outlet->load(['badanusaha', 'cluster', 'region', 'divisi']);
-
-            return (new OutletResource($outlet))->additional([
+            return (new OutletResource($this->visibleOutlet($user, $id)))->additional([
                 'meta' => [
                     'code' => 200,
                     'status' => 'success',
@@ -656,26 +507,18 @@ class OutletController extends Controller
     }
 
     /**
-     * Soft delete outlet
+     * Soft delete outlet. The code stays reserved (soft-deleted masters keep it).
      * DELETE /outlet/{id}
      */
     public function destroy(int $id)
     {
         $user = Auth::user();
+        $outlet = $this->visibleOutlet($user, $id);
 
-        $outlet = Outlet::visibleTo($user)->where('id', $id)->first();
-
-        if (! $outlet) {
-            throw new ResourceNotFoundException('Outlet tidak ditemukan');
+        if (Gate::forUser($user)->denies('delete', $outlet)) {
+            abort(403, 'Menghapus outlet memerlukan izin hapus dan akses ke semua titik outlet ini.');
         }
 
-        Log::channel('outlet')->info('Penghapusan outlet dimulai', [
-            'user_id' => $user->id,
-            'outlet_id' => $outlet->id,
-            'kode_outlet' => $outlet->kode_outlet,
-        ]);
-
-        // Soft delete
         $outlet->delete();
 
         Log::channel('outlet')->info('Outlet dihapus', [
@@ -696,43 +539,28 @@ class OutletController extends Controller
     }
 
     /**
-     * Enforce reset cooldown (30 hari) and yearly cap (4x) for outlet resets.
-     *
-     * @return array{0: \Carbon\CarbonInterface, 1: int} [now, normalizedResetCount]
-     *
-     * @throws BadRequestException
+     * Archives of the points the user can access. Master archives describe the
+     * primary point, so they need access to that point.
      */
-    protected function enforceResetLimits(?Carbon $lastResetAt, int $resetCountYearly, string $actionLabel): array
+    private function visibleArchives(Outlet $outlet): Closure
     {
-        $now = now();
+        $points = $outlet->details->modelKeys();
+        $seesPrimary = in_array((int) OutletDetail::query()->where('outlet_id', $outlet->id)->min('id'), $points, true);
 
-        if ($lastResetAt && $lastResetAt->diffInDays($now) < 30) {
-            $nextAllowedAt = $lastResetAt->copy()->addDays(30);
+        return fn (Builder $query) => $query
+            ->whereIn('outlet_detail_id', $points)
+            ->when($seesPrimary, fn (Builder $query) => $query->orWhereNull('outlet_detail_id'));
+    }
 
-            throw (new BadRequestException(sprintf('%s hanya dapat dilakukan setiap 30 hari', $actionLabel)))
-                ->withData([
-                    'last_reset_at' => $lastResetAt,
-                    'next_allowed_at' => $nextAllowedAt,
-                    'reset_count_yearly' => $resetCountYearly,
-                    'max_resets_per_year' => 4,
-                ]);
-        }
-
-        if ($lastResetAt && $lastResetAt->year !== $now->year) {
-            $resetCountYearly = 0;
-        }
-
-        if ($resetCountYearly >= 4) {
-            throw (new BadRequestException(sprintf('%s maksimal 4 kali dalam setahun', $actionLabel)))
-                ->withData([
-                    'last_reset_at' => $lastResetAt,
-                    'reset_count_yearly' => $resetCountYearly,
-                    'max_resets_per_year' => 4,
-                    'next_reset_window_start' => $now->copy()->startOfYear()->addYear(),
-                ]);
-        }
-
-        return [$now, $resetCountYearly];
+    private function visibleOutlet(User $user, int $id, bool $lock = false): Outlet
+    {
+        return Outlet::query()
+            ->with(['badanusaha', 'cluster', 'region', 'divisi'])
+            ->withAccessibleDetails($user)
+            ->visibleTo($user)
+            ->when($lock, fn (Builder $query) => $query->lockForUpdate())
+            ->find($id)
+            ?? throw new ResourceNotFoundException('Outlet tidak ditemukan');
     }
 
     /**
@@ -746,46 +574,5 @@ class OutletController extends Controller
             'path' => $request->path(),
             'method' => $request->method(),
         ];
-    }
-
-    protected function deleteOutletMedia(?string $path): void
-    {
-        if (! $path || $path === '-' || $path === '0') {
-            return;
-        }
-
-        $disk = StorageDisk::default();
-
-        try {
-            StorageDisk::delete($path, $disk);
-        } catch (Throwable $e) {
-            // Silent catch - log warning but don't fail the request
-            Log::channel('outlet')->warning('Gagal menghapus media outlet', [
-                'path' => $path,
-                'disk' => $disk,
-                'error' => $e->getMessage(),
-            ]);
-        }
-    }
-
-    protected function dispatchDeleteMediaJob(array $paths): void
-    {
-        $paths = array_values(array_filter(
-            $paths,
-            fn ($path): bool => is_string($path) && $path !== '' && ! in_array($path, ['-', '0'], true)
-        ));
-
-        if ($paths === []) {
-            return;
-        }
-
-        try {
-            DeleteStorageFilesJob::dispatch($paths, StorageDisk::default());
-        } catch (Throwable $e) {
-            Log::channel('outlet')->warning('Gagal mengantrekan penghapusan media outlet', [
-                'count' => count($paths),
-                'error' => $e->getMessage(),
-            ]);
-        }
     }
 }

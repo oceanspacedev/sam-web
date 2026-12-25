@@ -2,10 +2,11 @@
 
 namespace App\Exports\Outlet;
 
+use Maatwebsite\Excel\Concerns\Export;
 use Maatwebsite\Excel\Concerns\Exportable;
 use Maatwebsite\Excel\Concerns\WithMultipleSheets;
 
-class OutletImportErrorsExport implements WithMultipleSheets
+class OutletImportErrorsExport implements Export, WithMultipleSheets
 {
     use Exportable;
 

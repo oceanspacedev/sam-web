@@ -1,19 +1,26 @@
 <?php
 
+use App\Filament\Resources\Visits\VisitResource;
+use App\Http\Middleware\RateLimitUploads;
 use App\Models\Outlet;
+use App\Models\PlanVisit;
 use App\Models\Role;
 use App\Models\User;
 use App\Models\Visit;
+use App\Support\PlanVisitMatcher;
+use App\Support\VisitTargetSelectOptions;
+use Carbon\Carbon;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\ValidationException;
 
 /**
  * Duplicate weekly PLANNED visits: the repair in the 2026-07-25 migration
  * must only demote visits no plan points to, and check-ins of one user must
  * not run concurrently.
  */
-afterEach(fn () => \Carbon\Carbon::setTestNow());
+afterEach(fn () => Carbon::setTestNow());
 
 function repairUser(): User
 {
@@ -118,12 +125,12 @@ it('demotes duplicate PLANNED visits that no plan points to', function () {
 it('rejects a second check-in after the first succeeds', function () {
     Storage::fake('public');
     Storage::fake('s3');
-    $this->withoutMiddleware(\App\Http\Middleware\RateLimitUploads::class);
+    $this->withoutMiddleware(RateLimitUploads::class);
 
     $user = User::factory()->create([
         'role_id' => Role::factory()->create(['can_access_web' => true, 'organizational_scope_level' => 'all'])->id,
     ]);
-    $outlet = Outlet::factory()->create();
+    $outlet = Outlet::factory()->create(['latlong' => '-6.2000,106.8166']);
     $checkin = fn () => $this->actingAs($user, 'sanctum')->postJson('/api/visit/checkin', [
         'outlet_id' => $outlet->id,
         'latlong_in' => '-6.2000,106.8166',
@@ -142,8 +149,8 @@ it('does not count a same-day PLANNED visit as free period for a second visit', 
     // The weekly plan exists but was opened again (e.g. re-uploaded) after the first visit.
     repairPlan($user, $outlet, 'weekly', '2026-10-19', '2026-10-25', null);
 
-    expect(\App\Support\PlanVisitMatcher::shouldMarkPlanned($user->id, Outlet::class, $outlet->id, '2026-10-21'))->toBeFalse()
-        ->and(\App\Support\PlanVisitMatcher::shouldMarkPlanned($user->id, Outlet::class, $outlet->id, '2026-10-21', $first->id))->toBeTrue();
+    expect(PlanVisitMatcher::shouldMarkPlanned($user->id, Outlet::class, $outlet->id, '2026-10-21'))->toBeFalse()
+        ->and(PlanVisitMatcher::shouldMarkPlanned($user->id, Outlet::class, $outlet->id, '2026-10-21', $first->id))->toBeTrue();
 });
 
 it('preserves the realization time of both legacy plans when the visit is saved again', function () {
@@ -159,7 +166,7 @@ it('preserves the realization time of both legacy plans when the visit is saved 
         'tanggal_visit' => '2026-10-21',
         'tipe_visit' => 'PLANNED',
     ]);
-    $plans = \App\Models\PlanVisit::query()->whereKey([$tuesdayPlan, $wednesdayPlan]);
+    $plans = PlanVisit::query()->whereKey([$tuesdayPlan, $wednesdayPlan]);
     expect((clone $plans)->where('realized_visit_id', $visit->id)->count())->toBe(2);
     $realizedAt = (clone $plans)->orderBy('id')->pluck('realized_at')->all();
 
@@ -176,26 +183,26 @@ it('rejects an admin PLANNED visit without an open plan', function () {
 
     $data = ['tipe_visit' => 'PLANNED', 'user_id' => $user->id, 'visitable_type' => Outlet::class, 'visitable_id' => $outlet->id, 'tanggal_visit' => '2026-10-23'];
 
-    expect(fn () => \App\Filament\Resources\Visits\VisitResource::assertPlannedIsBackedByPlan($data))
-        ->toThrow(\Illuminate\Validation\ValidationException::class);
+    expect(fn () => VisitResource::assertPlannedIsBackedByPlan($data))
+        ->toThrow(ValidationException::class);
 
     // EXTRACALL is always allowed, and the visit that realizes the plan can be edited.
-    \App\Filament\Resources\Visits\VisitResource::assertPlannedIsBackedByPlan(['tipe_visit' => 'EXTRACALL'] + $data);
-    \App\Filament\Resources\Visits\VisitResource::assertPlannedIsBackedByPlan(['tanggal_visit' => '2026-10-20'] + $data, $used);
+    VisitResource::assertPlannedIsBackedByPlan(['tipe_visit' => 'EXTRACALL'] + $data);
+    VisitResource::assertPlannedIsBackedByPlan(['tanggal_visit' => '2026-10-20'] + $data, $used);
     expect(true)->toBeTrue();
 });
 
 it('opens the old period when a realized plan is moved and re-matches its visit', function () {
     // Moves happen before the week's lock (Wednesday 17:00); a locked week keeps its plans.
-    \Carbon\Carbon::setTestNow('2026-10-20 08:00:00');
+    Carbon::setTestNow('2026-10-20 08:00:00');
     $user = repairUser();
     $outlet = Outlet::factory()->create();
     $visit = repairVisit($user, $outlet, '2026-10-20');
     $planId = repairPlan($user, $outlet, 'weekly', '2026-10-19', '2026-10-25', $visit);
 
-    \App\Models\PlanVisit::findOrFail($planId)->update(['tanggal_visit' => '2026-10-28', 'schedule_scope' => 'weekly']);
+    PlanVisit::findOrFail($planId)->update(['tanggal_visit' => '2026-10-28', 'schedule_scope' => 'weekly']);
 
-    $plan = \App\Models\PlanVisit::findOrFail($planId);
+    $plan = PlanVisit::findOrFail($planId);
     expect($plan->realized_visit_id)->toBeNull()
         ->and($plan->period_start->toDateString())->toBe('2026-10-26')
         ->and($visit->fresh()->tipe_visit)->toBe('EXTRACALL');
@@ -259,7 +266,7 @@ it('lets admins edit other fields of a legacy PLANNED visit without a plan link'
     $outlet = Outlet::factory()->create();
     $legacy = repairVisit($user, $outlet, '2026-03-02');
 
-    \App\Filament\Resources\Visits\VisitResource::assertPlannedIsBackedByPlan([
+    VisitResource::assertPlannedIsBackedByPlan([
         'tipe_visit' => 'PLANNED',
         'user_id' => $user->id,
         'visitable_type' => Outlet::class,
@@ -273,14 +280,14 @@ it('lets admins edit other fields of a legacy PLANNED visit without a plan link'
 
 it('keeps a visit PLANNED when one of its plans moves but another still points to it', function () {
     // Moves happen before the week's lock (Wednesday 17:00); a locked week keeps its plans.
-    \Carbon\Carbon::setTestNow('2026-10-20 08:00:00');
+    Carbon::setTestNow('2026-10-20 08:00:00');
     $user = repairUser();
     $outlet = Outlet::factory()->create();
     $visit = repairVisit($user, $outlet, '2026-10-21');
     $daily = repairPlan($user, $outlet, 'daily', '2026-10-21', '2026-10-21', $visit);
     $weekly = repairPlan($user, $outlet, 'weekly', '2026-10-19', '2026-10-25', $visit);
 
-    \App\Models\PlanVisit::findOrFail($weekly)->update(['tanggal_visit' => '2026-10-28', 'schedule_scope' => 'weekly']);
+    PlanVisit::findOrFail($weekly)->update(['tanggal_visit' => '2026-10-28', 'schedule_scope' => 'weekly']);
 
     expect($visit->fresh()->tipe_visit)->toBe('PLANNED')
         ->and(DB::table('plan_visits')->where('id', $daily)->value('realized_visit_id'))->toBe($visit->id)
@@ -296,11 +303,11 @@ it('rejects a second admin PLANNED visit on the same day across plan types', fun
 
     $data = ['tipe_visit' => 'PLANNED', 'user_id' => $user->id, 'visitable_type' => Outlet::class, 'visitable_id' => $outlet->id, 'tanggal_visit' => '2026-10-21 14:00:00'];
 
-    expect(fn () => \App\Filament\Resources\Visits\VisitResource::assertPlannedIsBackedByPlan($data))
-        ->toThrow(\Illuminate\Validation\ValidationException::class);
+    expect(fn () => VisitResource::assertPlannedIsBackedByPlan($data))
+        ->toThrow(ValidationException::class);
 
     // The first visit itself can still be saved.
-    \App\Filament\Resources\Visits\VisitResource::assertPlannedIsBackedByPlan($data, $first);
+    VisitResource::assertPlannedIsBackedByPlan($data, $first);
 });
 
 it('shows a daily plan only on its date and reopens it when the visit moves off that date', function () {
@@ -312,14 +319,14 @@ it('shows a daily plan only on its date and reopens it when the visit moves off 
 
     $monday = '2026-10-19';
     $friday = '2026-10-23';
-    expect(\App\Support\VisitTargetSelectOptions::plannedVisitableIdsForDate($user->id, Outlet::class, $monday, $visit->id))->toBe([])
-        ->and(\App\Support\VisitTargetSelectOptions::plannedVisitableIdsForDate($user->id, Outlet::class, $friday, $visit->id))->toBe([$outlet->id]);
-    expect(fn () => \App\Filament\Resources\Visits\VisitResource::assertPlannedIsBackedByPlan(['tanggal_visit' => $monday] + $data, $visit))
-        ->toThrow(\Illuminate\Validation\ValidationException::class);
+    expect(VisitTargetSelectOptions::plannedVisitableIdsForDate($user->id, Outlet::class, $monday, $visit->id))->toBe([])
+        ->and(VisitTargetSelectOptions::plannedVisitableIdsForDate($user->id, Outlet::class, $friday, $visit->id))->toBe([$outlet->id]);
+    expect(fn () => VisitResource::assertPlannedIsBackedByPlan(['tanggal_visit' => $monday] + $data, $visit))
+        ->toThrow(ValidationException::class);
 
-    \App\Filament\Resources\Visits\VisitResource::assertPlannedIsBackedByPlan(['tanggal_visit' => $friday] + $data, $visit);
+    VisitResource::assertPlannedIsBackedByPlan(['tanggal_visit' => $friday] + $data, $visit);
     $visit->update(['tanggal_visit' => $friday]);
-    $plan = \App\Models\PlanVisit::findOrFail($planId);
+    $plan = PlanVisit::findOrFail($planId);
     expect($plan->realized_visit_id)->toBe($visit->id);
 
     $visit->update(['tanggal_visit' => $monday]);

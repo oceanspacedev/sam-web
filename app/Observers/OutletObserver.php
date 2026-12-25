@@ -2,7 +2,9 @@
 
 namespace App\Observers;
 
+use App\Enums\OperationalStatus;
 use App\Models\Outlet;
+use App\Models\OutletDetail;
 use App\Models\Register;
 use Illuminate\Support\Facades\Log;
 
@@ -13,6 +15,8 @@ class OutletObserver
      */
     public function created(Outlet $outlet): void
     {
+        $this->createInitialDetail($outlet);
+
         // Tidak usah sync, hanya update kode_outlet ke register yang approved
         $this->syncKodeOutletToRegisters($outlet);
         Log::channel('outlet')->info('Outlet created - syncing kode_outlet to registers', [
@@ -27,6 +31,8 @@ class OutletObserver
      */
     public function updated(Outlet $outlet): void
     {
+        $this->syncDetails($outlet);
+
         // Check if kode_outlet was changed
         if ($outlet->wasChanged('kode_outlet')) {
             $this->syncKodeOutletToRegisters($outlet);
@@ -62,6 +68,38 @@ class OutletObserver
     public function forceDeleted(Outlet $outlet): void
     {
         // No action needed for force delete
+    }
+
+    private function createInitialDetail(Outlet $outlet): void
+    {
+        if ($outlet->details()->exists()) {
+            return;
+        }
+
+        $outlet->details()->create([
+            'name' => $outlet->nama_outlet,
+            'operational_status' => $outlet->operational_status ?? OperationalStatus::Active,
+            'badanusaha_id' => $outlet->badanusaha_id,
+            'divisi_id' => $outlet->divisi_id,
+            'source_register_id' => $outlet->register_id,
+            ...$outlet->only(OutletDetail::MASTER_MIRROR_FIELDS),
+        ]);
+    }
+
+    private function syncDetails(Outlet $outlet): void
+    {
+        if ($outlet->wasChanged(['badanusaha_id', 'divisi_id'])) {
+            $outlet->details()->each(fn (OutletDetail $detail) => $detail->update([
+                'badanusaha_id' => $outlet->badanusaha_id,
+                'divisi_id' => $outlet->divisi_id,
+            ]));
+        }
+
+        $mirrored = array_intersect(array_keys($outlet->getChanges()), OutletDetail::MASTER_MIRROR_FIELDS);
+
+        if ($mirrored !== []) {
+            $outlet->primaryDetail()->first()?->update($outlet->only($mirrored));
+        }
     }
 
     /**

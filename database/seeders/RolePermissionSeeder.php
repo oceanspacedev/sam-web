@@ -34,8 +34,9 @@ class RolePermissionSeeder extends Seeder
         foreach ($rolePermissions as $roleName => $permissionNames) {
             $role = Role::where('name', $roleName)->first();
 
-            if (!$role) {
+            if (! $role) {
                 $this->command->warn("Role {$roleName} not found!");
+
                 continue;
             }
 
@@ -46,9 +47,9 @@ class RolePermissionSeeder extends Seeder
                 }
             }
 
-            if (!empty($permissionIds)) {
+            if (! empty($permissionIds)) {
                 $role->permissions()->sync($permissionIds);
-                $this->command->info("Assigned " . count($permissionIds) . " permissions to {$roleName}");
+                $this->command->info('Assigned '.count($permissionIds)." permissions to {$roleName}");
             }
         }
 
@@ -69,6 +70,7 @@ class RolePermissionSeeder extends Seeder
     private function getAdminPermissions($permissions): array
     {
         $all = array_keys($permissions);
+
         // Remove some sensitive/admin-only permissions if needed
         return $all;
     }
@@ -83,6 +85,7 @@ class RolePermissionSeeder extends Seeder
             'ViewAny:Register', 'View:Register', 'Update:Register',
             'Confirm:Register', 'Approve:Register', 'Reject:Register',
             'Export:Register',
+            'ViewAny:OutletRequest', 'View:OutletRequest', 'Create:OutletRequest', 'Approve:OutletRequest',
             // Outlet access (to view during validation)
             'ViewAny:Outlet', 'View:Outlet', 'Update:Outlet',
             // Visit access
@@ -100,6 +103,7 @@ class RolePermissionSeeder extends Seeder
             'ViewAny:User', 'View:User', 'Create:User', 'Update:User', 'Delete:User',
             // Outlet management
             'ViewAny:Outlet', 'View:Outlet', 'Reset:Outlet', 'ResetLocation:Outlet',
+            'ViewAny:OutletRequest', 'View:OutletRequest', 'Create:OutletRequest', 'ApproveAssigned:OutletRequest',
             // Visit monitoring
             'ViewAny:Visit', 'View:Visit',
             'ViewAny:PlanVisit', 'View:PlanVisit',
@@ -118,6 +122,7 @@ class RolePermissionSeeder extends Seeder
         return [
             // Outlet access
             'ViewAny:Outlet', 'View:Outlet',
+            'Create:OutletRequest',
             // Register access
             'ViewAny:Register', 'View:Register', 'Create:Register',
             // Visit access

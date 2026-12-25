@@ -75,7 +75,7 @@ class PlanVisitSheet implements FromCollection, ShouldAutoSize, WithColumnFormat
         return new Collection([$row]);
     }
 
-    public function styles(Worksheet $sheet)
+    public function styles(Worksheet $sheet): ?array
     {
         $lastColumn = Coordinate::stringFromColumnIndex(count($this->headings()));
         $headerRange = sprintf('A1:%s1', $lastColumn);
@@ -88,7 +88,7 @@ class PlanVisitSheet implements FromCollection, ShouldAutoSize, WithColumnFormat
             ->setBold(true)
             ->getColor()->setRGB('000000');
 
-        return $sheet;
+        return null;
     }
 
     protected function textColumns(): array

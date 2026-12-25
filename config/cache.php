@@ -1,5 +1,11 @@
 <?php
 
+use App\Models\BadanUsaha;
+use App\Models\Cluster;
+use App\Models\Division;
+use App\Models\Region;
+use App\Models\Role;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Str;
 
 return [
@@ -106,5 +112,14 @@ return [
     */
 
     'prefix' => env('CACHE_PREFIX', Str::slug(env('APP_NAME', 'laravel'), '_').'_cache'),
+
+    'serializable_classes' => [
+        Collection::class,
+        BadanUsaha::class,
+        Cluster::class,
+        Division::class,
+        Region::class,
+        Role::class,
+    ],
 
 ];

@@ -2,21 +2,26 @@
 
 namespace App\Filament\Resources\Outlets;
 
+use App\Enums\OperationalStatus;
 use App\Filament\Infolists\Components\StorageImageEntry;
 use App\Filament\Resources\Outlets\Pages\CreateOutlet;
 use App\Filament\Resources\Outlets\Pages\EditOutlet;
 use App\Filament\Resources\Outlets\Pages\ListOutlets;
 use App\Filament\Resources\Outlets\Pages\ViewOutlet;
 use App\Filament\Resources\Outlets\RelationManagers\ChangeArchivesRelationManager;
+use App\Filament\Resources\Outlets\RelationManagers\DetailsRelationManager;
+use App\Filament\Resources\Outlets\RelationManagers\ObservationsRelationManager;
+use App\Filament\Resources\Outlets\RelationManagers\OutletRequestsRelationManager;
 use App\Models\Outlet;
+use App\Models\OutletDetail;
+use App\Models\User;
 use App\Services\FilenameGeneratorService;
+use App\Services\OutletRequests\OutletWriter;
 use App\Support\CustomAttributeEntries;
-use App\Support\FilamentOrganizationalScope;
 use App\Support\FilamentTableEagerLoad;
 use App\Support\OrganizationalHierarchyOptions;
 use App\Support\StorageDisk;
-use Carbon\Carbon;
-use Filament\Actions\BulkAction;
+use Closure;
 use Filament\Actions\BulkActionGroup;
 use Filament\Actions\DeleteBulkAction;
 use Filament\Actions\EditAction;
@@ -28,11 +33,11 @@ use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
 use Filament\Infolists\Components\TextEntry;
-use Filament\Notifications\Notification;
 use Filament\Resources\Resource;
 use Filament\Schemas\Components\Grid;
 use Filament\Schemas\Components\Group;
 use Filament\Schemas\Components\Section;
+use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Schema;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\Filter;
@@ -40,13 +45,11 @@ use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Filters\TrashedFilter;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\HtmlString;
-use Illuminate\Validation\ValidationException;
 
 class OutletResource extends Resource
 {
@@ -56,6 +59,13 @@ class OutletResource extends Resource
 
     protected static ?int $navigationSort = 1;
 
+    private const LEGACY_REVIEWS = [
+        'BRANCH_CODE' => 'Cabang belum digabung',
+        'DUPLICATE_CODE' => 'Kode ganda atau kosong',
+    ];
+
+    private const REQUEST_NOTE = 'Data fisik, profil, dan organisasi diubah melalui Pengajuan Outlet.';
+
     public static function form(Schema $schema): Schema
     {
         return $schema
@@ -64,53 +74,55 @@ class OutletResource extends Resource
                     ->schema([
                         Group::make([
                             Section::make('Informasi Outlet')
+                                ->description(fn (string $operation): ?string => $operation === 'edit' ? self::REQUEST_NOTE : null)
                                 ->schema([
                                     TextInput::make('kode_outlet')
                                         ->required()
                                         ->regex('/^\S+$/')
                                         ->helperText('Kode outlet tidak boleh mengandung spasi')
-                                        ->rule(function (callable $get) {
-                                            return function ($attribute, $value, $fail) use ($get) {
-                                                // Cek apakah kode_outlet mengandung LEAD
-                                                if (stripos($value, 'LEAD') === 0) {
-                                                    $fail('Kode Outlet tidak boleh diawali dengan "LEAD".');
+                                        ->rule(fn (Get $get, ?Outlet $record): Closure => function (string $attribute, mixed $value, Closure $fail) use ($get, $record): void {
+                                            if (stripos((string) $value, 'LEAD') === 0) {
+                                                $fail('Kode Outlet tidak boleh diawali dengan "LEAD".');
 
-                                                    return;
-                                                }
+                                                return;
+                                            }
 
-                                                $divisiId = $get('divisi_id');
-                                                $outletId = $get('id');
+                                            if ($error = OutletWriter::branchCodeError((int) $get('divisi_id'), $value, $record?->id)) {
+                                                $fail($error->getMessage());
 
-                                                $exists = DB::table('outlets')
-                                                    ->where('kode_outlet', $value)
-                                                    ->where('divisi_id', $divisiId)
-                                                    ->where('id', '!=', $outletId)
-                                                    ->whereNull('deleted_at')
-                                                    ->exists();
+                                                return;
+                                            }
 
-                                                if ($exists) {
-                                                    $fail('Kode Outlet sudah digunakan untuk divisi ini.');
-                                                }
-                                            };
+                                            if (filled($get('divisi_id')) && Outlet::findByCode((int) $get('divisi_id'), $value, $record?->id)) {
+                                                $fail('Kode Outlet sudah digunakan di divisi ini, termasuk outlet yang tutup atau terarsip.');
+                                            }
                                         })
                                         ->maxLength(255)
                                         ->label('Kode Outlet')
                                         ->placeholder('Masukkan kode outlet'),
                                     TextInput::make('nama_outlet')
+                                        ->disabledOn('edit')
+                                        ->dehydrated(fn (string $operation): bool => $operation === 'create')
                                         ->required()
                                         ->maxLength(255)
                                         ->label('Nama Outlet')
                                         ->placeholder('Masukkan nama outlet'),
                                     TextInput::make('distric')
+                                        ->disabledOn('edit')
+                                        ->dehydrated(fn (string $operation): bool => $operation === 'create')
                                         ->required()
                                         ->maxLength(255)
                                         ->label('Distrik')
                                         ->placeholder('Masukkan distrik outlet'),
                                     TextInput::make('latlong')
+                                        ->disabledOn('edit')
+                                        ->dehydrated(fn (string $operation): bool => $operation === 'create')
                                         ->maxLength(255)
                                         ->label('Latitude/Longitude')
                                         ->placeholder('Masukkan koordinat latitude dan longitude outlet'),
                                     Textarea::make('alamat_outlet')
+                                        ->disabledOn('edit')
+                                        ->dehydrated(fn (string $operation): bool => $operation === 'create')
                                         ->required()
                                         ->columnSpanFull()
                                         ->label('Alamat Outlet')
@@ -118,24 +130,32 @@ class OutletResource extends Resource
                                 ])
                                 ->columns(2),
                             Section::make('Kontak & Pemilik Outlet')
+                                ->description(fn (string $operation): ?string => $operation === 'edit' ? self::REQUEST_NOTE : null)
                                 ->schema([
                                     TextInput::make('nama_pemilik_outlet')
+                                        ->disabledOn('edit')
+                                        ->dehydrated(fn (string $operation): bool => $operation === 'create')
                                         ->maxLength(255)
                                         ->label('Nama Pemilik Outlet')
                                         ->placeholder('Masukkan nama pemilik outlet'),
                                     TextInput::make('nomer_tlp_outlet')
+                                        ->disabledOn('edit')
+                                        ->dehydrated(fn (string $operation): bool => $operation === 'create')
                                         ->maxLength(255)
                                         ->label('Nomor Telepon Outlet')
                                         ->placeholder('Masukkan nomor telepon outlet'),
                                 ])
                                 ->columns(2),
                             Section::make('Foto & Video')
+                                ->description(fn (string $operation): ?string => $operation === 'edit' ? self::REQUEST_NOTE : null)
                                 ->schema([
                                     Grid::make([
                                         'default' => 1,
                                         'md' => 2,
                                     ])->schema([
                                         FileUpload::make('poto_shop_sign')
+                                            ->disabledOn('edit')
+                                            ->dehydrated(fn (string $operation): bool => $operation === 'create')
                                             ->image()
                                             ->disk(StorageDisk::default())
                                             ->fetchFileInformation(false)
@@ -148,6 +168,8 @@ class OutletResource extends Resource
                                                 // Output: op241204123-a1b2c3-550e8400-e29b-41d4-a716-446655440000.jpg
                                             }),
                                         FileUpload::make('poto_depan')
+                                            ->disabledOn('edit')
+                                            ->dehydrated(fn (string $operation): bool => $operation === 'create')
                                             ->image()
                                             ->disk(StorageDisk::default())
                                             ->fetchFileInformation(false)
@@ -159,6 +181,8 @@ class OutletResource extends Resource
                                                 return $filenameGenerator->generate($file, 'outlet-photo', $userId);
                                             }),
                                         FileUpload::make('poto_kiri')
+                                            ->disabledOn('edit')
+                                            ->dehydrated(fn (string $operation): bool => $operation === 'create')
                                             ->image()
                                             ->disk(StorageDisk::default())
                                             ->fetchFileInformation(false)
@@ -170,6 +194,8 @@ class OutletResource extends Resource
                                                 return $filenameGenerator->generate($file, 'outlet-photo', $userId);
                                             }),
                                         FileUpload::make('poto_kanan')
+                                            ->disabledOn('edit')
+                                            ->dehydrated(fn (string $operation): bool => $operation === 'create')
                                             ->image()
                                             ->disk(StorageDisk::default())
                                             ->fetchFileInformation(false)
@@ -181,6 +207,8 @@ class OutletResource extends Resource
                                                 return $filenameGenerator->generate($file, 'outlet-photo', $userId);
                                             }),
                                         FileUpload::make('poto_ktp')
+                                            ->disabledOn('edit')
+                                            ->dehydrated(fn (string $operation): bool => $operation === 'create')
                                             ->image()
                                             ->disk(StorageDisk::default())
                                             ->fetchFileInformation(false)
@@ -192,6 +220,8 @@ class OutletResource extends Resource
                                                 return $filenameGenerator->generate($file, 'outlet-ktp', $userId);
                                             }),
                                         FileUpload::make('video')
+                                            ->disabledOn('edit')
+                                            ->dehydrated(fn (string $operation): bool => $operation === 'create')
                                             ->disk(StorageDisk::default())
                                             ->fetchFileInformation(false)
                                             ->acceptedFileTypes(['video/mp4', 'video/avi', 'video/mkv'])
@@ -208,10 +238,13 @@ class OutletResource extends Resource
                             ->columnSpan(['default' => 1, 'xl' => 8]),
                         Group::make([
                             Section::make('Struktur Organisasi')
+                                ->description(fn (string $operation): ?string => $operation === 'edit' ? self::REQUEST_NOTE : null)
                                 ->schema([
                                     Grid::make(['default' => 1])
                                         ->schema([
                                             Select::make('badanusaha_id')
+                                                ->disabledOn('edit')
+                                                ->dehydrated(fn (string $operation): bool => $operation === 'create')
                                                 ->label('Badan Usaha')
                                                 ->searchable()
                                                 ->required()
@@ -226,6 +259,8 @@ class OutletResource extends Resource
                                                     $set('cluster_id', null);
                                                 }),
                                             Select::make('divisi_id')
+                                                ->disabledOn('edit')
+                                                ->dehydrated(fn (string $operation): bool => $operation === 'create')
                                                 ->label('Divisi')
                                                 ->searchable()
                                                 ->required()
@@ -238,6 +273,8 @@ class OutletResource extends Resource
                                                     $set('cluster_id', null);
                                                 }),
                                             Select::make('region_id')
+                                                ->disabledOn('edit')
+                                                ->dehydrated(fn (string $operation): bool => $operation === 'create')
                                                 ->label('Region')
                                                 ->searchable()
                                                 ->required()
@@ -249,6 +286,8 @@ class OutletResource extends Resource
                                                     $set('cluster_id', null);
                                                 }),
                                             Select::make('cluster_id')
+                                                ->disabledOn('edit')
+                                                ->dehydrated(fn (string $operation): bool => $operation === 'create')
                                                 ->label('Cluster')
                                                 ->searchable()
                                                 ->required()
@@ -258,7 +297,7 @@ class OutletResource extends Resource
                                                 ->getOptionLabelUsing(fn ($value): ?string => OrganizationalHierarchyOptions::clusterLabel($value)),
                                         ]),
                                 ]),
-                            Section::make('Status & Limit Outlet')
+                            Section::make('Status, Limit & Radius')
                                 ->schema([
                                     Grid::make([
                                         'default' => 1,
@@ -274,17 +313,14 @@ class OutletResource extends Resource
                                             ->required(),
                                         TextInput::make('limit')
                                             ->required()
-                                            ->numeric()
+                                            ->integer()
+                                            ->minValue(0)
                                             ->label('Limit')
                                             ->default('0')
                                             ->placeholder('Masukkan limit outlet'),
-                                        TextInput::make('radius')
-                                            ->required()
-                                            ->numeric()
-                                            ->label('Radius')
-                                            ->default('100')
-                                            ->helperText('Default 100 meter untuk checkin sales visit')
-                                            ->placeholder('Masukkan radius outlet'),
+                                        self::radiusInput()
+                                            ->visible(fn (?Outlet $record): bool => $record === null || $record->details()->count() === 1)
+                                            ->formatStateUsing(fn (?Outlet $record, mixed $state): mixed => $record?->primaryDetail?->radius ?? $state),
                                     ]),
                                 ]),
                         ])
@@ -292,6 +328,18 @@ class OutletResource extends Resource
                     ])
                     ->columnSpanFull(),
             ]);
+    }
+
+    public static function radiusInput(): TextInput
+    {
+        return TextInput::make('radius')
+            ->label('Radius Check-in')
+            ->required()
+            ->integer()
+            ->minValue(1)
+            ->default(OutletDetail::DEFAULT_RADIUS)
+            ->suffix('meter')
+            ->helperText('Jarak terjauh sales dari toko saat check-in. Bawaan '.OutletDetail::DEFAULT_RADIUS.' meter.');
     }
 
     public static function infolist(Schema $schema): Schema
@@ -302,19 +350,34 @@ class OutletResource extends Resource
                     ->schema([
                         Group::make([
                             Section::make('Informasi Outlet')
+                                ->description(fn (Outlet $record): ?string => self::pointNote($record))
                                 ->schema([
                                     TextEntry::make('kode_outlet')
                                         ->label('Kode Outlet'),
                                     TextEntry::make('nama_outlet')
                                         ->label('Nama Outlet'),
+                                    TextEntry::make('point_name')
+                                        ->label('Gerai')
+                                        ->state(self::pointState('name'))
+                                        ->placeholder('-'),
+                                    TextEntry::make('point_status')
+                                        ->label('Status Gerai')
+                                        ->state(self::pointState('operational_status'))
+                                        ->badge()
+                                        ->formatStateUsing(fn (OperationalStatus $state): string => $state->label())
+                                        ->color(fn (OperationalStatus $state): string => $state->color())
+                                        ->placeholder('-'),
                                     TextEntry::make('distric')
-                                        ->label('Distrik'),
+                                        ->label('Distrik')
+                                        ->state(self::pointState('distric')),
                                     TextEntry::make('latlong')
                                         ->label('Latitude/Longitude')
+                                        ->state(self::pointState('latlong'))
                                         ->url(fn ($state) => $state ? "https://www.google.com/maps/place/{$state}" : null, shouldOpenInNewTab: true)
                                         ->color('primary'),
                                     TextEntry::make('alamat_outlet')
                                         ->label('Alamat Outlet')
+                                        ->state(self::pointState('alamat_outlet'))
                                         ->columnSpanFull(),
                                 ])
                                 ->columns(2),
@@ -333,17 +396,22 @@ class OutletResource extends Resource
                                         'md' => 2,
                                     ])->schema([
                                         StorageImageEntry::make('poto_shop_sign')
+                                            ->state(self::pointState('poto_shop_sign'))
                                             ->label('Foto Tanda Toko'),
                                         StorageImageEntry::make('poto_depan')
+                                            ->state(self::pointState('poto_depan'))
                                             ->label('Foto Depan'),
                                         StorageImageEntry::make('poto_kiri')
+                                            ->state(self::pointState('poto_kiri'))
                                             ->label('Foto Kiri'),
                                         StorageImageEntry::make('poto_kanan')
+                                            ->state(self::pointState('poto_kanan'))
                                             ->label('Foto Kanan'),
                                         StorageImageEntry::make('poto_ktp')
                                             ->label('Foto KTP Pemilik'),
                                         TextEntry::make('video')
                                             ->label('Video Toko')
+                                            ->state(self::pointState('video'))
                                             ->formatStateUsing(function ($state) {
                                                 if (! $state || $state === '-') {
                                                     return '-';
@@ -366,10 +434,12 @@ class OutletResource extends Resource
                                         ->label('Badan Usaha'),
                                     TextEntry::make('divisi.name')
                                         ->label('Divisi'),
-                                    TextEntry::make('region.name')
-                                        ->label('Region'),
-                                    TextEntry::make('cluster.name')
-                                        ->label('Cluster'),
+                                    TextEntry::make('point_region')
+                                        ->label('Region')
+                                        ->state(self::pointState('region.name')),
+                                    TextEntry::make('point_cluster')
+                                        ->label('Cluster')
+                                        ->state(self::pointState('cluster.name')),
                                 ]),
                             Section::make('Status & Limit Outlet')
                                 ->schema([
@@ -382,11 +452,30 @@ class OutletResource extends Resource
                                             'UNPRODUCTIVE' => 'danger',
                                             default => 'gray',
                                         }),
+                                    TextEntry::make('operational_status')
+                                        ->label('Status Operasional')
+                                        ->badge()
+                                        ->formatStateUsing(fn (OperationalStatus $state): string => $state->label())
+                                        ->color(fn (OperationalStatus $state): string => $state->color()),
+                                    TextEntry::make('status_reason')
+                                        ->label('Alasan Status')
+                                        ->visible(fn (Outlet $record): bool => filled($record->status_reason)),
+                                    TextEntry::make('legacy_review')
+                                        ->label('Tinjauan Data Lama')
+                                        ->formatStateUsing(fn (string $state): string => self::LEGACY_REVIEWS[$state] ?? $state)
+                                        ->badge()
+                                        ->color('warning')
+                                        ->visible(fn (Outlet $record): bool => filled($record->legacy_review)),
+                                    TextEntry::make('branch_conflicts')
+                                        ->label('Alasan saat migrasi')
+                                        ->visible(fn (Outlet $record): bool => $record->legacy_review === 'BRANCH_CODE')
+                                        ->state(fn (Outlet $record): string => self::branchConflicts($record)),
                                     TextEntry::make('limit')
                                         ->label('Limit')
                                         ->money('IDR'),
                                     TextEntry::make('radius')
                                         ->label('Radius')
+                                        ->state(self::pointState('radius'))
                                         ->suffix(' meter'),
                                 ]),
                             Section::make('Riwayat Reset')
@@ -415,12 +504,38 @@ class OutletResource extends Resource
             ]);
     }
 
+    private static function branchConflicts(Outlet $record): string
+    {
+        $reasons = DB::table('outlet_branch_merges')
+            ->where('legacy_outlet_id', $record->id)
+            ->where('status', 'CONFLICT')
+            ->value('reason');
+
+        return collect(explode(',', (string) $reasons))
+            ->map(fn (string $reason): string => match ($reason) {
+                'LIMIT_CONFLICT' => 'Limit berbeda',
+                'PLAN_KEY', 'PLAN_WEEK' => 'Rencana cabang sudah terealisasi, rencana induk belum',
+                'NO_PARENT' => 'Kode induk tidak ditemukan',
+                'AMBIGUOUS_PARENT' => 'Kode induk dimiliki beberapa outlet',
+                'AMBIGUOUS_CODE', 'NESTED_CODE' => 'Kode cabang tidak unik atau bertingkat',
+                'PARENT_SCOPE', 'POINT_SCOPE' => 'Badan usaha atau divisi berbeda',
+                'BRANCH_DELETED', 'BRANCH_CLOSED', 'PARENT_DELETED', 'PARENT_CLOSED' => 'Induk atau cabang sudah tutup atau diarsipkan',
+                'BRANCH_POINTS', 'PARENT_POINTS' => 'Jumlah gerai perlu diperiksa',
+                'REGISTER_CONFLICT' => 'Register terhubung ke outlet lain',
+                'OPEN_REQUEST' => 'Masih ada pengajuan terbuka',
+                default => 'Periksa hubungan cabang dengan outlet induk',
+            })
+            ->unique()
+            ->implode(' · ');
+    }
+
     public static function table(Table $table): Table
     {
         return $table
             ->columns([
                 TextColumn::make('kode_outlet')
                     ->label('Kode Outlet')
+                    ->description(fn (Outlet $record): ?string => self::LEGACY_REVIEWS[$record->legacy_review] ?? null)
                     ->searchable(),
                 TextColumn::make('badanusaha.name')
                     ->label('Badan Usaha')
@@ -428,11 +543,13 @@ class OutletResource extends Resource
                 TextColumn::make('divisi.name')
                     ->label('Divisi')
                     ->toggleable(isToggledHiddenByDefault: true),
-                TextColumn::make('region.name')
+                TextColumn::make('point_region')
                     ->label('Region')
+                    ->state(self::pointState('region.name'))
                     ->toggleable(isToggledHiddenByDefault: true),
-                TextColumn::make('cluster.name')
+                TextColumn::make('point_cluster')
                     ->label('Cluster')
+                    ->state(self::pointState('cluster.name'))
                     ->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('status_outlet')
                     ->label('Status')
@@ -445,37 +562,52 @@ class OutletResource extends Resource
                     })
                     ->searchable()
                     ->sortable(),
+                TextColumn::make('operational_status')
+                    ->label('Status Operasional')
+                    ->badge()
+                    ->formatStateUsing(fn (OperationalStatus $state): string => $state->label())
+                    ->color(fn (OperationalStatus $state): string => $state->color())
+                    ->sortable(),
                 TextColumn::make('nama_outlet')
                     ->label('Nama Outlet')
-                    ->searchable(),
+                    ->searchable(query: fn (Builder $query, string $search): Builder => $query->matching($search)),
                 TextColumn::make('nama_pemilik_outlet')
                     ->label('Nama Pemilik Outlet')
                     ->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('nomer_tlp_outlet')
                     ->label('Nomor Telepon Outlet')
                     ->toggleable(isToggledHiddenByDefault: true),
+                TextColumn::make('point_name')
+                    ->label('Gerai')
+                    ->state(self::pointState('name'))
+                    ->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('distric')
-                    ->label('Distrik'),
+                    ->label('Distrik')
+                    ->state(self::pointState('distric')),
                 TextColumn::make('poto_shop_sign')
                     ->label('Foto Tanda Outlet')
+                    ->state(self::pointState('poto_shop_sign'))
                     ->formatStateUsing(fn (?string $state): HtmlString => new HtmlString('FOTO'))
                     ->url(fn (?string $state): ?string => filled($state) ? StorageDisk::url($state) : null, shouldOpenInNewTab: true)
                     ->color('primary')
                     ->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('poto_depan')
                     ->label('Foto Depan')
+                    ->state(self::pointState('poto_depan'))
                     ->formatStateUsing(fn (?string $state): HtmlString => new HtmlString('FOTO'))
                     ->url(fn (?string $state): ?string => filled($state) ? StorageDisk::url($state) : null, shouldOpenInNewTab: true)
                     ->color('primary')
                     ->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('poto_kiri')
                     ->label('Foto Kiri')
+                    ->state(self::pointState('poto_kiri'))
                     ->formatStateUsing(fn (?string $state): HtmlString => new HtmlString('FOTO'))
                     ->url(fn (?string $state): ?string => filled($state) ? StorageDisk::url($state) : null, shouldOpenInNewTab: true)
                     ->color('primary')
                     ->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('poto_kanan')
                     ->label('Foto Kanan')
+                    ->state(self::pointState('poto_kanan'))
                     ->formatStateUsing(fn (?string $state): HtmlString => new HtmlString('FOTO'))
                     ->url(fn (?string $state): ?string => filled($state) ? StorageDisk::url($state) : null, shouldOpenInNewTab: true)
                     ->color('primary')
@@ -488,6 +620,7 @@ class OutletResource extends Resource
                     ->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('video')
                     ->label('Video Outlet')
+                    ->state(self::pointState('video'))
                     ->formatStateUsing(fn (?string $state): HtmlString => new HtmlString('VIDEO'))
                     ->url(fn (?string $state): ?string => filled($state) ? StorageDisk::url($state) : null, shouldOpenInNewTab: true)
                     ->color('primary')
@@ -505,9 +638,11 @@ class OutletResource extends Resource
                     ->label('Limit'),
                 TextColumn::make('radius')
                     ->label('Radius')
+                    ->state(self::pointState('radius'))
                     ->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('latlong')
                     ->label('Lokasi (LatLong)')
+                    ->state(self::pointState('latlong'))
                     ->formatStateUsing(fn (?string $state): HtmlString => new HtmlString('LOKASI'))
                     ->url(fn (?string $state): ?string => filled($state) ? 'https://www.google.com/maps/place/'.$state : null, shouldOpenInNewTab: true)
                     ->color('primary')
@@ -528,6 +663,9 @@ class OutletResource extends Resource
             ->defaultPaginationPageOption(10)
             ->deferLoading()
             ->filters([
+                SelectFilter::make('legacy_review')
+                    ->label('Tinjauan Data Lama')
+                    ->options(self::LEGACY_REVIEWS),
                 SelectFilter::make('status_outlet')
                     ->label('Status Outlet')
                     ->options([
@@ -577,7 +715,7 @@ class OutletResource extends Resource
                             $query->where('divisi_id', $data['division']);
                         }
                         if ($data['region'] ?? null) {
-                            $query->where('region_id', $data['region']);
+                            $query->whereHas('details', fn (Builder $points): Builder => $points->visibleTo(Auth::user())->where('region_id', $data['region']));
                         }
 
                         return $query;
@@ -593,195 +731,23 @@ class OutletResource extends Resource
             ->toolbarActions([
                 BulkActionGroup::make([
                     DeleteBulkAction::make()
-                        ->authorize('deleteAny'),
+                        ->authorize('deleteAny')
+                        ->authorizeIndividualRecords('delete'),
                     ForceDeleteBulkAction::make()
-                        ->authorize('forceDeleteAny'),
+                        ->authorize('forceDeleteAny')
+                        ->authorizeIndividualRecords('forceDelete'),
                     RestoreBulkAction::make()
-                        ->authorize('restoreAny'),
-                    BulkAction::make('resetLocation')
-                        ->label('Reset Lokasi Outlet')
-                        ->icon('heroicon-o-map-pin')
-                        ->requiresConfirmation()
-                        ->action(function (Collection $records): void {
-                            $successCount = 0;
-                            $errors = [];
-
-                            $records->each(function (Outlet $record) use (&$successCount, &$errors): void {
-                                try {
-                                    // Refresh to get latest data from database
-                                    $record->refresh();
-
-                                    $normalizedCount = static::enforceResetLimits(
-                                        $record->last_reset_at,
-                                        (int) $record->reset_count_yearly,
-                                        'Reset lokasi outlet',
-                                        $record->kode_outlet
-                                    );
-
-                                    $beforeArchive = $record->changeArchiveSnapshot();
-                                    $record->update([
-                                        'latlong' => null,
-                                        'alamat_outlet' => '-',
-                                        'poto_shop_sign' => null,
-                                        'poto_depan' => null,
-                                        'poto_kiri' => null,
-                                        'poto_kanan' => null,
-                                        'video' => null,
-                                        'last_reset_at' => now(),
-                                        'reset_count_yearly' => $normalizedCount + 1,
-                                    ]);
-                                    $record->refresh();
-                                    $record->recordChangeArchive(
-                                        \App\Models\OutletChangeArchive::ACTION_RESET_LOCATION,
-                                        Auth::user(),
-                                        $beforeArchive,
-                                        $record->changeArchiveSnapshot()
-                                    );
-                                    $successCount++;
-                                } catch (ValidationException $e) {
-                                    // Get first error message from validation errors
-                                    $firstError = collect($e->errors())->flatten()->first();
-                                    $errors[] = $firstError ?? $e->getMessage();
-                                }
-                            });
-
-                            if (count($errors) > 0) {
-                                Notification::make()
-                                    ->title('Reset lokasi gagal')
-                                    ->body(implode("\n", array_slice(array_unique($errors), 0, 3)))
-                                    ->danger()
-                                    ->persistent()
-                                    ->send();
-
-                                return;
-                            }
-
-                            Notification::make()
-                                ->title('Berhasil')
-                                ->body("Lokasi {$successCount} outlet berhasil direset.")
-                                ->success()
-                                ->send();
-                        })
-                        ->authorize(fn () => Gate::allows('ResetLocation:Outlet'))
-                        ->deselectRecordsAfterCompletion(),
-                    BulkAction::make('reset')
-                        ->label('Reset Data Outlet')
-                        ->icon('heroicon-o-building-storefront')
-                        ->requiresConfirmation()
-                        ->action(function (Collection $records): void {
-                            $successCount = 0;
-                            $errors = [];
-
-                            $records->each(function (Outlet $record) use (&$successCount, &$errors): void {
-                                try {
-                                    // Refresh to get latest data from database
-                                    $record->refresh();
-
-                                    $normalizedCount = static::enforceResetLimits(
-                                        $record->last_reset_at,
-                                        (int) $record->reset_count_yearly,
-                                        'Reset data outlet',
-                                        $record->kode_outlet
-                                    );
-
-                                    $beforeArchive = $record->changeArchiveSnapshot();
-                                    $record->update([
-                                        'nama_pemilik_outlet' => null,
-                                        'nomer_tlp_outlet' => null,
-                                        'alamat_outlet' => '-',
-                                        'latlong' => null,
-                                        'poto_shop_sign' => null,
-                                        'poto_depan' => null,
-                                        'poto_kiri' => null,
-                                        'poto_kanan' => null,
-                                        'video' => null,
-                                        'last_reset_at' => now(),
-                                        'reset_count_yearly' => $normalizedCount + 1,
-                                    ]);
-                                    $record->refresh();
-                                    $record->recordChangeArchive(
-                                        \App\Models\OutletChangeArchive::ACTION_RESET_DATA,
-                                        Auth::user(),
-                                        $beforeArchive,
-                                        $record->changeArchiveSnapshot()
-                                    );
-                                    $successCount++;
-                                } catch (ValidationException $e) {
-                                    // Get first error message from validation errors
-                                    $firstError = collect($e->errors())->flatten()->first();
-                                    $errors[] = $firstError ?? $e->getMessage();
-                                }
-                            });
-
-                            if (count($errors) > 0) {
-                                Notification::make()
-                                    ->title('Reset data gagal')
-                                    ->body(implode("\n", array_slice(array_unique($errors), 0, 3)))
-                                    ->danger()
-                                    ->persistent()
-                                    ->send();
-
-                                return;
-                            }
-
-                            Notification::make()
-                                ->title('Berhasil')
-                                ->body("Data {$successCount} outlet berhasil direset.")
-                                ->success()
-                                ->send();
-                        })
-                        ->authorize(fn () => Gate::allows('Reset:Outlet'))
-                        ->deselectRecordsAfterCompletion(),
+                        ->authorize('restoreAny')
+                        ->authorizeIndividualRecords('restore'),
+                    OutletMaintenanceActions::bulkReset(locationOnly: true),
+                    OutletMaintenanceActions::bulkReset(locationOnly: false),
                 ]),
             ]);
     }
 
-    /**
-     * Enforce shared reset limits: 30-day cooldown and max 4 per calendar year.
-     *
-     * @throws ValidationException
-     */
-    public static function enforceResetLimits(?Carbon $lastResetAt, int $resetCountYearly, string $actionLabel, string $kodeOutlet): int
-    {
-        $now = now();
-
-        if ($lastResetAt && $lastResetAt->diffInDays($now) < 30) {
-            $nextAllowedAt = $lastResetAt->copy()->addDays(30)->translatedFormat('l, d F Y H:i');
-
-            throw ValidationException::withMessages([
-                'reset' => sprintf(
-                    '%s untuk outlet %s hanya dapat dilakukan setiap 30 hari. Coba lagi setelah %s.',
-                    $actionLabel,
-                    $kodeOutlet,
-                    $nextAllowedAt
-                ),
-            ]);
-        }
-
-        if ($lastResetAt && $lastResetAt->year !== $now->year) {
-            $resetCountYearly = 0;
-        }
-
-        if ($resetCountYearly >= 4) {
-            $nextWindow = $now->copy()->startOfYear()->addYear()->toDateString();
-
-            throw ValidationException::withMessages([
-                'reset' => sprintf(
-                    '%s untuk outlet %s sudah mencapai batas 4 kali di tahun %s. Coba lagi setelah %s.',
-                    $actionLabel,
-                    $kodeOutlet,
-                    $now->year,
-                    $nextWindow
-                ),
-            ]);
-        }
-
-        return $resetCountYearly;
-    }
-
     public static function getEloquentQuery(): Builder
     {
-        /** @var \App\Models\User|null $user */
+        /** @var User|null $user */
         $user = Auth::user();
 
         if (! $user) {
@@ -789,15 +755,35 @@ class OutletResource extends Resource
         }
 
         return parent::getEloquentQuery()
-            ->where(function (Builder $query) use ($user): void {
-                FilamentOrganizationalScope::applyDirectColumns($query, $user, 'outlets');
-            })
-            ->with(FilamentTableEagerLoad::fullHierarchy());
+            ->where(fn (Builder $query) => $query->whereNull('legacy_review')->orWhere('legacy_review', '!=', Outlet::BRANCH_MERGED))
+            ->visibleTo($user)
+            ->withAccessibleDetails($user)
+            ->with(FilamentTableEagerLoad::hierarchy('badanusaha', 'divisi'));
+    }
+
+    public static function shownPoint(Outlet $record): OutletDetail|Outlet|null
+    {
+        return $record->pointFor(Auth::user());
+    }
+
+    private static function pointState(string $path): Closure
+    {
+        return fn (Outlet $record): mixed => data_get(self::shownPoint($record), $path);
+    }
+
+    private static function pointNote(Outlet $record): ?string
+    {
+        $count = $record->relationLoaded('details') ? $record->details->count() : 0;
+
+        return $count > 1 ? 'Data fisik dari gerai '.self::shownPoint($record)?->name.'. Gerai lain ada di tab Titik / Gerai.' : null;
     }
 
     public static function getRelations(): array
     {
         return [
+            DetailsRelationManager::class,
+            ObservationsRelationManager::class,
+            OutletRequestsRelationManager::class,
             ChangeArchivesRelationManager::class,
         ];
     }

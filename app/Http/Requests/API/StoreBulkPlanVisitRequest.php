@@ -6,8 +6,6 @@ use Illuminate\Foundation\Http\FormRequest;
 
 class StoreBulkPlanVisitRequest extends FormRequest
 {
-    public const MAX_TARGETS = 30;
-
     public function authorize(): bool
     {
         return true;
@@ -18,7 +16,7 @@ class StoreBulkPlanVisitRequest extends FormRequest
         return [
             'tanggal_visit' => ['required', 'date_format:Y-m-d'],
             'schedule_scope' => ['sometimes', 'string', 'in:daily,weekly'],
-            'targets' => ['required', 'array', 'min:1', 'max:'.self::MAX_TARGETS],
+            'targets' => ['required', 'array', 'min:1'],
             'targets.*' => ['required', 'array'],
             'targets.*.type' => ['required', 'string', 'in:outlet,register'],
             'targets.*.id' => ['required', 'integer', 'min:1'],
@@ -34,7 +32,6 @@ class StoreBulkPlanVisitRequest extends FormRequest
             'targets.required' => 'Minimal pilih 1 target plan visit',
             'targets.array' => 'Format target tidak valid',
             'targets.min' => 'Minimal pilih 1 target plan visit',
-            'targets.max' => 'Maksimal '.self::MAX_TARGETS.' target per plan visit',
             'targets.*.required' => 'Format target tidak valid',
             'targets.*.array' => 'Format target tidak valid',
             'targets.*.type.required' => 'Tipe target wajib diisi',

@@ -152,7 +152,7 @@ class OutletUpdatedSheet implements FromQuery, WithColumnFormatting, WithColumnW
         return ['E', 'P'];
     }
 
-    public function styles(Worksheet $sheet)
+    public function styles(Worksheet $sheet): ?array
     {
         $sheet->getStyle('A1:K1')->getFill()
             ->setFillType(Fill::FILL_SOLID)
@@ -170,6 +170,6 @@ class OutletUpdatedSheet implements FromQuery, WithColumnFormatting, WithColumnW
             ->setBold(true)
             ->getColor()->setRGB('000000');
 
-        return $sheet;
+        return null;
     }
 }

@@ -9,9 +9,10 @@ use App\Exports\Register\AllRegistersSheet;
 use App\Exports\Visit\UnvisitedOutletsSheet;
 use App\Exports\Visit\VisitsThisMonthSheet;
 use App\Models\User;
+use Maatwebsite\Excel\Concerns\Export;
 use Maatwebsite\Excel\Concerns\WithMultipleSheets;
 
-class UserMonthlyOutletsExport implements WithMultipleSheets
+class UserMonthlyOutletsExport implements Export, WithMultipleSheets
 {
     public function __construct(
         public User $user,

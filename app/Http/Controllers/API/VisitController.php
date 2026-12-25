@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers\API;
 
+use App\Enums\OperationalStatus;
+use App\Enums\OutletRequestType;
 use App\Exceptions\Api\BadRequestException;
 use App\Exceptions\Api\ResourceNotFoundException;
 use App\Exceptions\Api\UnauthorizedException;
@@ -9,18 +11,23 @@ use App\Http\Controllers\API\Traits\HasMediaUpload;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\API\CheckinVisitRequest;
 use App\Http\Requests\API\CheckoutVisitRequest;
+use App\Http\Resources\Outlet\OutletDetailCompactResource;
 use App\Http\Resources\Visit\VisitCompactResource;
 use App\Http\Resources\Visit\VisitResource;
 use App\Models\Outlet;
+use App\Models\OutletDetail;
+use App\Models\OutletRequest;
 use App\Models\Register;
 use App\Models\User;
 use App\Models\Visit;
 use App\Services\FileUploadService;
 use App\Services\SystemSettingResolver;
+use App\Services\VisitPoints;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\MorphTo;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -37,6 +44,7 @@ class VisitController extends Controller
     public function __construct(
         protected FileUploadService $fileUpload,
         protected SystemSettingResolver $systemSettings,
+        protected VisitPoints $visitPoints,
     ) {}
 
     public function monitor(Request $request)
@@ -70,11 +78,12 @@ class VisitController extends Controller
 
         $baseRelations = $compact
             ? [
-                'visitable:id,kode_outlet,nama_outlet',
+                'visitable:id,kode_outlet,nama_outlet,badanusaha_id,divisi_id',
                 'user:id,nama_lengkap,role_id',
+                'outletRequest:id,type,status',
             ]
             : [
-                ...$this->detailRelations(),
+                ...$this->detailRelations($user),
             ];
 
         // Get user's organizational assignments
@@ -102,6 +111,9 @@ class VisitController extends Controller
                 'user_id',
                 'visitable_type',
                 'visitable_id',
+                'outlet_detail_id',
+                'outlet_detail_snapshot',
+                'outlet_request_id',
                 'tanggal_visit',
                 'tipe_visit',
                 'check_in_time',
@@ -209,13 +221,15 @@ class VisitController extends Controller
         ]);
 
         $compact = $request->boolean('compact', true);
+        $user = $request->user();
 
         $query = Visit::with($compact ? [
-            'visitable:id,kode_outlet,nama_outlet',
+            'visitable:id,kode_outlet,nama_outlet,badanusaha_id,divisi_id',
             'user:id,nama_lengkap,role_id',
+            'outletRequest:id,type,status',
         ] : [
-            ...$this->detailRelations(),
-        ])->where('user_id', Auth::id());
+            ...$this->detailRelations($user),
+        ])->where('user_id', $user->id);
 
         if ($compact) {
             $query->select([
@@ -223,6 +237,9 @@ class VisitController extends Controller
                 'user_id',
                 'visitable_type',
                 'visitable_id',
+                'outlet_detail_id',
+                'outlet_detail_snapshot',
+                'outlet_request_id',
                 'tanggal_visit',
                 'tipe_visit',
                 'check_in_time',
@@ -314,13 +331,13 @@ class VisitController extends Controller
      *
      * @return array<int|string, mixed>
      */
-    private function detailRelations(): array
+    private function detailRelations(User $viewer): array
     {
         $hierarchy = ['badanusaha', 'region', 'divisi', 'cluster'];
 
         return [
             'visitable' => fn (MorphTo $morphTo) => $morphTo->morphWith([
-                Outlet::class => $hierarchy,
+                Outlet::class => [...$hierarchy, 'details' => Outlet::accessibleDetails($viewer)],
                 Register::class => [
                     ...$hierarchy,
                     'createdBy:id,nama_lengkap',
@@ -334,7 +351,18 @@ class VisitController extends Controller
             'user.divisis',
             'user.clusters',
             'user.role',
+            'outletRequest:id,type,status',
         ];
+    }
+
+    private function canSeeVisit(User $user, Visit $visit): bool
+    {
+        if ((int) $visit->user_id === (int) $user->id) {
+            return true;
+        }
+
+        return $this->canMonitorVisitDetails($user)
+            && ($visit->placeIsCoveredBy($user) || User::query()->whereKey($visit->user_id)->visibleTo($user)->exists());
     }
 
     public function show(Request $request, int $id)
@@ -345,18 +373,13 @@ class VisitController extends Controller
             throw new UnauthorizedException;
         }
 
-        $visitQuery = Visit::with([
-            ...$this->detailRelations(),
+        $visit = Visit::with([
+            ...$this->detailRelations($user),
         ])
-            ->whereKey($id);
+            ->whereKey($id)
+            ->first();
 
-        if (! $this->canMonitorVisitDetails($user)) {
-            $visitQuery->where('user_id', $user->id);
-        }
-
-        $visit = $visitQuery->first();
-
-        if (! $visit) {
+        if (! $visit || ! $this->canSeeVisit($user, $visit)) {
             throw new ResourceNotFoundException('Visit tidak ditemukan');
         }
 
@@ -378,46 +401,9 @@ class VisitController extends Controller
 
         try {
             $user = Auth::user();
-
-            // Resolve visitable target
-            if ($request->filled('outlet_id')) {
-                $target = Outlet::visibleTo($user)->where('id', $request->outlet_id)->first();
-                if (! $target) {
-                    Log::channel('visit')->warning('Check-in visit gagal: outlet tidak ditemukan', [
-                        'user_id' => $user->id,
-                        'outlet_id' => $request->outlet_id,
-                    ]);
-
-                    throw new ResourceNotFoundException('Outlet tidak ditemukan');
-                }
-                $visitableType = Outlet::class;
-            } else {
-                $target = Register::visibleTo($user)->where('id', $request->register_id)->first();
-                if (! $target) {
-                    Log::channel('visit')->warning('Check-in visit gagal: register tidak ditemukan', [
-                        'user_id' => $user->id,
-                        'register_id' => $request->register_id,
-                    ]);
-
-                    throw new ResourceNotFoundException('Register tidak ditemukan');
-                }
-                $visitableType = Register::class;
-
-                if (! $this->systemSettings->allowsRegisterVisitForModel($target)) {
-                    throw new BadRequestException('Setting sistem tidak mengizinkan visit ke LEAD/NOO untuk target ini');
-                }
-
-                $registerStatus = strtoupper((string) $target->status);
-
-                // Approved register must be visited via Outlet target.
-                if ($registerStatus === 'APPROVED') {
-                    throw new BadRequestException('Register sudah menjadi outlet, gunakan target outlet');
-                }
-
-                if ($registerStatus === 'REJECTED') {
-                    throw new BadRequestException('Register sudah REJECTED dan tidak dapat dijadikan target visit');
-                }
-            }
+            $visitableType = $request->filled('outlet_id') ? Outlet::class : Register::class;
+            $targetId = $visitableType === Outlet::class ? $request->outlet_id : $request->register_id;
+            $targetQuery = $visitableType::visibleTo($user)->whereKey($targetId);
 
             // The photo is stored before the database work; it is cleaned up below if the check-in is refused.
             $ext = $request->file('picture_visit')->guessExtension() ?: $request->file('picture_visit')->extension();
@@ -433,9 +419,23 @@ class VisitController extends Controller
                 'filename' => $imageName,
             ];
 
-            $visit = DB::transaction(function () use ($request, $user, $target, $visitableType, $temporaryPath): Visit {
-                // Plan creation locks the same row before checking the ISO week.
+            [$visit, $target] = DB::transaction(function () use ($request, $user, $targetQuery, $visitableType, $temporaryPath): array {
+                $target = $targetQuery->sharedLock()->first()
+                    ?? throw new ResourceNotFoundException($visitableType === Outlet::class ? 'Outlet tidak ditemukan' : 'Register tidak ditemukan');
                 User::query()->whereKey($user->id)->lockForUpdate()->firstOrFail();
+
+                $place = null;
+                if ($target instanceof Outlet) {
+                    $place = $this->visitPoints->forCheckin($user, $target, $request->input('outlet_detail_id'), $request->latlong_in);
+                } else {
+                    if (! $this->systemSettings->allowsRegisterVisitForModel($target)) {
+                        throw new BadRequestException('Setting sistem tidak mengizinkan visit ke LEAD/NOO untuk target ini');
+                    }
+
+                    if ($refusal = $target->prospectRefusal()) {
+                        throw new BadRequestException($refusal);
+                    }
+                }
 
                 $activeVisit = Visit::where('user_id', $user->id)
                     ->whereNull('check_out_time')
@@ -456,7 +456,7 @@ class VisitController extends Controller
                 // Check max visit per day (for both outlet and register)
                 $this->enforceMaxVisitPerDay($user, $target);
 
-                // Check duplicate visit
+                // Once a day per customer: its main store and branches count as one.
                 $existingVisit = Visit::where('user_id', $user->id)
                     ->where('visitable_type', $visitableType)
                     ->where('visitable_id', $target->id)
@@ -471,16 +471,21 @@ class VisitController extends Controller
                 }
 
                 // Create visit with polymorphic fields
-                return Visit::create([
+                $visit = Visit::create([
                     'tanggal_visit' => today(),
                     'user_id' => $user->id,
                     'visitable_type' => $visitableType,
                     'visitable_id' => $target->id,
+                    'outlet_detail_id' => $place?->point->id,
+                    'outlet_detail_snapshot' => $place?->point->snapshot(),
+                    'outlet_request_id' => $place?->undecidedRequest()?->id,
                     'tipe_visit' => 'EXTRACALL',
                     'latlong_in' => $request->latlong_in,
                     'check_in_time' => now(),
                     'picture_visit_in' => $temporaryPath,
                 ]);
+
+                return [$visit, $target];
             });
 
             // Process media
@@ -614,23 +619,18 @@ class VisitController extends Controller
         $limit = min((int) $request->input('limit', 10), 100);
         $nearbyRadiusKm = (float) $request->input('nearby_radius_km', 10);
         $hasCoordinates = $request->filled(['lat', 'lng']);
-        $useNearestTargets = $context === 'extracall' && $search === '' && $hasCoordinates;
+        $rankByDistance = $context === 'extracall' && $hasCoordinates;
+        $useNearestTargets = $rankByDistance && $search === '';
 
-        $outletsQuery = Outlet::with(['badanusaha:id,name', 'divisi:id,name', 'region:id,name', 'cluster:id,name'])
+        $outletsQuery = Outlet::with(['badanusaha:id,name', 'divisi:id,name'])
+            ->withAccessibleDetails($user, activeOnly: true)
             ->visibleTo($user)
-            ->when($search !== '', function ($query) use ($search): void {
-                $query->where(function ($q) use ($search): void {
-                    $q->where('nama_outlet', 'like', "%{$search}%")
-                        ->orWhere('kode_outlet', 'like', "%{$search}%");
-                });
-            });
+            ->where('operational_status', OperationalStatus::Active->value)
+            ->whereHas('details', fn (Builder $points) => $points->visibleTo($user)->active())
+            ->when($search !== '', fn (Builder $query) => $query->matching($search));
 
         $registersQuery = Register::visibleTo($user)
-            // Avoid duplicate target when register has already become an outlet.
-            ->where(function ($q) {
-                $q->whereNull('status')->orWhereNotIn('status', ['APPROVED', 'REJECTED']);
-            })
-            ->whereDoesntHave('outlet')
+            ->openProspect()
             ->with(['badanusaha:id,name', 'divisi:id,name', 'region:id,name', 'cluster:id,name'])
             ->when($search !== '', function ($query) use ($search): void {
                 $query->where(function ($q) use ($search): void {
@@ -642,22 +642,11 @@ class VisitController extends Controller
         if ($useNearestTargets) {
             $lat = (float) $request->input('lat');
             $lng = (float) $request->input('lng');
-            $candidateLimit = $hasLimit ? min(max($limit * 3, 30), 300) : null;
 
-            $outlets = $this->applyNearbyLocation($outletsQuery, $lat, $lng, $nearbyRadiusKm, $candidateLimit)
+            $outlets = $this->nearOutlets($outletsQuery, $user, $lat, $lng, $nearbyRadiusKm, $hasLimit ? $limit : null)
                 ->get()
-                ->map(function (Outlet $outlet) use ($lat, $lng): ?array {
-                    $distance = $this->distanceFromLatlong($outlet->latlong, $lat, $lng);
-                    if ($distance === null) {
-                        return null;
-                    }
-
-                    $target = $this->formatOutletTarget($outlet);
-                    $target['_distance'] = $distance;
-
-                    return $target;
-                })
-                ->filter(fn (?array $target): bool => $target !== null)
+                ->map(fn (Outlet $outlet): array => $this->formatOutletTarget($outlet, [$lat, $lng], $user))
+                ->filter(fn (array $target): bool => $target['_distance'] !== null)
                 ->values();
 
             $registers = $this->applyNearbyLocation($registersQuery, $lat, $lng, $nearbyRadiusKm)
@@ -678,32 +667,44 @@ class VisitController extends Controller
                 ->filter(fn (?array $target): bool => $target !== null)
                 ->values();
 
-            $targets = $outlets->concat($registers)
-                ->filter(fn (array $target): bool => ($target['_distance'] ?? INF) <= $nearbyRadiusKm)
-                ->sort(function (array $first, array $second): int {
-                    $distanceCompare = ($first['_distance'] ?? INF) <=> ($second['_distance'] ?? INF);
-                    if ($distanceCompare !== 0) {
-                        return $distanceCompare;
-                    }
-
-                    return strcasecmp((string) ($first['nama'] ?? ''), (string) ($second['nama'] ?? ''));
-                })
-                ->map(function (array $target): array {
-                    unset($target['_distance']);
-
-                    return $target;
-                })
-                ->values();
+            $targets = $this->sortTargetsByDistance(
+                $outlets->concat($registers)
+                    ->filter(fn (array $target): bool => ($target['_distance'] ?? INF) <= $nearbyRadiusKm)
+            );
 
             if ($hasLimit) {
                 $targets = $targets->take($limit)->values();
             }
+        } elseif ($rankByDistance) {
+            // A search lists the nearest matches first, at any distance; matches without a
+            // usable latlong follow them, by name.
+            $lat = (float) $request->input('lat');
+            $lng = (float) $request->input('lng');
+
+            $outlets = $this->nearOutlets($outletsQuery, $user, $lat, $lng, null, $limit)
+                ->get()
+                ->map(fn (Outlet $outlet): array => $this->formatOutletTarget($outlet, [$lat, $lng], $user));
+
+            $registers = $this->orderByDistance($registersQuery, $lat, $lng, $limit)
+                ->get()
+                ->filter(fn (Register $register): bool => $this->systemSettings->allowsRegisterVisitForModel($register))
+                ->values()
+                ->map(function (Register $register) use ($lat, $lng): array {
+                    $target = $this->formatRegisterTarget($register);
+                    $target['_distance'] = $this->distanceFromLatlong($register->latlong, $lat, $lng);
+
+                    return $target;
+                });
+
+            $targets = $this->sortTargetsByDistance($outlets->concat($registers))
+                ->take($limit)
+                ->values();
         } else {
             $outlets = $outletsQuery
                 ->orderBy('nama_outlet')
                 ->limit($limit)
                 ->get()
-                ->map(fn (Outlet $outlet): array => $this->formatOutletTarget($outlet));
+                ->map(fn (Outlet $outlet): array => $this->withoutDistance($this->formatOutletTarget($outlet, null, $user)));
 
             $registers = $registersQuery
                 ->orderBy('nama_outlet')
@@ -731,8 +732,17 @@ class VisitController extends Controller
         ]);
     }
 
-    private function formatOutletTarget(Outlet $outlet): array
+    /**
+     * The master with its accessible active points; location fields come from
+     * the nearest point (the first without a location). `_distance` is in km.
+     *
+     * @param  array{0: float, 1: float}|null  $from
+     */
+    private function formatOutletTarget(Outlet $outlet, ?array $from, User $user): array
     {
+        [$place, $meters] = $this->visitPoints->nearest($outlet->details, $from, $user);
+        $point = $place?->point;
+
         return [
             'id' => $outlet->id,
             'type' => 'outlet',
@@ -740,21 +750,66 @@ class VisitController extends Controller
             'target_type_label' => 'OUTLET',
             'kode' => $outlet->kode_outlet,
             'nama' => $outlet->nama_outlet,
-            'latlong' => $outlet->latlong,
-            'alamat' => $outlet->alamat_outlet,
-            'distric' => $outlet->distric,
+            'latlong' => $point?->latlong,
+            'alamat' => $point?->alamat_outlet,
+            'distric' => $point?->distric,
             'badanusaha' => $outlet->badanusaha->name ?? '-',
             'divisi' => $outlet->divisi->name ?? '-',
-            'region' => $outlet->region->name ?? '-',
-            'cluster' => $outlet->cluster->name ?? '-',
+            'region' => $point?->region->name ?? '-',
+            'cluster' => $point?->cluster->name ?? '-',
             'plan_visit_min_days' => $this->systemSettings->planVisitMinDaysForIds(
                 $outlet->badanusaha_id ? (int) $outlet->badanusaha_id : null,
                 $outlet->divisi_id ? (int) $outlet->divisi_id : null,
-                $outlet->region_id ? (int) $outlet->region_id : null,
-                $outlet->cluster_id ? (int) $outlet->cluster_id : null,
+                $point?->region_id ? (int) $point->region_id : null,
+                $point?->cluster_id ? (int) $point->cluster_id : null,
             ),
-            'radius' => $outlet->radius ? (int) $outlet->radius : 100,
+            'radius' => $point?->radius ?? OutletDetail::DEFAULT_RADIUS,
+            'operational_status' => $outlet->operational_status?->value,
+            'outlet_detail_id' => $point?->id,
+            'details' => OutletDetailCompactResource::collection($outlet->details)->resolve(),
+            '_distance' => $meters === null ? null : $meters / 1000,
         ];
+    }
+
+    private function withoutDistance(array $target): array
+    {
+        unset($target['_distance']);
+
+        return $target;
+    }
+
+    private function nearOutlets(Builder $outlets, User $user, float $lat, float $lng, ?float $radiusKm, ?int $limit): Builder
+    {
+        $points = OutletDetail::query()
+            ->visibleTo($user)
+            ->active()
+            ->whereIn('outlet_id', (clone $outlets)->select('outlets.id'));
+
+        if (! $this->supportsSqlLatlongDistance($points)) {
+            return $outlets;
+        }
+
+        $moves = OutletRequest::query()
+            ->where('type', OutletRequestType::MoveDetail->value)
+            ->undecided()
+            ->whereIn('outlet_detail_id', (clone $points)->select('outlet_details.id'))
+            ->select('outlet_id')
+            ->selectRaw("payload->>'$.latlong' AS latlong");
+        $distance = $this->latlongDistanceSql();
+        $nearest = DB::query()
+            ->fromSub($points->select('outlet_id', 'latlong')->unionAll($moves), 'places')
+            ->select('outlet_id')
+            ->selectRaw("MIN(CASE WHEN latlong NOT IN ('', '-') THEN {$distance} END) AS nearest_km", [$lat, $lng, $lat])
+            ->groupBy('outlet_id');
+
+        return $outlets->select('outlets.*')
+            ->joinSub($nearest, 'nearby', 'nearby.outlet_id', '=', 'outlets.id')
+            ->when($radiusKm !== null, fn (Builder $query) => $query->where('nearby.nearest_km', '<=', $radiusKm))
+            ->when($limit !== null, fn (Builder $query) => $query
+                ->orderByRaw('nearby.nearest_km IS NULL')
+                ->orderBy('nearby.nearest_km')
+                ->orderBy('outlets.nama_outlet')
+                ->limit($limit));
     }
 
     private function formatRegisterTarget(Register $register): array
@@ -790,6 +845,32 @@ class VisitController extends Controller
                 $register->cluster_id ? (int) $register->cluster_id : null,
             ),
         ];
+    }
+
+    /**
+     * Nearest first, then by name; targets without a usable latlong (`_distance` null) go last.
+     * Drops the internal `_distance` key.
+     *
+     * @param  Collection<int, array<string, mixed>>  $targets
+     * @return Collection<int, array<string, mixed>>
+     */
+    private function sortTargetsByDistance(Collection $targets): Collection
+    {
+        return $targets
+            ->sort(function (array $first, array $second): int {
+                $distanceCompare = ($first['_distance'] ?? INF) <=> ($second['_distance'] ?? INF);
+                if ($distanceCompare !== 0) {
+                    return $distanceCompare;
+                }
+
+                return strcasecmp((string) ($first['nama'] ?? ''), (string) ($second['nama'] ?? ''));
+            })
+            ->map(function (array $target): array {
+                unset($target['_distance']);
+
+                return $target;
+            })
+            ->values();
     }
 
     private function distanceFromLatlong(?string $latlong, float $userLat, float $userLng): ?float
@@ -873,8 +954,7 @@ class VisitController extends Controller
         Builder $query,
         float $latitude,
         float $longitude,
-        float $radiusKm,
-        ?int $limit = null
+        float $radiusKm
     ): Builder {
         $query
             ->whereNotNull('latlong')
@@ -885,17 +965,7 @@ class VisitController extends Controller
             return $query;
         }
 
-        $distanceFormula = "
-            (
-                6371 * acos(
-                    cos(radians(?))
-                    * cos(radians(CAST(SUBSTRING_INDEX(latlong, ',', 1) AS DECIMAL(10, 8))))
-                    * cos(radians(CAST(SUBSTRING_INDEX(latlong, ',', -1) AS DECIMAL(11, 8))) - radians(?))
-                    + sin(radians(?))
-                    * sin(radians(CAST(SUBSTRING_INDEX(latlong, ',', 1) AS DECIMAL(10, 8))))
-                )
-            )
-        ";
+        $distanceFormula = $this->latlongDistanceSql();
         $distanceBindings = [$latitude, $longitude, $latitude];
         $existingColumns = $query->getQuery()->columns;
 
@@ -905,15 +975,46 @@ class VisitController extends Controller
             $query->selectRaw("{$distanceFormula} AS distance", $distanceBindings);
         }
 
-        $query
-            ->whereRaw("{$distanceFormula} <= ?", [...$distanceBindings, $radiusKm])
+        return $query->whereRaw("{$distanceFormula} <= ?", [...$distanceBindings, $radiusKm])
             ->orderBy('distance');
+    }
 
-        if ($limit !== null) {
-            $query->limit($limit);
+    /**
+     * Ranks a search by distance in SQL and keeps the nearest `$limit`, so a broad keyword still
+     * returns the matches around the user instead of the first ones by name. Rows without a
+     * usable latlong rank last. Without SQL distance support every match is ranked in PHP.
+     */
+    private function orderByDistance(Builder $query, float $latitude, float $longitude, int $limit): Builder
+    {
+        if (! $this->supportsSqlLatlongDistance($query)) {
+            return $query;
         }
 
-        return $query;
+        return $query
+            ->orderByRaw("CASE WHEN latlong IS NULL OR latlong IN ('', '-') THEN 1 ELSE 0 END")
+            ->orderByRaw($this->latlongDistanceSql(), [$latitude, $longitude, $latitude])
+            ->orderBy('nama_outlet')
+            ->limit($limit);
+    }
+
+    /**
+     * Distance in km from the point bound as (lat, lng, lat) to the row's "lat,lng". The cosine is
+     * clamped to [-1, 1]: for a row at, or within centimetres of, that point rounding can push it
+     * just past 1, where ACOS returns NULL and the nearest target would drop out of the list.
+     */
+    private function latlongDistanceSql(): string
+    {
+        return "
+            (
+                6371 * acos(LEAST(1, GREATEST(-1,
+                    cos(radians(?))
+                    * cos(radians(CAST(SUBSTRING_INDEX(latlong, ',', 1) AS DECIMAL(10, 8))))
+                    * cos(radians(CAST(SUBSTRING_INDEX(latlong, ',', -1) AS DECIMAL(11, 8))) - radians(?))
+                    + sin(radians(?))
+                    * sin(radians(CAST(SUBSTRING_INDEX(latlong, ',', 1) AS DECIMAL(10, 8))))
+                )))
+            )
+        ";
     }
 
     private function supportsSqlLatlongDistance(Builder $query): bool

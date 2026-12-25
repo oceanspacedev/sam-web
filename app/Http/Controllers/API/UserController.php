@@ -12,6 +12,9 @@ use App\Http\Requests\API\LoginRequest;
 use App\Http\Requests\API\StoreUserRequest;
 use App\Http\Requests\API\UpdateUserRequest;
 use App\Http\Resources\UserResource;
+use App\Models\Cluster;
+use App\Models\Division;
+use App\Models\Region;
 use App\Models\Register;
 use App\Models\Role;
 use App\Models\User;
@@ -290,12 +293,9 @@ class UserController extends Controller
             ->where('username', $request->username)
             ->first();
 
-        // Update notification ID
-        $user->id_notif = $request->notif_id;
-        $user->update();
-
         // Hapus semua token lama sebelum membuat token baru
         $user->tokens()->delete();
+        $user->usePushDevice($request->notif_id);
 
         $tokenResult = $user->createToken('authToken')->plainTextToken;
 
@@ -317,6 +317,7 @@ class UserController extends Controller
     public function logout(Request $request)
     {
         $token = $request->user()->currentAccessToken()->delete();
+        $request->user()->usePushDevice(null);
 
         return response()->json([
             'meta' => [
@@ -380,7 +381,6 @@ class UserController extends Controller
             'password' => bcrypt($request->password),
             'role_id' => $request->role_id,
             'tm_id' => $user->id,  // Auto-fill
-            'id_notif' => $request->id_notif,
         ];
 
         if ($this->hasLegacyOrganizationalColumns()) {
@@ -391,6 +391,7 @@ class UserController extends Controller
         }
 
         $newUser = User::create($payload);
+        $newUser->usePushDevice($request->id_notif);
 
         // Attach pivot tables
         $newUser->badanUsahas()->sync($assignments['badanusaha_ids']);
@@ -436,10 +437,6 @@ class UserController extends Controller
         if ($request->has('role_id')) {
             $updateData['role_id'] = $request->role_id;
         }
-        if ($request->has('id_notif')) {
-            $updateData['id_notif'] = $request->id_notif;
-        }
-
         $shouldResolveAssignments = $request->has('role_id') || $request->hasAny([
             'badanusaha_ids',
             'divisi_ids',
@@ -469,6 +466,10 @@ class UserController extends Controller
 
         if (! empty($updateData)) {
             $user->update($updateData);
+        }
+
+        if ($request->has('id_notif')) {
+            $user->usePushDevice($request->id_notif);
         }
 
         // Sync pivot tables when organizational context changes
@@ -582,7 +583,7 @@ class UserController extends Controller
         // Ensure ancestors exist for finer grants without wiping coarser grants
         // on other branches (mixed multi-level OR access).
         if ($resolved['cluster_ids'] !== []) {
-            $clusters = \App\Models\Cluster::query()
+            $clusters = Cluster::query()
                 ->whereKey($resolved['cluster_ids'])
                 ->get(['id', 'region_id', 'divisi_id', 'badanusaha_id']);
 
@@ -601,7 +602,7 @@ class UserController extends Controller
         }
 
         if ($resolved['region_ids'] !== []) {
-            $regions = \App\Models\Region::query()
+            $regions = Region::query()
                 ->whereKey($resolved['region_ids'])
                 ->get(['id', 'divisi_id', 'badanusaha_id']);
 
@@ -616,7 +617,7 @@ class UserController extends Controller
         }
 
         if ($resolved['divisi_ids'] !== []) {
-            $divisions = \App\Models\Division::query()
+            $divisions = Division::query()
                 ->whereKey($resolved['divisi_ids'])
                 ->get(['id', 'badanusaha_id']);
 

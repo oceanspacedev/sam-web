@@ -48,16 +48,19 @@ class PlanVisitController extends Controller
         ]);
 
         $compact = $request->boolean('compact', true);
+        $user = Auth::user();
+        $visitablePoints = [Outlet::class => ['details' => Outlet::accessibleDetails($user, activeOnly: true)]];
 
         $baseRelations = $compact
             ? [
-                'visitable' => function (MorphTo $morphTo): void {
-                    $morphTo->constrain([
+                'visitable' => function (MorphTo $morphTo) use ($visitablePoints): void {
+                    $morphTo->morphWith($visitablePoints)->constrain([
                         Outlet::class => function (Builder $query): void {
                             $query->select([
                                 'id',
                                 'kode_outlet',
                                 'nama_outlet',
+                                'operational_status',
                                 'distric',
                                 'latlong',
                                 'alamat_outlet',
@@ -90,6 +93,7 @@ class PlanVisitController extends Controller
             ]
             : [
                 'creator:id,nama_lengkap',
+                'visitable' => fn (MorphTo $morphTo) => $morphTo->morphWith($visitablePoints),
                 'visitable.badanusaha',
                 'visitable.region',
                 'visitable.divisi',
@@ -102,8 +106,9 @@ class PlanVisitController extends Controller
             ];
 
         $query = PlanVisit::with($baseRelations)
-            ->where('user_id', Auth::id())
-            ->unrealized();
+            ->where('user_id', $user->id)
+            ->unrealized()
+            ->notMerged();
 
         if ($compact) {
             $query->select([
@@ -121,6 +126,7 @@ class PlanVisitController extends Controller
                 'tanggal_visit',
                 'realized_at',
                 'realized_visit_id',
+                'review_reason',
                 'created_at',
                 'updated_at',
             ]);
@@ -133,136 +139,27 @@ class PlanVisitController extends Controller
         if ($month && $year && ! $request->filled('week')) {
             $rangeStart = Carbon::createFromDate($year, $month, 1)->startOfMonth();
             $rangeEnd = $rangeStart->copy()->endOfMonth();
-
-            return $this->respondWithPlanCollection(
-                $query
-                    ->where(function (Builder $builder) use ($rangeStart, $rangeEnd): void {
-                        $builder
-                            ->where(function (Builder $sub) use ($rangeStart, $rangeEnd): void {
-                                $this->wherePlanPeriodRange(
-                                    $sub->where('schedule_scope', 'daily'),
-                                    $rangeStart,
-                                    $rangeEnd
-                                );
-                            })
-                            ->orWhere(function (Builder $sub) use ($rangeStart, $rangeEnd): void {
-                                $sub->where('schedule_scope', 'weekly')
-                                    ->where('period_start', '<=', $rangeEnd->toDateString())
-                                    ->where('period_end', '>=', $rangeStart->toDateString());
-                            });
-                    })
-                    ->orderBy('period_start'),
-                $request,
-                $compact,
-                'berhasil'
-            );
-        }
-
-        // Priority 2: Custom date range filter
-        if ($request->filled(['date_from', 'date_to'])) {
-            $dateFrom = Carbon::parse($request->date_from)->startOfDay();
-            $dateTo = Carbon::parse($request->date_to)->endOfDay();
-
-            return $this->respondWithPlanCollection(
-                $query->where(function (Builder $builder) use ($dateFrom, $dateTo): void {
-                    $builder
-                        ->where(function (Builder $sub) use ($dateFrom, $dateTo): void {
-                            $this->wherePlanPeriodRange(
-                                $sub->where('schedule_scope', 'daily'),
-                                $dateFrom,
-                                $dateTo
-                            );
-                        })
-                        ->orWhere(function (Builder $sub) use ($dateFrom, $dateTo): void {
-                            $sub->where('schedule_scope', 'weekly')
-                                ->where('period_start', '<=', $dateTo->toDateString())
-                                ->where('period_end', '>=', $dateFrom->toDateString());
-                        });
-                })->orderBy('period_start'),
-                $request,
-                $compact,
-                'berhasil'
-            );
-        }
-
-        // Priority 3: Period-based filtering
-        $period = $request->input('period', 'today');
-
-        switch ($period) {
-            case 'week':
-                [$rangeStart, $rangeEnd] = $this->resolveWeeklyRange($request);
-
-                $query->where(function (Builder $builder) use ($rangeStart, $rangeEnd): void {
-                    $builder
-                        ->where(function (Builder $sub) use ($rangeStart, $rangeEnd): void {
-                            $this->wherePlanPeriodRange(
-                                $sub->where('schedule_scope', 'daily'),
-                                $rangeStart,
-                                $rangeEnd
-                            );
-                        })
-                        ->orWhere(function (Builder $sub) use ($rangeStart, $rangeEnd): void {
-                            $sub->where('schedule_scope', 'weekly')
-                                ->where('period_start', '<=', $rangeEnd->toDateString())
-                                ->where('period_end', '>=', $rangeStart->toDateString());
-                        });
-                });
-                break;
-
-            case 'month':
-                // Current month, or the month containing the provided anchor date.
-                $monthAnchor = $request->filled('date') ? Carbon::parse($request->date) : now();
-                $rangeStart = $monthAnchor->copy()->startOfMonth();
-                $rangeEnd = $monthAnchor->copy()->endOfMonth();
-
-                $query->where(function (Builder $builder) use ($rangeStart, $rangeEnd): void {
-                    $builder
-                        ->where(function (Builder $sub) use ($rangeStart, $rangeEnd): void {
-                            $this->wherePlanPeriodRange(
-                                $sub->where('schedule_scope', 'daily'),
-                                $rangeStart,
-                                $rangeEnd
-                            );
-                        })
-                        ->orWhere(function (Builder $sub) use ($rangeStart, $rangeEnd): void {
-                            $sub->where('schedule_scope', 'weekly')
-                                ->where('period_start', '<=', $rangeEnd->toDateString())
-                                ->where('period_end', '>=', $rangeStart->toDateString());
-                        });
-                });
-                break;
-
-            case 'day':
-            case 'today':
-            default:
-                // Today's plan visits by default, or the provided historical day.
-                $today = $request->filled('date')
-                    ? Carbon::parse($request->date)->startOfDay()
-                    : now()->startOfDay();
-
-                $query->where(function (Builder $builder) use ($today): void {
-                    $builder
-                        ->where(function (Builder $sub) use ($today): void {
-                            $this->wherePlanPeriodRange(
-                                $sub->where('schedule_scope', 'daily'),
-                                $today,
-                                $today
-                            );
-                        })
-                        ->orWhere(function (Builder $sub) use ($today): void {
-                            $sub->where('schedule_scope', 'weekly')
-                                ->where('period_start', '<=', $today->toDateString())
-                                ->where('period_end', '>=', $today->toDateString());
-                        });
-                });
-                break;
+            $message = 'berhasil';
+        } elseif ($request->filled(['date_from', 'date_to'])) {
+            // Priority 2: Custom date range filter
+            [$rangeStart, $rangeEnd] = [Carbon::parse($request->date_from)->startOfDay(), Carbon::parse($request->date_to)->startOfDay()];
+            $message = 'berhasil';
+        } else {
+            // Priority 3: Period-based filtering, around today or the provided date.
+            $anchor = $request->filled('date') ? Carbon::parse($request->date)->startOfDay() : now()->startOfDay();
+            [$rangeStart, $rangeEnd] = match ($request->input('period', 'today')) {
+                'week' => $this->resolveWeeklyRange($request),
+                'month' => [$anchor->copy()->startOfMonth(), $anchor->copy()->endOfMonth()],
+                default => [$anchor, $anchor],
+            };
+            $message = 'ok';
         }
 
         return $this->respondWithPlanCollection(
-            $query->orderBy('period_start'),
+            $this->wherePlansWithin($query, $rangeStart, $rangeEnd)->orderBy('period_start'),
             $request,
             $compact,
-            'ok'
+            $message
         );
     }
 
@@ -288,11 +185,25 @@ class PlanVisitController extends Controller
         return [$start, $start->copy()->addDays(6)];
     }
 
-    private function wherePlanPeriodRange(Builder $query, Carbon $start, Carbon $end): Builder
+    /**
+     * Daily plans dated in the range, and weekly plans overlapping it. The
+     * upper bound is "before the next day", so a date stored with a time
+     * (as SQLite does) still matches its own day.
+     */
+    private function wherePlansWithin(Builder $query, Carbon $start, Carbon $end): Builder
     {
-        return $query
-            ->where('period_start', '>=', $start->copy()->startOfDay()->toDateString())
-            ->where('period_start', '<', $end->copy()->addDay()->startOfDay()->toDateString());
+        $from = $start->copy()->startOfDay()->toDateString();
+        $until = $end->copy()->addDay()->startOfDay()->toDateString();
+
+        return $query->where(fn (Builder $plans) => $plans
+            ->where(fn (Builder $daily) => $daily
+                ->where('schedule_scope', 'daily')
+                ->where('period_start', '>=', $from)
+                ->where('period_start', '<', $until))
+            ->orWhere(fn (Builder $weekly) => $weekly
+                ->where('schedule_scope', 'weekly')
+                ->where('period_start', '<', $until)
+                ->where('period_end', '>=', $from)));
     }
 
     private function respondWithPlanCollection(
@@ -548,14 +459,8 @@ class PlanVisitController extends Controller
                 throw new ResourceNotFoundException('Register tidak ditemukan');
             }
 
-            $registerStatus = strtoupper((string) $target->status);
-
-            if ($registerStatus === 'APPROVED') {
-                throw new BadRequestException('Register sudah menjadi outlet, gunakan target outlet');
-            }
-
-            if ($registerStatus === 'REJECTED') {
-                throw new BadRequestException('Register sudah REJECTED dan tidak dapat dijadikan target plan visit');
+            if ($refusal = $target->prospectRefusal()) {
+                throw new BadRequestException($refusal);
             }
 
             if (! $this->systemSettings->allowsRegisterVisitForModel($target)) {

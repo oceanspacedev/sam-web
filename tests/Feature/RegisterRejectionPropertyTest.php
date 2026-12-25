@@ -10,7 +10,14 @@
  * that invariants hold across all valid executions.
  */
 
+use App\Http\Middleware\RateLimitUploads;
+use App\Models\BadanUsaha;
+use App\Models\Cluster;
+use App\Models\Division;
+use App\Models\Permission;
+use App\Models\Region;
 use App\Models\Register;
+use App\Models\Role;
 use App\Models\User;
 use Illuminate\Support\Facades\Storage;
 use Tests\Concerns\SeedsMasterData;
@@ -22,7 +29,7 @@ beforeEach(function () {
     Storage::fake('s3');
 
     // Disable rate limiting middleware that requires Redis
-    $this->withoutMiddleware(\App\Http\Middleware\RateLimitUploads::class);
+    $this->withoutMiddleware(RateLimitUploads::class);
 });
 
 /**
@@ -32,13 +39,13 @@ function createRejectUserWithHierarchy(bool $withRejectPermission = true): array
 {
     $suffix = uniqid();
 
-    $bu = \App\Models\BadanUsaha::create(['code' => 'BU_'.$suffix, 'name' => 'BU-'.$suffix]);
-    $div = \App\Models\Division::create(['code' => 'DIV_'.$suffix, 'name' => 'DIV-'.$suffix, 'badanusaha_id' => $bu->id]);
-    $reg = \App\Models\Region::create(['code' => 'REG_'.$suffix, 'name' => 'REG-'.$suffix, 'badanusaha_id' => $bu->id, 'divisi_id' => $div->id]);
-    $clus = \App\Models\Cluster::create(['code' => 'CLUS_'.$suffix, 'name' => 'CLUS-'.$suffix, 'badanusaha_id' => $bu->id, 'divisi_id' => $div->id, 'region_id' => $reg->id]);
+    $bu = BadanUsaha::create(['code' => 'BU_'.$suffix, 'name' => 'BU-'.$suffix]);
+    $div = Division::create(['code' => 'DIV_'.$suffix, 'name' => 'DIV-'.$suffix, 'badanusaha_id' => $bu->id]);
+    $reg = Region::create(['code' => 'REG_'.$suffix, 'name' => 'REG-'.$suffix, 'badanusaha_id' => $bu->id, 'divisi_id' => $div->id]);
+    $clus = Cluster::create(['code' => 'CLUS_'.$suffix, 'name' => 'CLUS-'.$suffix, 'badanusaha_id' => $bu->id, 'divisi_id' => $div->id, 'region_id' => $reg->id]);
 
     // Create role with 'web' guard (default for Spatie Permission)
-    $role = \App\Models\Role::create([
+    $role = Role::create([
         'name' => 'TL-'.$suffix,
         'guard_name' => 'web',
         'can_access_web' => true,
@@ -47,7 +54,7 @@ function createRejectUserWithHierarchy(bool $withRejectPermission = true): array
 
     // Create or get the Reject:Register permission with 'web' guard to match role
     if ($withRejectPermission) {
-        $permission = \App\Models\Permission::firstOrCreate(
+        $permission = Permission::firstOrCreate(
             ['name' => 'Reject:Register', 'guard_name' => 'web'],
             ['name' => 'Reject:Register', 'guard_name' => 'web']
         );
@@ -139,7 +146,7 @@ function createConfirmedRegisterForRejection(array $hierarchy, int $creatorId, i
         'cluster_id' => $hierarchy['clus']->id,
         'status' => 'CONFIRMED',
         'keterangan' => null,
-        'kode_outlet' => 'OUT-'.strtoupper(fake()->unique()->bothify('??###')),
+        'kode_outlet' => 'OUT-'.strtoupper(fake()->unique()->bothify('???##')),
         'limit' => fake()->numberBetween(1000000, 100000000),
         'confirmed_by_id' => $confirmerId,
         'confirmed_at' => now()->subHour(),
@@ -179,7 +186,7 @@ function createApprovedRegisterForRejection(array $hierarchy, int $creatorId, in
         'cluster_id' => $hierarchy['clus']->id,
         'status' => 'APPROVED',
         'keterangan' => null,
-        'kode_outlet' => 'OUT-'.strtoupper(fake()->unique()->bothify('??###')),
+        'kode_outlet' => 'OUT-'.strtoupper(fake()->unique()->bothify('???##')),
         'limit' => fake()->numberBetween(1000000, 100000000),
         'confirmed_by_id' => $confirmerId,
         'confirmed_at' => now()->subHours(2),
@@ -265,9 +272,9 @@ test('Property 13: Rejection State Transition - rejecting pending NOO sets REJEC
         $initialStatus = fake()->randomElement(['PENDING', 'CONFIRMED']);
 
         if ($initialStatus === 'PENDING') {
-            $register = createPendingRegisterForRejection($hierarchy, $user->id);
+            $register = createPendingRegisterForRejection($hierarchy, nooRequesterId());
         } else {
-            $register = createConfirmedRegisterForRejection($hierarchy, $user->id, $user->id);
+            $register = createConfirmedRegisterForRejection($hierarchy, nooRequesterId(), $user->id);
         }
 
         // Generate random rejection reason
@@ -321,7 +328,7 @@ test('Property 13: Rejection State Transition - rejecting APPROVED register is b
         $hierarchy = $setup['hierarchy'];
 
         // Create an approved register
-        $register = createApprovedRegisterForRejection($hierarchy, $user->id, $user->id, $user->id);
+        $register = createApprovedRegisterForRejection($hierarchy, nooRequesterId(), $user->id, $user->id);
 
         // Generate random rejection reason
         $rejectionReason = generateRejectionReason();
@@ -364,7 +371,7 @@ test('Property 13: Rejection State Transition - rejecting already REJECTED regis
         $hierarchy = $setup['hierarchy'];
 
         // Create an already rejected register
-        $register = createRejectedRegisterForRejection($hierarchy, $user->id, $user->id);
+        $register = createRejectedRegisterForRejection($hierarchy, nooRequesterId(), $user->id);
         $originalRejectedById = $register->rejected_by_id;
         $originalRejectedAt = $register->rejected_at;
         $originalKeterangan = $register->keterangan;
@@ -411,7 +418,7 @@ test('Property 14: Rejection Reason Required - rejection without reason is rejec
         $hierarchy = $setup['hierarchy'];
 
         // Create a pending register
-        $register = createPendingRegisterForRejection($hierarchy, $user->id);
+        $register = createPendingRegisterForRejection($hierarchy, nooRequesterId());
 
         // Verify initial state
         expect($register->status)->toBe('PENDING')
@@ -455,7 +462,7 @@ test('Property 14: Rejection Reason Required - rejection with empty reason is re
         $hierarchy = $setup['hierarchy'];
 
         // Create a confirmed register
-        $register = createConfirmedRegisterForRejection($hierarchy, $user->id, $user->id);
+        $register = createConfirmedRegisterForRejection($hierarchy, nooRequesterId(), $user->id);
 
         // Verify initial state
         expect($register->status)->toBe('CONFIRMED')

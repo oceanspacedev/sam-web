@@ -29,7 +29,7 @@ class PlanVisitPolicy
 
     public function update(AuthUser $authUser, PlanVisit $planVisit): bool
     {
-        return $authUser->can('Update:PlanVisit');
+        return $authUser->can('Update:PlanVisit') && $planVisit->merged_at === null;
     }
 
     public function delete(AuthUser $authUser, PlanVisit $planVisit): bool

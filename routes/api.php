@@ -5,7 +5,10 @@ use App\Http\Controllers\API\Management\BadanUsahaController as ManagementBadanU
 use App\Http\Controllers\API\Management\ClusterController as ManagementClusterController;
 use App\Http\Controllers\API\Management\DivisionController as ManagementDivisionController;
 use App\Http\Controllers\API\Management\RegionController as ManagementRegionController;
+use App\Http\Controllers\API\NotificationController;
 use App\Http\Controllers\API\OutletController;
+use App\Http\Controllers\API\OutletObservationController;
+use App\Http\Controllers\API\OutletRequestController;
 use App\Http\Controllers\API\PlanVisitController;
 use App\Http\Controllers\API\PlanVisitReportController;
 use App\Http\Controllers\API\RegisterController;
@@ -13,6 +16,10 @@ use App\Http\Controllers\API\UserController;
 use App\Http\Controllers\API\VisitController;
 use App\Http\Controllers\API\WhatsAppAuthController;
 use App\Http\Controllers\SettingController;
+use App\Services\FileUploadService;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Redis;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -38,7 +45,14 @@ Route::middleware(['auth:sanctum', 'logku'])->group(function () {
     Route::post('user/whatsapp/verify-otp', [WhatsAppAuthController::class, 'verifyProfileOtp'])->middleware('throttle:whatsapp-verify');
     Route::delete('user', [UserController::class, 'deleteAccount']);
     Route::get('user/stats', [UserController::class, 'stats']);
+    Route::put('user/notification-settings', [NotificationController::class, 'settings']);
     Route::post('logout', [UserController::class, 'logout']);
+
+    // NOTIFICATIONS (current user)
+    Route::get('notifications', [NotificationController::class, 'index']);
+    Route::get('notifications/summary', [NotificationController::class, 'summary']);
+    Route::post('notifications/read-all', [NotificationController::class, 'readAll']);
+    Route::post('notifications/{id}/read', [NotificationController::class, 'read'])->whereUuid('id');
 
     // USERS (manage all users - CRUD)
     Route::get('users', [UserController::class, 'index']);
@@ -56,6 +70,16 @@ Route::middleware(['auth:sanctum', 'logku'])->group(function () {
     Route::patch('outlet/{id}/reset', [OutletController::class, 'reset']);
     Route::patch('outlet/{id}/reset-location', [OutletController::class, 'resetLocation']);
     Route::delete('outlet/{id}', [OutletController::class, 'destroy']);
+    Route::get('outlet/{id}/observations', [OutletObservationController::class, 'index'])->whereNumber('id');
+    Route::post('outlet/{id}/observations', [OutletObservationController::class, 'store'])->whereNumber('id');
+
+    Route::prefix('outlet-requests')->group(function () {
+        Route::get('/', [OutletRequestController::class, 'index']);
+        Route::post('/', [OutletRequestController::class, 'store']);
+        Route::get('/{id}', [OutletRequestController::class, 'show'])->whereNumber('id');
+        Route::post('/{id}/decision', [OutletRequestController::class, 'decide'])->whereNumber('id');
+        Route::post('/{id}/resubmit', [OutletRequestController::class, 'resubmit'])->whereNumber('id');
+    });
 
     // VISIT
     Route::get('visit', [VisitController::class, 'fetch']);
@@ -136,25 +160,25 @@ Route::middleware(['auth:sanctum', 'logku'])->group(function () {
 Route::post('notif', [SendNotif::class, 'sendMessage']);
 
 if (app()->environment(['local', 'testing'])) {
-    Route::post('test-upload', function (Illuminate\Http\Request $request, App\Services\FileUploadService $fileUpload) {
+    Route::post('test-upload', function (Request $request, FileUploadService $fileUpload) {
         $incrementCounter = function (string $key, int $ttlSeconds): int {
             try {
-                $count = (int) Illuminate\Support\Facades\Redis::incr($key);
+                $count = (int) Redis::incr($key);
 
                 if ($count === 1) {
-                    Illuminate\Support\Facades\Redis::expire($key, $ttlSeconds);
+                    Redis::expire($key, $ttlSeconds);
                 }
 
                 return $count;
             } catch (Throwable) {
-                if (! Illuminate\Support\Facades\Cache::has($key)) {
-                    Illuminate\Support\Facades\Cache::put($key, 1, now()->addSeconds($ttlSeconds));
+                if (! Cache::has($key)) {
+                    Cache::put($key, 1, now()->addSeconds($ttlSeconds));
 
                     return 1;
                 }
 
-                $count = ((int) Illuminate\Support\Facades\Cache::get($key, 0)) + 1;
-                Illuminate\Support\Facades\Cache::put($key, $count, now()->addSeconds($ttlSeconds));
+                $count = ((int) Cache::get($key, 0)) + 1;
+                Cache::put($key, $count, now()->addSeconds($ttlSeconds));
 
                 return $count;
             }
@@ -162,7 +186,7 @@ if (app()->environment(['local', 'testing'])) {
 
         $counterTtl = function (string $key, int $fallbackSeconds): int {
             try {
-                $ttl = (int) Illuminate\Support\Facades\Redis::ttl($key);
+                $ttl = (int) Redis::ttl($key);
 
                 return $ttl > 0 ? $ttl : $fallbackSeconds;
             } catch (Throwable) {

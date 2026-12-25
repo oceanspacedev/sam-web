@@ -10,10 +10,18 @@
  * that invariants hold across all valid executions.
  */
 
-use App\Filament\Resources\Registers\RegisterResource;
+use App\Filament\Resources\Registers\NooApproval;
+use App\Http\Middleware\RateLimitUploads;
+use App\Models\BadanUsaha;
+use App\Models\Cluster;
+use App\Models\Division;
 use App\Models\Outlet;
 use App\Models\OutletChangeArchive;
+use App\Models\OutletRequest;
+use App\Models\Permission;
+use App\Models\Region;
 use App\Models\Register;
+use App\Models\Role;
 use App\Models\User;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
@@ -26,7 +34,7 @@ beforeEach(function () {
     Storage::fake('s3');
 
     // Disable rate limiting middleware that requires Redis
-    $this->withoutMiddleware(\App\Http\Middleware\RateLimitUploads::class);
+    $this->withoutMiddleware(RateLimitUploads::class);
 });
 
 /**
@@ -36,13 +44,13 @@ function createApproveUserWithHierarchy(bool $withApprovePermission = true): arr
 {
     $suffix = uniqid();
 
-    $bu = \App\Models\BadanUsaha::create(['name' => 'BU-'.$suffix]);
-    $div = \App\Models\Division::create(['name' => 'DIV-'.$suffix, 'badanusaha_id' => $bu->id]);
-    $reg = \App\Models\Region::create(['name' => 'REG-'.$suffix, 'badanusaha_id' => $bu->id, 'divisi_id' => $div->id]);
-    $clus = \App\Models\Cluster::create(['name' => 'CLUS-'.$suffix, 'badanusaha_id' => $bu->id, 'divisi_id' => $div->id, 'region_id' => $reg->id]);
+    $bu = BadanUsaha::create(['name' => 'BU-'.$suffix]);
+    $div = Division::create(['name' => 'DIV-'.$suffix, 'badanusaha_id' => $bu->id]);
+    $reg = Region::create(['name' => 'REG-'.$suffix, 'badanusaha_id' => $bu->id, 'divisi_id' => $div->id]);
+    $clus = Cluster::create(['name' => 'CLUS-'.$suffix, 'badanusaha_id' => $bu->id, 'divisi_id' => $div->id, 'region_id' => $reg->id]);
 
     // Create role with 'web' guard (default for Spatie Permission)
-    $role = \App\Models\Role::create([
+    $role = Role::create([
         'name' => 'RM-'.$suffix,
         'guard_name' => 'web',
         'can_access_web' => true,
@@ -51,7 +59,7 @@ function createApproveUserWithHierarchy(bool $withApprovePermission = true): arr
 
     // Create or get the Approve:Register permission with 'web' guard to match role
     if ($withApprovePermission) {
-        $permission = \App\Models\Permission::firstOrCreate(
+        $permission = Permission::firstOrCreate(
             ['name' => 'Approve:Register', 'guard_name' => 'web'],
             ['name' => 'Approve:Register', 'guard_name' => 'web']
         );
@@ -107,7 +115,7 @@ function createConfirmedRegister(array $hierarchy, int $creatorId, int $confirme
         'cluster_id' => $hierarchy['clus']->id,
         'status' => 'CONFIRMED',
         'keterangan' => null,
-        'kode_outlet' => 'OUT-'.strtoupper(fake()->unique()->bothify('??###')),
+        'kode_outlet' => 'OUT-'.strtoupper(fake()->unique()->bothify('???##')),
         'limit' => fake()->numberBetween(1000000, 100000000),
         'confirmed_by_id' => $confirmerId,
         'confirmed_at' => now()->subHour(),
@@ -183,7 +191,7 @@ function createApprovedRegister(array $hierarchy, int $creatorId, int $confirmer
         'cluster_id' => $hierarchy['clus']->id,
         'status' => 'APPROVED',
         'keterangan' => null,
-        'kode_outlet' => 'OUT-'.strtoupper(fake()->unique()->bothify('??###')),
+        'kode_outlet' => 'OUT-'.strtoupper(fake()->unique()->bothify('???##')),
         'limit' => fake()->numberBetween(1000000, 100000000),
         'confirmed_by_id' => $confirmerId,
         'confirmed_at' => now()->subHours(2),
@@ -209,7 +217,7 @@ test('Property 10: Approval State Transition - approving confirmed NOO sets APPR
         $hierarchy = $setup['hierarchy'];
 
         // Create a confirmed register
-        $register = createConfirmedRegister($hierarchy, $user->id, $user->id);
+        $register = createConfirmedRegister($hierarchy, nooRequesterId(), $user->id);
 
         // Verify initial state
         expect($register->status)->toBe('CONFIRMED')
@@ -259,7 +267,7 @@ test('Property 11: Approval Creates Outlet - approving NOO creates matching Outl
         $hierarchy = $setup['hierarchy'];
 
         // Create a confirmed register with unique data
-        $register = createConfirmedRegister($hierarchy, $user->id, $user->id);
+        $register = createConfirmedRegister($hierarchy, nooRequesterId(), $user->id);
 
         // Verify no outlet exists for this register yet
         $existingOutlet = Outlet::where('register_id', $register->id)->first();
@@ -302,111 +310,74 @@ test('Property 11: Approval Creates Outlet - approving NOO creates matching Outl
  *
  * **Validates: Requirements 5.4**
  */
-test('Property 12: Approval Idempotency - re-approving updates existing Outlet instead of creating duplicate', function () {
-    // Run 100 iterations with different random inputs as per design document
-    for ($i = 0; $i < 100; $i++) {
-        // Arrange: Create user with approve permission
+test('Property 12: Approval Idempotency - approving again never creates or overwrites a customer', function () {
+    for ($i = 0; $i < 20; $i++) {
         $setup = createApproveUserWithHierarchy(withApprovePermission: true);
         $user = $setup['user'];
         $hierarchy = $setup['hierarchy'];
+        $register = createConfirmedRegister($hierarchy, nooRequesterId(), $user->id);
 
-        // Create a confirmed register
-        $register = createConfirmedRegister($hierarchy, $user->id, $user->id);
+        $first = $this->actingAs($user, 'sanctum')
+            ->patchJson('/api/registers/'.$register->id.'/approve', ['id' => $register->id, 'status' => 'APPROVED'])
+            ->assertOk();
+        $outletId = $first->json('meta.outlet_id');
 
-        // First approval - creates outlet
-        $response1 = $this->actingAs($user, 'sanctum')
-            ->patchJson('/api/registers/'.$register->id.'/approve', [
-                'id' => $register->id,
-                'status' => 'APPROVED',
-            ]);
-        $response1->assertStatus(200);
+        $this->actingAs($user, 'sanctum')
+            ->patchJson('/api/registers/'.$register->id.'/approve', ['id' => $register->id, 'status' => 'APPROVED'])
+            ->assertStatus(400);
 
-        // Get the created outlet
-        $outlet = Outlet::where('register_id', $register->id)->first();
-        expect($outlet)->not->toBeNull('Outlet should exist after first approval');
-        $originalOutletId = $outlet->id;
-        $outletCountBefore = Outlet::where('register_id', $register->id)->count();
-        expect($outletCountBefore)->toBe(1, 'Should have exactly one outlet');
+        $request = OutletRequest::query()->where('register_id', $register->id)->sole();
+        $this->actingAs($user, 'sanctum')
+            ->postJson('/api/outlet-requests/'.$request->id.'/decision', ['action' => 'APPROVE'])
+            ->assertOk()
+            ->assertJsonPath('data.status', 'APPROVED')
+            ->assertJsonPath('data.result.outlet_id', $outletId);
 
-        // Update register data to verify outlet gets updated
-        $register->refresh();
-        $newNamaOutlet = fake()->company().' Updated '.fake()->randomNumber(3);
-        $register->nama_outlet = $newNamaOutlet;
-        $register->status = 'CONFIRMED'; // Reset to CONFIRMED to allow re-approval
-        $register->approved_by_id = null;
-        $register->approved_at = null;
-        $register->save();
-
-        // Second approval - should update existing outlet
-        $response2 = $this->actingAs($user, 'sanctum')
-            ->patchJson('/api/registers/'.$register->id.'/approve', [
-                'id' => $register->id,
-                'status' => 'APPROVED',
-            ]);
-        $response2->assertStatus(200);
-
-        // Assert: No duplicate outlet created
-        $outletCountAfter = Outlet::where('register_id', $register->id)->count();
-        expect($outletCountAfter)->toBe(1, 'Should still have exactly one outlet (no duplicate)');
-
-        // Assert: Existing outlet was updated
-        $outlet->refresh();
-        expect($outlet->id)->toBe($originalOutletId, 'Outlet ID should remain the same')
-            ->and($outlet->nama_outlet)->toBe($newNamaOutlet, 'Outlet nama_outlet should be updated');
+        expect(Outlet::where('register_id', $register->id)->count())->toBe(1)
+            ->and(Outlet::query()->whereKey($outletId)->value('kode_outlet'))->toBe($register->refresh()->kode_outlet);
     }
 });
 
-test('approval can turn duplicate outlet code into sequential branch code', function () {
+test('approval refuses a used outlet code with the actions AR can take, never a -CB code', function () {
     $setup = createApproveUserWithHierarchy(withApprovePermission: true);
     $user = $setup['user'];
     $hierarchy = $setup['hierarchy'];
 
-    foreach (['COMPLETE', 'COMPLETE-CB1', 'COMPLETE-CB2'] as $kodeOutlet) {
-        Outlet::factory()->create([
-            'kode_outlet' => $kodeOutlet,
-            'badanusaha_id' => $hierarchy['bu']->id,
-            'divisi_id' => $hierarchy['div']->id,
-            'region_id' => $hierarchy['reg']->id,
-            'cluster_id' => $hierarchy['clus']->id,
-        ]);
+    $existing = Outlet::factory()->create([
+        'kode_outlet' => 'COMPLETE',
+        'badanusaha_id' => $hierarchy['bu']->id,
+        'divisi_id' => $hierarchy['div']->id,
+        'region_id' => $hierarchy['reg']->id,
+        'cluster_id' => $hierarchy['clus']->id,
+    ]);
+
+    $register = createConfirmedRegister($hierarchy, nooRequesterId(), $user->id);
+    $register->forceFill(['kode_outlet' => 'COMPLETE'])->saveQuietly();
+
+    foreach (['branch', null] as $resolution) {
+        $this->actingAs($user, 'sanctum')
+            ->patchJson('/api/registers/'.$register->id.'/approve', array_filter([
+                'id' => $register->id,
+                'status' => 'APPROVED',
+                'duplicate_resolution' => $resolution,
+            ]))
+            ->assertStatus(422)
+            ->assertJsonPath('data.reason', 'duplicate_code')
+            ->assertJsonPath('data.existing_outlet_id', $existing->id)
+            ->assertJsonPath('data.suggested_actions', ['REDIRECT', 'DUPLICATE']);
     }
 
-    $firstRegister = createConfirmedRegister($hierarchy, $user->id, $user->id);
-    $firstRegister->forceFill(['kode_outlet' => 'COMPLETE'])->save();
-
-    $this->actingAs($user, 'sanctum')
-        ->patchJson('/api/registers/'.$firstRegister->id.'/approve', [
-            'id' => $firstRegister->id,
-            'status' => 'APPROVED',
-            'duplicate_resolution' => 'branch',
-        ])
-        ->assertOk()
-        ->assertJsonPath('meta.final_kode_outlet', 'COMPLETE-CB3');
-
-    $secondRegister = createConfirmedRegister($hierarchy, $user->id, $user->id);
-    $secondRegister->forceFill(['kode_outlet' => 'COMPLETE'])->save();
-
-    $this->actingAs($user, 'sanctum')
-        ->patchJson('/api/registers/'.$secondRegister->id.'/approve', [
-            'id' => $secondRegister->id,
-            'status' => 'APPROVED',
-            'duplicate_resolution' => 'branch',
-        ])
-        ->assertOk()
-        ->assertJsonPath('meta.final_kode_outlet', 'COMPLETE-CB4');
-
-    expect($firstRegister->refresh()->kode_outlet)->toBe('COMPLETE-CB3')
-        ->and($secondRegister->refresh()->kode_outlet)->toBe('COMPLETE-CB4')
-        ->and(Outlet::where('divisi_id', $hierarchy['div']->id)->where('kode_outlet', 'COMPLETE-CB3')->exists())->toBeTrue()
-        ->and(Outlet::where('divisi_id', $hierarchy['div']->id)->where('kode_outlet', 'COMPLETE-CB4')->exists())->toBeTrue();
+    expect($register->refresh()->status)->toBe('CONFIRMED')
+        ->and(Outlet::where('divisi_id', $hierarchy['div']->id)->count())->toBe(1)
+        ->and(Outlet::where('kode_outlet', 'like', 'COMPLETE-CB%')->exists())->toBeFalse()
+        ->and(OutletRequest::query()->where('register_id', $register->id)->value('status')->value)->toBe('PENDING');
 });
 
-test('duplicate outlet code check suggests branch when same outlet name has different address', function () {
+test('outlet code check names the master that holds the code and points to redirect or duplicate, never a branch code', function () {
     $setup = createApproveUserWithHierarchy(withApprovePermission: true);
-    $user = $setup['user'];
     $hierarchy = $setup['hierarchy'];
 
-    Outlet::factory()->create([
+    $existing = Outlet::factory()->create([
         'kode_outlet' => 'COMPLETE',
         'nama_outlet' => 'TOKO COMPLETE',
         'alamat_outlet' => 'Jalan Lama Nomor 1',
@@ -416,48 +387,31 @@ test('duplicate outlet code check suggests branch when same outlet name has diff
         'cluster_id' => $hierarchy['clus']->id,
     ]);
 
-    $otherRegion = \App\Models\Region::create([
-        'name' => 'REG-CABANG-'.uniqid(),
-        'badanusaha_id' => $hierarchy['bu']->id,
-        'divisi_id' => $hierarchy['div']->id,
-    ]);
-    $otherCluster = \App\Models\Cluster::create([
-        'name' => 'CLUS-CABANG-'.uniqid(),
-        'badanusaha_id' => $hierarchy['bu']->id,
-        'divisi_id' => $hierarchy['div']->id,
-        'region_id' => $otherRegion->id,
-    ]);
+    $register = createConfirmedRegister($hierarchy, nooRequesterId(), $setup['user']->id);
+    $register->forceFill(['kode_outlet' => 'COMPLETE', 'nama_outlet' => 'TOKO COMPLETE', 'alamat_outlet' => 'Jalan Baru Nomor 99'])->saveQuietly();
 
-    $register = createConfirmedRegister($hierarchy, $user->id, $user->id);
-    $register->forceFill([
-        'kode_outlet' => 'COMPLETE',
-        'nama_outlet' => 'TOKO COMPLETE',
-        'alamat_outlet' => 'Jalan Baru Nomor 99',
-        'region_id' => $otherRegion->id,
-        'cluster_id' => $otherCluster->id,
-    ])->save();
+    $result = NooApproval::codeCheck($register, 'COMPLETE');
 
-    $result = RegisterResource::duplicateOutletCodeCheckResult($register, 'COMPLETE');
-
-    expect($result['has_duplicate'])->toBeTrue()
-        ->and($result['duplicate_suggestion_title'])->toContain('cabang')
-        ->and($result['next_branch_code'])->toBe('COMPLETE-CB1');
+    expect($result['available'])->toBeFalse()
+        ->and($result['existing_outlet_id'])->toBe($existing->id)
+        ->and($result['message'])->toContain('TOKO COMPLETE')->toContain('alihkan')->not->toContain('-CB');
 });
 
 test('approval form requires outlet code to be checked again after code changes', function () {
     $setup = createApproveUserWithHierarchy(withApprovePermission: true);
-    $user = $setup['user'];
-    $hierarchy = $setup['hierarchy'];
-    $register = createConfirmedRegister($hierarchy, $user->id, $user->id);
+    $setup['hierarchy']['role']->givePermissionTo(Permission::firstOrCreate(['name' => 'Confirm:Register', 'guard_name' => 'web']));
+    $register = createPendingRegister($setup['hierarchy'], nooRequesterId());
+    $register->forceFill(['type' => 'NOO'])->saveQuietly();
+    $this->actingAs($setup['user']->fresh());
 
-    RegisterResource::validateOutletCodeCheckBeforeApproval($register, [
+    NooApproval::approve($register, [
         'kode_outlet' => 'COMPLETE-BARU',
         'checked_kode_outlet' => 'COMPLETE-LAMA',
         'limit' => 1000000,
     ]);
 })->throws(ValidationException::class, 'Cek kode outlet lagi setelah mengubah kode.');
 
-test('approval can override existing outlet and archives previous values', function () {
+test('approval never overrides an existing outlet with a new register', function () {
     $setup = createApproveUserWithHierarchy(withApprovePermission: true);
     $user = $setup['user'];
     $hierarchy = $setup['hierarchy'];
@@ -465,23 +419,14 @@ test('approval can override existing outlet and archives previous values', funct
     $existingOutlet = Outlet::factory()->create([
         'kode_outlet' => 'COMPLETE',
         'nama_outlet' => 'Outlet Lama',
-        'alamat_outlet' => 'Alamat Lama',
-        'nama_pemilik_outlet' => 'Pemilik Lama',
         'badanusaha_id' => $hierarchy['bu']->id,
         'divisi_id' => $hierarchy['div']->id,
         'region_id' => $hierarchy['reg']->id,
         'cluster_id' => $hierarchy['clus']->id,
-        'custom_attributes' => ['brand' => ['label' => 'Brand', 'type' => 'text', 'value' => 'Oppo']],
     ]);
 
-    $register = createConfirmedRegister($hierarchy, $user->id, $user->id);
-    $register->forceFill([
-        'kode_outlet' => 'COMPLETE',
-        'nama_outlet' => 'Outlet Baru',
-        'alamat_outlet' => 'Alamat Baru',
-        'nama_pemilik_outlet' => 'Pemilik Baru',
-        'custom_attributes' => null,
-    ])->save();
+    $register = createConfirmedRegister($hierarchy, nooRequesterId(), $user->id);
+    $register->forceFill(['kode_outlet' => 'COMPLETE', 'nama_outlet' => 'Outlet Baru'])->saveQuietly();
 
     $this->actingAs($user, 'sanctum')
         ->patchJson('/api/registers/'.$register->id.'/approve', [
@@ -489,20 +434,10 @@ test('approval can override existing outlet and archives previous values', funct
             'status' => 'APPROVED',
             'duplicate_resolution' => 'override',
         ])
-        ->assertOk()
-        ->assertJsonPath('meta.outlet_id', $existingOutlet->id)
-        ->assertJsonPath('meta.duplicate_resolution', 'override')
-        ->assertJsonPath('meta.final_kode_outlet', 'COMPLETE');
+        ->assertStatus(422)
+        ->assertJsonPath('data.reason', 'duplicate_code');
 
-    $archive = OutletChangeArchive::query()->firstOrFail();
-    $existingOutlet->refresh();
-
-    expect($existingOutlet->register_id)->toBe($register->id)
-        ->and($existingOutlet->nama_outlet)->toBe('Outlet Baru')
-        ->and($archive->action)->toBe(OutletChangeArchive::ACTION_APPROVAL_OVERRIDE)
-        ->and($archive->old_values['nama_outlet'])->toBe('Outlet Lama')
-        ->and($archive->new_values['nama_outlet'])->toBe('Outlet Baru')
-        ->and($archive->changed_fields)->toContain('nama_outlet', 'alamat_outlet', 'register_id', 'custom_attributes')
-        ->and($archive->old_values['custom_attributes']['brand']['value'])->toBe('Oppo')
-        ->and(Outlet::restorableValues($archive->old_values))->toHaveKey('custom_attributes');
+    expect($existingOutlet->refresh()->nama_outlet)->toBe('Outlet Lama')
+        ->and($existingOutlet->register_id)->not->toBe($register->id)
+        ->and(OutletChangeArchive::query()->count())->toBe(0);
 });

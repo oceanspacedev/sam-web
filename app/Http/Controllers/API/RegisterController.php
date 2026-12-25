@@ -27,14 +27,17 @@ use App\Models\Register;
 use App\Models\User;
 use App\Rules\VideoMimeOrSignature;
 use App\Services\FileUploadService;
-use App\Services\RegisterApprovalService;
+use App\Services\OutletRequests\OutletRequestEngine;
 use App\Services\RegisterAttributeService;
 use App\Support\OrganizationalName;
 use App\Support\StorageDisk;
 use Exception;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
@@ -47,12 +50,18 @@ class RegisterController extends Controller
 
     public function __construct(
         protected FileUploadService $fileUpload,
-        protected RegisterApprovalService $registerApproval,
+        protected OutletRequestEngine $outletRequests,
         protected RegisterAttributeService $registerAttributes,
     ) {}
 
     public function submitLead(SubmitLeadRequest $request)
     {
+        $message = 'berhasil menambahkan LEAD '.$request->nama_outlet;
+
+        if ($this->isResend($request)) {
+            return $this->saved($message);
+        }
+
         $temporaryFiles = [];
         $mediaQueue = [];
         $mediaDispatched = false;
@@ -108,6 +117,7 @@ class RegisterController extends Controller
                 'fl' => $request->fl,
                 'latlong' => $request->latlong,
                 'created_by_id' => $user->id,
+                'client_request_id' => $request->input('client_request_id'),
                 'tm_id' => $hierarchy['tm_id'],
                 'type' => 'LEAD',
                 'poto_ktp' => '-',
@@ -193,18 +203,16 @@ class RegisterController extends Controller
                 'outlet_code' => 'LEAD'.$register->id,
             ]);
 
-            return response()->json([
-                'meta' => [
-                    'code' => 200,
-                    'status' => 'success',
-                    'message' => 'berhasil menambahkan LEAD '.$request->nama_outlet,
-                ],
-                'data' => null,
-                'errors' => null,
-            ]);
+            return $this->saved($message);
         } catch (RuntimeException $e) {
             $this->cleanupTemporaryFiles($temporaryFiles);
             $this->cleanupAttributeUploads($attributeUploads, $register ?? null);
+
+            // The first send was stored while this one was being handled.
+            if ($e instanceof UniqueConstraintViolationException && $this->isResend($request)) {
+                return $this->saved($message);
+            }
+
             throw new FileUploadException($e->getMessage());
         } catch (Exception $e) {
             if (! $mediaDispatched) {
@@ -223,6 +231,7 @@ class RegisterController extends Controller
 
     public function upgradeLead(UpgradeLeadRequest $request)
     {
+        $message = 'berhasil menambahkan Lead '.$request->nama_outlet;
         $attributeUploads = [];
         $upgraded = false;
 
@@ -231,6 +240,11 @@ class RegisterController extends Controller
 
             // Validate that register is a LEAD before allowing upgrade
             if (strtoupper((string) $lead->type) !== 'LEAD') {
+                // The same KTP again: the upgrade was stored, but its answer never reached the app.
+                if ($lead->ktp_outlet === $request->noktp) {
+                    return $this->saved($message);
+                }
+
                 throw new BadRequestException('Register bukan LEAD');
             }
 
@@ -254,11 +268,14 @@ class RegisterController extends Controller
 
             $path = $this->fileUpload->uploadImageOptimized($file, 'register-ktp');
             $lead['poto_ktp'] = $path;
+            if ($request->hasFile('video')) {
+                $lead['video'] = $attributeUploads[] = $this->fileUpload->uploadVideoOptimized($request->file('video'), 'register-video');
+            }
             $lead['ktp_outlet'] = $request->noktp;
             $lead['type'] = 'NOO';
             $previousAttributeImages = $this->registerAttributes->imagePaths($lead->custom_attributes);
             $lead['custom_attributes'] = $customAttributes;
-            $upgraded = $lead->update();
+            $upgraded = DB::transaction(fn (): bool => $lead->update());
 
             // Images replaced during the upgrade are no longer referenced.
             if ($upgraded) {
@@ -280,15 +297,7 @@ class RegisterController extends Controller
                 $recipientIds
             );
 
-            return response()->json([
-                'meta' => [
-                    'code' => 200,
-                    'status' => 'success',
-                    'message' => 'berhasil menambahkan Lead '.$request->nama_outlet,
-                ],
-                'data' => null,
-                'errors' => null,
-            ]);
+            return $this->saved($message);
         } catch (RuntimeException $e) {
             $this->cleanupUpgradeAttributeUploads($attributeUploads, $upgraded);
             throw new FileUploadException($e->getMessage());
@@ -590,6 +599,12 @@ class RegisterController extends Controller
 
     public function submitNoo(SubmitNooRequest $request)
     {
+        $message = 'berhasil menambahkan register '.$request->nama_outlet;
+
+        if ($this->isResend($request)) {
+            return $this->saved($message);
+        }
+
         $temporaryFiles = [];
         $mediaQueue = [];
         $mediaDispatched = false;
@@ -645,6 +660,7 @@ class RegisterController extends Controller
                 'fl' => $request->fl,
                 'latlong' => $request->latlong,
                 'created_by_id' => $user->id,
+                'client_request_id' => $request->input('client_request_id'),
                 'tm_id' => $hierarchy['tm_id'],
                 'type' => 'NOO',
                 'badanusaha_id' => $hierarchy['badanusaha_id'],
@@ -713,7 +729,7 @@ class RegisterController extends Controller
                 ]);
             }
 
-            $register = Register::create($data);
+            $register = DB::transaction(fn (): Register => Register::create($data));
 
             if ($register) {
                 SendRegisterCreatedNotificationJob::dispatch($register->id, $user->id, $hierarchy);
@@ -730,18 +746,16 @@ class RegisterController extends Controller
                 'outlet_name' => $register->nama_outlet,
             ]);
 
-            return response()->json([
-                'meta' => [
-                    'code' => 200,
-                    'status' => 'success',
-                    'message' => 'berhasil menambahkan register '.$request->nama_outlet,
-                ],
-                'data' => null,
-                'errors' => null,
-            ]);
+            return $this->saved($message);
         } catch (RuntimeException $e) {
             $this->cleanupTemporaryFiles($temporaryFiles);
             $this->cleanupAttributeUploads($attributeUploads, $register ?? null);
+
+            // The first send was stored while this one was being handled.
+            if ($e instanceof UniqueConstraintViolationException && $this->isResend($request)) {
+                return $this->saved($message);
+            }
+
             throw new FileUploadException($e->getMessage());
         } catch (Exception $e) {
             if (! $mediaDispatched) {
@@ -761,7 +775,7 @@ class RegisterController extends Controller
     public function confirmNoo(ConfirmNooRequest $request)
     {
         try {
-            $register = Register::visibleTo(Auth::user())->findOrFail($request->id);
+            $register = Register::query()->findOrFail($request->id);
 
             // Only NOO can be confirmed.
             if (strtoupper((string) $register->type) !== 'NOO') {
@@ -773,12 +787,17 @@ class RegisterController extends Controller
                 throw new BadRequestException('Register sudah diproses sebelumnya');
             }
 
-            $register->status = $request->status;
-            $register->limit = $request->limit;
-            $register->kode_outlet = $request->kode_outlet;
-            $register->confirmed_by_id = Auth::id();
-            $register->confirmed_at = now();
-            $register->update();
+            $outletRequest = $this->outletRequests->nooRequestFor($register)
+                ?? throw new BadRequestException('Register sudah diproses sebelumnya');
+
+            $this->outletRequests->setCommercialTerms(
+                $outletRequest,
+                Auth::user(),
+                (string) $request->kode_outlet,
+                (int) $request->limit,
+                approveIfNotFinal: $request->status === 'CONFIRMED',
+            );
+            $register->refresh();
             $recipients = array_filter([
                 optional($register->createdBy)->id_notif,
                 optional($register->tm)->id_notif,
@@ -786,8 +805,7 @@ class RegisterController extends Controller
 
             $this->dispatchNotification(
                 'Register '.$register->nama_outlet.' sudah dikonfirmasi oleh '.
-                Auth::user()->nama_lengkap.PHP_EOL.
-                'Dengan limit : Rp '.number_format($request->limit, 0, ',', '.'),
+                Auth::user()->nama_lengkap,
                 $recipients
             );
 
@@ -840,6 +858,24 @@ class RegisterController extends Controller
         }
     }
 
+    /** Whether this registration was stored already and is sent again because its answer got lost. */
+    private function isResend(SubmitLeadRequest|SubmitNooRequest $request): bool
+    {
+        return $request->filled('client_request_id') && Register::withTrashed()
+            ->where('created_by_id', $request->user()->id)
+            ->where('client_request_id', $request->input('client_request_id'))
+            ->exists();
+    }
+
+    private function saved(string $message): JsonResponse
+    {
+        return response()->json([
+            'meta' => ['code' => 200, 'status' => 'success', 'message' => $message],
+            'data' => null,
+            'errors' => null,
+        ]);
+    }
+
     private function cleanupTemporaryFiles(array $paths): void
     {
         if ($paths === []) {
@@ -857,23 +893,10 @@ class RegisterController extends Controller
         }
     }
 
-    /**
-     * @return array<string, string|null>
-     */
-    protected function archiveRequestMeta(Request $request): array
-    {
-        return [
-            'ip' => $request->ip(),
-            'user_agent' => $request->userAgent(),
-            'path' => $request->path(),
-            'method' => $request->method(),
-        ];
-    }
-
     public function approveNoo(ApproveNooRequest $request)
     {
         try {
-            $register = Register::visibleTo(Auth::user())->findOrFail($request->id);
+            $register = Register::query()->findOrFail($request->id);
 
             // Only NOO can be approved.
             if (strtoupper((string) $register->type) !== 'NOO') {
@@ -885,38 +908,26 @@ class RegisterController extends Controller
                 throw new BadRequestException('Register belum dikonfirmasi');
             }
 
-            $notif = [];
-            $creatorNotifId = $register->createdBy?->id_notif;
-            if ($creatorNotifId) {
-                array_push($notif, $creatorNotifId);
-            }
+            $outletRequest = $this->outletRequests->nooRequestFor($register)
+                ?? throw new BadRequestException('Register sudah diproses sebelumnya');
 
-            $result = $this->registerApproval->approve(
-                $register,
-                Auth::user(),
-                $request->input('duplicate_resolution', RegisterApprovalService::DUPLICATE_BRANCH),
-                $this->archiveRequestMeta($request)
-            );
-
-            if ($notif !== []) {
-                $this->dispatchNotification(
-                    'Register '.$result['register']->nama_outlet.' sudah disetujui oleh '.
-                    Auth::user()->nama_lengkap,
-                    $notif
-                );
-            }
+            $outletRequest = $this->outletRequests->decide($outletRequest, Auth::user(), ['action' => 'APPROVE']);
+            $register->refresh();
+            $result = $outletRequest->result ?? [];
 
             return response()->json([
                 'meta' => [
                     'code' => 200,
                     'status' => 'success',
                     'message' => 'berhasil update',
-                    'outlet_id' => $result['outlet']->id,
-                    'duplicate_resolution' => $result['duplicate_resolution'],
-                    'final_kode_outlet' => $result['final_kode_outlet'],
-                    'archive_id' => $result['archive']?->id,
+                    'outlet_id' => $result['outlet_id'] ?? null,
+                    'duplicate_resolution' => null,
+                    'final_kode_outlet' => $result['kode_outlet'] ?? null,
+                    'archive_id' => null,
+                    'outlet_request_id' => $outletRequest->id,
+                    'outlet_request_status' => $outletRequest->status->value,
                 ],
-                'data' => $result['register'],
+                'data' => $register,
                 'errors' => null,
             ]);
         } catch (Exception $e) {
@@ -932,7 +943,7 @@ class RegisterController extends Controller
     public function rejectNoo(RejectNooRequest $request)
     {
         try {
-            $register = Register::visibleTo(Auth::user())->findOrFail($request->id);
+            $register = Register::query()->findOrFail($request->id);
 
             // Only NOO can be rejected.
             if (strtoupper((string) $register->type) !== 'NOO') {
@@ -944,14 +955,14 @@ class RegisterController extends Controller
                 throw new BadRequestException('Register sudah diproses sebelumnya');
             }
 
-            $register->status = $request->status;
-            $register->keterangan = $request->alasan;
-            $register->rejected_by_id = Auth::id();
-            $register->rejected_at = now();
+            $outletRequest = $this->outletRequests->nooRequestFor($register)
+                ?? throw new BadRequestException('Register sudah diproses sebelumnya');
 
-            $register->update();
+            $this->outletRequests->decide($outletRequest, Auth::user(), ['action' => 'REJECT', 'reason' => $request->alasan]);
+            $register->refresh();
 
-            $recipient = optional($register->tm)->id_notif;
+            // The requester hears it from the outlet request. They can be the TM here: their own, or for a lost creator.
+            $recipient = (int) $register->tm_id === (int) $outletRequest->requested_by_id ? null : $register->tm?->id_notif;
             $this->dispatchNotification(
                 'Register '.$register->nama_outlet.' ditolak oleh '.Auth::user()->nama_lengkap.PHP_EOL.'Alasan : '.$request->alasan,
                 $recipient ? [$recipient] : []
@@ -1016,6 +1027,7 @@ class RegisterController extends Controller
 
             $query = Register::with($relations)
                 ->whereNull('approved_by_id')
+                ->whereNull('matched_outlet_id')
                 ->when($compact, fn ($q) => $q->select($selectColumns))
                 ->visibleTo($user)
                 ->orderBy('nama_outlet');
@@ -1068,7 +1080,10 @@ class RegisterController extends Controller
         try {
             $user = Auth::user();
 
-            $register = Register::with(['badanusaha', 'cluster', 'region', 'divisi'])
+            $register = Register::with([
+                'badanusaha', 'cluster', 'region', 'divisi', 'latestOutletRequest.allSteps',
+                'matchedOutlet' => fn ($query) => $query->withoutTrashed()->visibleTo($user)->select('id', 'kode_outlet', 'nama_outlet'),
+            ])
                 ->visibleTo($user)
                 ->findOrFail($id);
 

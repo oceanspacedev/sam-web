@@ -10,3 +10,27 @@
 .whatsapp-login-icon {
   fill: #25d366;
 }
+
+/* Logo SAM berbentuk tulisan lebar. Letak dan tingginya mengikuti tema, aturan ini hanya menjaga rasio gambarnya. */
+.mky-si img[src$='/icon/samsam.png'],
+.mky-sidebar-mobile-panel img[src$='/icon/samsam.png'] {
+  width: auto;
+}
+
+.mky-si-collapsed img[src$='/icon/samsam.png'] {
+  width: 1.5rem;
+  object-fit: contain;
+}
+
+
+/* Laci mobile tema selalu ada di halaman dengan aria-modal="true", sehingga Filament mengira ada modal terbuka dan mematikan pintasan seperti Ctrl+S. Aturan ini menyembunyikannya selama tertutup. Hapus setelah tema memperbaikinya. */
+@media (min-width: 64rem) {
+  #mekaya-mobile-sidebar {
+    display: none;
+  }
+}
+
+[x-cloak] > #mekaya-mobile-sidebar,
+[style*='display: none'] > #mekaya-mobile-sidebar {
+  display: none;
+}

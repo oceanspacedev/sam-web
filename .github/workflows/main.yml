@@ -46,13 +46,6 @@ jobs:
             php artisan migrate --force
             php artisan optimize
 
-            # Octane (FrankenPHP) workers keep the old code in memory until reloaded.
-            if php artisan octane:status; then
-              php artisan octane:reload
-            else
-              echo "Octane is not running; nothing to reload."
-            fi
-
             # Horizon and queue workers exit and are restarted by their
             # process manager with the new code.
             php artisan horizon:terminate

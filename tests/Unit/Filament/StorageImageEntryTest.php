@@ -1,6 +1,7 @@
 <?php
 
 use App\Filament\Infolists\Components\StorageImageEntry;
+use App\Models\Visit;
 use App\Support\StorageDisk;
 use Illuminate\Support\Facades\Storage;
 
@@ -31,6 +32,7 @@ it('uses the app storage route for infolist images when the default disk is s3',
     expect($entry->getImageUrl('vi-photo.jpg'))
         ->toBe(StorageDisk::url('vi-photo.jpg'))
         ->toBe('http://localhost/storage/vi-photo.jpg')
+        ->and($entry->getImageUrl('vi-photo.jpg', new Visit))->toBe('http://localhost/storage/vi-photo.jpg')
         ->and($entry->getImageUrl('-'))->toBeNull()
         ->and($entry->getImageUrl(null))->toBeNull();
 });

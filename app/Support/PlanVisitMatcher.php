@@ -30,7 +30,7 @@ class PlanVisitMatcher
         $start = $monday->toDateString();
         $end = $monday->addWeek()->toDateString();
         $owner = ['user_id' => $userId, 'visitable_type' => $visitableType];
-        $plans = PlanVisit::query()->where($owner)
+        $plans = PlanVisit::query()->where($owner)->notMerged()
             ->where('period_start', '>=', $start)->where('period_start', '<', $end);
 
         // Legacy duplicate plans and orphan PLANNED visits still consume the week.

@@ -4,9 +4,9 @@ use App\Filament\Auth\Pages\PhoneLogin;
 use App\Models\Role;
 use App\Models\User;
 use App\Models\WhatsappOtp;
+use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Foundation\Http\Middleware\VerifyCsrfToken;
 use Livewire\Livewire;
 use Livewire\Mechanisms\ComponentRegistry;
 
@@ -32,9 +32,11 @@ test('login page exposes WhatsApp entry point', function (): void {
 });
 
 test('phone login relies on the web middleware group for csrf protection', function (): void {
-    $middleware = app('router')->getRoutes()->getByName('phone-login')->gatherMiddleware();
+    $router = app('router');
+    $route = $router->getRoutes()->getByName('phone-login');
 
-    expect($middleware)->not->toContain(VerifyCsrfToken::class);
+    expect($route->gatherMiddleware())->toContain('web')->not->toContain(PreventRequestForgery::class)
+        ->and($router->gatherRouteMiddleware($route))->toContain(PreventRequestForgery::class);
 });
 
 test('phone login is registered for subsequent Livewire requests', function (): void {

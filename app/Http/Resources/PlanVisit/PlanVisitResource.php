@@ -6,6 +6,7 @@ use App\Http\Resources\Outlet\OutletResource;
 use App\Http\Resources\Register\RegisterResource;
 use App\Http\Resources\UserResource;
 use App\Http\Resources\Visit\VisitResource;
+use App\Models\Outlet;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
@@ -47,7 +48,7 @@ class PlanVisitResource extends JsonResource
             'id' => $this->id,
             'tanggal_visit' => $this->tanggal_visit ? Carbon::parse($this->tanggal_visit)->getPreciseTimestamp(3) : null,
             'user_id' => $this->user_id,
-            'visitable_type' => $this->visitable_type === \App\Models\Outlet::class ? 'outlet' : 'register',
+            'visitable_type' => $this->visitable_type === Outlet::class ? 'outlet' : 'register',
             'visitable_id' => $this->visitable_id,
             // Backward compatibility
             'outlet_id' => $this->outlet_id,
@@ -70,6 +71,8 @@ class PlanVisitResource extends JsonResource
                 'nama_lengkap' => $this->creator->nama_lengkap,
             ] : null),
             'can_delete' => $this->canBeDeletedFromApp(),
+            'review_reason' => $this->review_reason,
+            'can_check_in' => $this->review_reason === null,
             'created_at' => $this->created_at ? Carbon::parse($this->created_at)->getPreciseTimestamp(3) : null,
             'updated_at' => $this->updated_at ? Carbon::parse($this->updated_at)->getPreciseTimestamp(3) : null,
 

@@ -2,6 +2,9 @@
 
 namespace App\Models;
 
+use App\Enums\OutletRequestStatus;
+use App\Enums\OutletRequestType;
+use App\Services\OutletRequests\OutletRequestAuthority;
 use App\Traits\CleansUpMedia;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -9,6 +12,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\Relations\MorphTo;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Support\Arr;
 
 class Visit extends Model
 {
@@ -31,7 +35,19 @@ class Visit extends Model
             'tanggal_visit' => 'date',
             'check_in_time' => 'datetime',
             'check_out_time' => 'datetime',
+            'outlet_detail_snapshot' => 'array',
         ];
+    }
+
+    public function outletDetail(): BelongsTo
+    {
+        return $this->belongsTo(OutletDetail::class);
+    }
+
+    /** The request this visit relied on when its point or address was not approved yet. */
+    public function outletRequest(): BelongsTo
+    {
+        return $this->belongsTo(OutletRequest::class);
     }
 
     public function user(): BelongsTo
@@ -65,6 +81,75 @@ class Visit extends Model
             'weekly' => 'Weekly',
             default => '-',
         };
+    }
+
+    /** What to tell a reader about a visit whose point or address was never, or not yet, approved. */
+    public function approvalNote(): ?string
+    {
+        $request = $this->outletRequest;
+        $outcome = match ($request?->status) {
+            OutletRequestStatus::Pending, OutletRequestStatus::Revision => 'menunggu persetujuan',
+            OutletRequestStatus::Rejected => 'ditolak',
+            OutletRequestStatus::Cancelled => 'dibatalkan',
+            default => null,
+        };
+
+        if ($outcome === null) {
+            return null;
+        }
+
+        return ($request->type === OutletRequestType::MoveDetail ? 'Alamat baru ' : 'Gerai baru ').$outcome;
+    }
+
+    public function snapshotFor(?User $viewer): ?array
+    {
+        $snapshot = $this->outlet_detail_snapshot;
+
+        if ($snapshot === null || ! $viewer || (int) $this->user_id === (int) $viewer->id) {
+            return $snapshot;
+        }
+
+        return $this->placeIsCoveredBy($viewer) ? $snapshot : Arr::only($snapshot, ['id', 'name']);
+    }
+
+    /**
+     * District, region and cluster of the place visited, for lists and
+     * exports: the point at check-in when recorded (as {@see snapshotFor()}
+     * lets the viewer see it), or the prospect for a Register visit.
+     *
+     * @return array{distric: ?string, region: ?string, cluster: ?string}
+     */
+    public function placeFor(?User $viewer): array
+    {
+        if ($this->isRegisterVisit()) {
+            return [
+                'distric' => $this->visitable?->distric,
+                'region' => $this->visitable?->region?->name,
+                'cluster' => $this->visitable?->cluster?->name,
+            ];
+        }
+
+        $snapshot = $this->snapshotFor($viewer);
+
+        return [
+            'distric' => $snapshot['distric'] ?? null,
+            'region' => $snapshot['region']['name'] ?? null,
+            'cluster' => $snapshot['cluster']['name'] ?? null,
+        ];
+    }
+
+    public function placeIsCoveredBy(User $viewer): bool
+    {
+        $snapshot = $this->outlet_detail_snapshot ?? [];
+        $regionId = $snapshot['region_id'] ?? $this->visitable?->region_id;
+        $clusterId = $snapshot['cluster_id'] ?? $this->visitable?->cluster_id;
+
+        return app(OutletRequestAuthority::class)->covers($viewer, [[
+            $this->visitable?->badanusaha_id ? (int) $this->visitable->badanusaha_id : null,
+            $this->visitable?->divisi_id ? (int) $this->visitable->divisi_id : null,
+            $regionId ? (int) $regionId : null,
+            $clusterId ? (int) $clusterId : null,
+        ]]);
     }
 
     public function isOutletVisit(): bool

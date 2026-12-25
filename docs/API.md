@@ -77,7 +77,7 @@ Resource berikut adalah bentuk field response yang dipakai endpoint. Field relas
 
 Fields:
 
-`id`, `username`, `nama_lengkap`, `role_id`, `tm_id`, `id_notif`, `profile_photo_path`, `profile_photo_url`, `whatsapp_number`, `nomor_whatsapp`, `whatsapp_verified_at`.
+`id`, `username`, `nama_lengkap`, `role_id`, `tm_id`, `id_notif`, `profile_photo_path`, `profile_photo_url`, `whatsapp_number`, `nomor_whatsapp`, `whatsapp_verified_at`, `whatsapp_notifications` (bool).
 
 Conditional fields:
 
@@ -296,6 +296,15 @@ Input:
 
 Output `200`: `meta.message = "Foto profil berhasil diperbarui"`, `data = UserResource`.
 
+### `PUT /api/user/notification-settings`
+
+Changes only the fields that are sent and returns `UserResource`.
+
+| Field | Required | Rules |
+| --- | --- | --- |
+| `whatsapp` | no | boolean, the user's own WhatsApp switch |
+| `notif_id` | no | UUID, the OneSignal subscription id of this phone. It is taken away from any other account that had it |
+
 ### `GET /api/user/stats`
 
 Auth: required.
@@ -311,6 +320,30 @@ Auth: required.
 Input: none.
 
 Output `200`: `meta.message = "Akun berhasil dihapus"`, `data = null`.
+
+## Notifications
+
+About outlet requests, newest first.
+
+### `GET /api/notifications`
+
+Query: `cursor`, `per_page` (max 50, default 20), `filter=task` for open tasks only. `meta.pagination` has `per_page` and `next_cursor`: send it as `cursor` for the next page, `null` means that was the last one.
+
+Each item: `id` (UUID), `notice` (`DECIDE`, `OVERDUE`, `REVISE`, `APPROVED`, `REJECTED`, `REDIRECTED`, `DUPLICATE`; `OVERDUE` comes without push or WhatsApp), `label` (the notice in words, e.g. `Perlu persetujuan`), `title` (the outlet), `body` (what is asked and by whom, or the reason), `outlet_request_id`, `status`, `created_at`.
+
+| `status` | Meaning |
+| --- | --- |
+| `TODO` | a decision or correction that waits for this user |
+| `DONE` | was a task and has been handled, by this user or somebody else |
+| `UNREAD`, `READ` | only informs |
+
+### `GET /api/notifications/summary`
+
+`data.unread_count` counts `TODO` and `UNREAD`, `data.task_count` only `TODO`.
+
+### `POST /api/notifications/{id}/read` and `POST /api/notifications/read-all`
+
+Mark `UNREAD` as `READ` and return the summary. A `TODO` stays as it is until the request moves on.
 
 ## User Management
 
@@ -550,6 +583,8 @@ Query:
 | `lng` | required with `lat` | numeric, between -180 and 180 |
 | `nearby_radius_km` | no | numeric, between 5 and 10, default 10 |
 | `limit` | no | integer, min 1, max 100, default 10 |
+
+Order: with `context=extracall` and both `lat` and `lng`, targets come nearest first. Without `search`, the list holds only targets within `nearby_radius_km`. With `search`, it holds the nearest matches at any distance, and matches without a usable `latlong` come last, by name. Otherwise targets are ordered by name.
 
 Output `200`: `meta.message = "berhasil mendapatkan target visit"`, `data = target[]`.
 
@@ -905,7 +940,8 @@ Input:
 | `reg` | conditional | nullable string, max 255, code/name fallback |
 | `clus` | conditional | nullable string, max 255, code/name fallback |
 | `photo0` to `photo3` | no | image file `jpg,jpeg,png`, max 10240 KB |
-| `video` | no | file validated by `VideoMimeOrSignature`, max 51200 KB |
+| `video` | yes | file validated by `VideoMimeOrSignature`, max 51200 KB. Optional for `X-App-Version` up to 2.8.2 or without that header |
+| `client_request_id` | no | UUID, one per form. Sending the same one again returns the first answer and stores nothing |
 | `attributes[<key>]` | per attribute | custom register attributes, see `GET /api/register-attributes` |
 
 Controller requires complete organizational hierarchy after resolving request values and current user defaults.
@@ -935,6 +971,7 @@ Input:
 | `id` | from route | required integer, exists in `registers.id` |
 | `noktp` | yes | string, max 20 |
 | `photo` | yes | image file `jpg,jpeg,png`, max 10240 KB |
+| `video` | conditional | required while the lead has no stored video, same file rule and app version exemption as for a lead |
 
 Output `200`: `meta.message = "berhasil menambahkan Lead " + request nama_outlet`, `data = null`.
 

@@ -8,7 +8,10 @@ use App\Models\Division;
 use App\Models\BadanUsaha;
 use App\Filament\Pages\DiagramJabatan;
 use Illuminate\Support\Facades\Cache;
+use App\Models\Permission;
 use Illuminate\Support\Facades\DB;
+use Livewire\Livewire;
+use Spatie\Permission\PermissionRegistrar;
 
 test('diagram jabatan counts and lists users under organizational levels', function (): void {
     Cache::forget('diagram_jabatan:tree:v2');
@@ -88,4 +91,17 @@ test('diagram jabatan cache is cleared when role, user, or organization levels a
     // Trigger user deletion
     $user->delete();
     expect(Cache::has('diagram_jabatan:tree:v2'))->toBeFalse();
+});
+
+test('diagram jabatan page renders with debug mode on', function (): void {
+    Cache::forget('diagram_jabatan:tree:v2');
+    config(['app.debug' => true]);
+
+    $role = Role::factory()->create(['can_access_web' => true, 'organizational_scope_level' => 'all', 'guard_name' => 'web']);
+    $role->syncPermissions([Permission::firstOrCreate(['name' => 'View:DiagramJabatan', 'guard_name' => 'web'])]);
+    $user = User::factory()->create(['role_id' => $role->id]);
+    $user->assignRole($role);
+    app(PermissionRegistrar::class)->forgetCachedPermissions();
+
+    Livewire::actingAs($user->fresh())->test(DiagramJabatan::class)->assertOk();
 });

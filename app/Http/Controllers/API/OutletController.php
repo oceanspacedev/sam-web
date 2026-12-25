@@ -19,6 +19,9 @@ use App\Services\OutletRequests\OutletMaintenance;
 use App\Services\OutletRequests\OutletRequestAuthority;
 use App\Services\OutletRequests\OutletRequestEngine;
 use App\Services\OutletRequests\OutletRequestMedia;
+use App\Services\RegisterAttributeService;
+use App\Services\VisitPoints;
+use App\Support\VisitPlace;
 use Closure;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
@@ -44,11 +47,14 @@ class OutletController extends Controller
         'UNPRODUCTIVE' => 'UNPRODUCTIVE',
     ];
 
+    private const LAST_APP_VERSION_WITH_ONE_LOCATION = '2.8.2';
+
     public function __construct(
         private OutletRequestAuthority $authority,
         private OutletRequestEngine $requests,
         private OutletRequestMedia $media,
         private OutletMaintenance $maintenance,
+        private VisitPoints $visitPoints,
     ) {}
 
     public function fetch(Request $request)
@@ -179,6 +185,7 @@ class OutletController extends Controller
 
         return (new OutletResource($outlet))
             ->withAllowedRequestTypes($this->authority->allowedTypes($user, $outlet))
+            ->measuredByServerOnly($this->appMissesLocations($request, $user, $outlet))
             ->additional([
                 'meta' => [
                     'code' => 200,
@@ -187,6 +194,25 @@ class OutletController extends Controller
                 ],
                 'errors' => null,
             ]);
+    }
+
+    /**
+     * SAM App up to 2.8.2 measures only to the location shown here. It would stop a check-in the
+     * server accepts at a branch, or at the new address of a move under review.
+     */
+    private function appMissesLocations(Request $request, User $user, Outlet $outlet): bool
+    {
+        $version = trim((string) $request->header(RegisterAttributeService::APP_VERSION_HEADER));
+
+        if (version_compare($version, self::LAST_APP_VERSION_WITH_ONE_LOCATION, '>')) {
+            return false;
+        }
+
+        $known = $outlet->pointFor($user)?->latlong;
+
+        return $this->visitPoints->visitable($user, $outlet)
+            ->flatMap(fn (OutletDetail $point) => VisitPlace::of($point, $user))
+            ->contains(fn (VisitPlace $place): bool => $place->point->latlong !== $known);
     }
 
     /**

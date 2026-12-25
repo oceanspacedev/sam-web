@@ -208,6 +208,7 @@ test('a moved store is visited at its new address before the approval, and only 
     $this->getJson("/api/outlet/{$this->outlet->id}")
         ->assertJsonPath('data.details.0.approval_status', null)
         ->assertJsonPath('data.details.0.proposed_locations', [['latlong' => NEW_PLACE, 'alamat_outlet' => 'Jl. Pindah 9', 'distric' => 'D9']]);
+    $this->getJson("/api/outlet/{$this->outlet->id}", ['X-App-Version' => '2.8.2'])->assertJsonPath('data.radius', 0);
     $this->getJson('/api/visit/targets?search=Sejahtera&lat=-6.25&lng=106.85')
         ->assertJsonPath('data.0.latlong', NEW_PLACE)
         ->assertJsonPath('data.0.alamat', 'Jl. Pindah 9');

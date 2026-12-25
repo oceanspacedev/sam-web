@@ -38,9 +38,19 @@ class OutletResource extends JsonResource
 
     private ?int $preferredPointId = null;
 
+    private bool $measuredByServerOnly = false;
+
     public function preferringPoint(?int $detailId): static
     {
         $this->preferredPointId = $detailId;
+
+        return $this;
+    }
+
+    /** Sends radius 0, which SAM App up to 2.8.2 reads as "do not measure". */
+    public function measuredByServerOnly(bool $only): static
+    {
+        $this->measuredByServerOnly = $only;
 
         return $this;
     }
@@ -69,7 +79,7 @@ class OutletResource extends JsonResource
             'poto_ktp' => $this->poto_ktp,
             'video' => $point?->video,
             'limit' => $this->limit,
-            'radius' => $point?->radius,
+            'radius' => $this->measuredByServerOnly ? 0 : $point?->radius,
             'latlong' => $point?->latlong,
             'last_reset_at' => $this->last_reset_at,
             'reset_count_yearly' => $this->reset_count_yearly,

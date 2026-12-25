@@ -185,6 +185,24 @@ test('an older app without a point checks in at the nearest visitable point whos
         ->assertJsonPath('data.outlet_detail_id', $first->id);
 });
 
+test('an app that knows one location leaves the distance to the server when the outlet has other places to visit', function () {
+    $radius = fn (?string $version, $user = null) => $this->actingAs($user ?? $this->sales, 'sanctum')
+        ->getJson("/api/outlet/{$this->outlet->id}", array_filter(['X-App-Version' => $version]))
+        ->assertOk()->json('data.radius');
+
+    expect($radius('2.8.2'))->toBe(0)
+        ->and($radius(null))->toBe(0)
+        ->and($radius('2.9.0'))->toBe($this->primary->radius)
+        ->and($radius('2.8.2', $this->scopedUser([$this->jakarta], ['ViewAny:Outlet', 'View:Outlet'])))->toBe($this->primary->radius);
+
+    $this->primary->update(['operational_status' => OperationalStatus::Closed]);
+    expect($radius('2.8.2'))->toBe(0);
+
+    $this->primary->update(['operational_status' => OperationalStatus::Active]);
+    $this->branch->update(['operational_status' => OperationalStatus::Closed]);
+    expect($radius('2.8.2'))->toBe($this->primary->radius);
+});
+
 test('a closed outlet takes no check-in, and a visit started before a closure can still check out', function () {
     $visitId = checkIn($this, $this->sales, ['outlet_id' => $this->outlet->id, 'latlong_in' => '-6.2,106.8'])
         ->assertOk()

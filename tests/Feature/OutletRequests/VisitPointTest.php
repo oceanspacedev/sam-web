@@ -158,13 +158,48 @@ test('check-in refuses a point outside the radius, closed, of another outlet, or
     expect(Visit::query()->count())->toBe(0);
 });
 
-test('a point without a usable radius takes check-ins within 100 meters', function (?int $stored) {
-    DB::table('outlet_details')->where('id', $this->branch->id)->update(['radius' => $stored]);
+test('a point without a radius takes check-ins within 100 meters', function () {
+    DB::table('outlet_details')->where('id', $this->branch->id)->update(['radius' => null]);
     $from = fn (string $latlong) => checkIn($this, $this->sales, ['outlet_id' => $this->outlet->id, 'outlet_detail_id' => $this->branch->id, 'latlong_in' => $latlong]);
 
     $from('-6.901000,107.600000')->assertStatus(400)->assertJsonPath('data.reason', 'out_of_radius');
     $from('-6.900800,107.600000')->assertOk()->assertJsonPath('data.outlet_detail_snapshot.radius', 100);
-})->with([null, 0, -2]);
+});
+
+test('a point with radius 0 takes check-ins from anywhere, whichever app asks', function (int $stored, ?string $gps, bool $namesPoint) {
+    DB::table('outlet_details')->where('id', $this->branch->id)->update(['radius' => $stored, 'latlong' => $gps]);
+
+    checkIn($this, $this->sales, array_filter([
+        'outlet_id' => $this->outlet->id,
+        'outlet_detail_id' => $namesPoint ? $this->branch->id : null,
+        'latlong_in' => '37.334900,-122.009000',
+    ]))
+        ->assertOk()
+        ->assertJsonPath('data.outlet_detail_id', $this->branch->id)
+        ->assertJsonPath('data.outlet_detail_snapshot.radius', 0);
+})->with([
+    'zero' => [0, '-6.900000,107.600000'],
+    'negative in an old row' => [-2, '-6.900000,107.600000'],
+    'zero without GPS' => [0, null],
+])->with(['SAM App 2.9.0' => true, 'SAM App up to 2.8.2' => false]);
+
+test('SAM App is told that a point has no limit, on the outlet and on a plan', function () {
+    $this->branch->update(['radius' => 0]);
+    $this->primary->update(['operational_status' => OperationalStatus::Closed]);
+    PlanVisit::query()->create([
+        'user_id' => $this->sales->id, 'visitable_type' => Outlet::class, 'visitable_id' => $this->outlet->id,
+        'tanggal_visit' => today()->toDateString(), ...PlanVisit::schedulePayload(today()->toDateString(), 'daily'),
+    ]);
+
+    $details = $this->actingAs($this->sales, 'sanctum')
+        ->getJson("/api/outlet/{$this->outlet->id}", ['X-App-Version' => '2.9.0'])
+        ->assertOk()->json('data.details');
+
+    expect(collect($details)->firstWhere('id', $this->branch->id)['radius'])->toBe(0);
+    $this->getJson('/api/planvisit')->assertOk()
+        ->assertJsonPath('data.0.visitable.radius', 0)
+        ->assertJsonPath('data.0.outlet.radius', 0);
+});
 
 test('an older app without a point checks in at the nearest visitable point whose radius holds it', function () {
     checkIn($this, $this->sales, ['outlet_id' => $this->outlet->id, 'latlong_in' => '-7.5,110.0'])

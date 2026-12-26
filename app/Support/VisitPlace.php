@@ -55,6 +55,10 @@ final readonly class VisitPlace
     /** @param  array{0: float, 1: float}  $from */
     public function contains(array $from): bool
     {
+        if ($this->point->radius === 0) {
+            return true;
+        }
+
         $distance = $this->distanceFrom($from);
 
         return $distance !== null && $distance <= $this->point->radius;

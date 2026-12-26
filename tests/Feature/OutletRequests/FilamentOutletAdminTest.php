@@ -142,7 +142,7 @@ test('the edit form saves code, status, limit and radius; physical data waits fo
     Livewire::test(EditOutlet::class, ['record' => $single->id])
         ->assertFormFieldIsDisabled('alamat_outlet')
         ->assertFormFieldIsDisabled('cluster_id')
-        ->fillForm(['kode_outlet' => 'ADM-3B', 'status_outlet' => 'UNPRODUCTIVE', 'alamat_outlet' => 'Jl. Baru', 'limit' => 9999, 'radius' => 0])
+        ->fillForm(['kode_outlet' => 'ADM-3B', 'status_outlet' => 'UNPRODUCTIVE', 'alamat_outlet' => 'Jl. Baru', 'limit' => 9999, 'radius' => -1])
         ->call('save')
         ->assertHasFormErrors(['radius'])
         ->fillForm(['radius' => 250])
@@ -159,17 +159,18 @@ test('the edit form saves code, status, limit and radius; physical data waits fo
         ->and($single->changeArchives()->where('action', OutletChangeArchive::ACTION_UPDATE)->count())->toBe(2);
 });
 
-test('the edit form shows 100 meter for an outlet without a usable radius', function () {
-    $single = $this->customer($this->a, ['kode_outlet' => 'ADM-4', 'limit' => 0, 'radius' => 0]);
+test('the edit form shows 100 meter without a radius and keeps 0 as no limit', function (?int $stored, int $shown) {
+    $single = $this->customer($this->a, ['kode_outlet' => 'ADM-4', 'limit' => 0]);
+    DB::table('outlet_details')->where('outlet_id', $single->id)->update(['radius' => $stored]);
     $this->actingAs($this->adminA);
 
     Livewire::test(EditOutlet::class, ['record' => $single->id])
-        ->assertSchemaStateSet(['radius' => 100])
+        ->assertSchemaStateSet(['radius' => $shown])
         ->call('save')
         ->assertHasNoFormErrors();
 
-    expect(DB::table('outlet_details')->where('outlet_id', $single->id)->value('radius'))->toBe(100);
-});
+    expect(DB::table('outlet_details')->where('outlet_id', $single->id)->value('radius'))->toBe($shown);
+})->with(['empty' => [null, 100], 'zero' => [0, 0], 'negative in an old row' => [-2, 0]]);
 
 test('with several points the radius is set per point, by an admin who covers them all', function () {
     $this->actingAs($this->adminAll);
@@ -177,13 +178,14 @@ test('with several points the radius is set per point, by an admin who covers th
 
     $points = fn () => Livewire::test(DetailsRelationManager::class, ['ownerRecord' => $this->outlet, 'pageClass' => EditOutlet::class])->loadTable();
     $points()
-        ->callTableAction('radius', $this->pointB, data: ['radius' => 0])
+        ->callTableAction('radius', $this->pointB, data: ['radius' => -1])
         ->assertHasTableActionErrors(['radius']);
     $points()
-        ->callTableAction('radius', $this->pointB, data: ['radius' => 400])
-        ->assertHasNoTableActionErrors();
+        ->callTableAction('radius', $this->pointB, data: ['radius' => 0])
+        ->assertHasNoTableActionErrors()
+        ->assertTableColumnFormattedStateSet('radius', 'Bebas', $this->pointB);
 
-    expect($this->pointB->fresh()->radius)->toBe(400)
+    expect($this->pointB->fresh()->radius)->toBe(0)
         ->and($this->pointA->fresh()->radius)->toBe(100)
         ->and(OutletChangeArchive::query()->where('outlet_detail_id', $this->pointB->id)->sole()->actor_user_id)->toBe($this->adminAll->id);
 

@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\Visits;
 
 use App\Filament\Infolists\Components\StorageImageEntry;
+use App\Filament\Resources\Outlets\OutletResource;
 use App\Filament\Resources\Visits\Pages\CreateVisit;
 use App\Filament\Resources\Visits\Pages\EditVisit;
 use App\Filament\Resources\Visits\Pages\ListVisits;
@@ -564,7 +565,7 @@ class VisitResource extends Resource
                                         ->url(fn (?string $state): ?string => $state ? "https://www.google.com/maps/place/{$state}" : null, shouldOpenInNewTab: true)
                                         ->color('primary')
                                         ->placeholder('-'),
-                                    TextEntry::make('visited_radius')->label('Radius')->state(self::visited('radius'))->suffix(' meter')->placeholder('-'),
+                                    TextEntry::make('visited_radius')->label('Radius')->state(self::visited('radius'))->formatStateUsing(OutletResource::radiusText(...))->placeholder('-'),
                                     TextEntry::make('visited_region')->label('Region')->state(self::visited('region.name'))->placeholder('-'),
                                     TextEntry::make('visited_cluster')->label('Cluster')->state(self::visited('cluster.name'))->placeholder('-'),
                                 ])

@@ -173,10 +173,10 @@ class OutletDetail extends Model
         return 6371000 * 2 * atan2(sqrt($a), sqrt(max(0, 1 - $a)));
     }
 
-    /** Meters around the point a visit may start in. Old rows hold empty, 0 or negative values; they mean the default. */
+    /** Meters around the point a visit may start in. 0 means anywhere, as does a negative value in old rows. */
     protected function radius(): Attribute
     {
-        return Attribute::get(fn (?int $value): int => $value > 0 ? $value : self::DEFAULT_RADIUS);
+        return Attribute::get(fn (?int $value): int => max(0, $value ?? self::DEFAULT_RADIUS));
     }
 
     public function snapshot(): array

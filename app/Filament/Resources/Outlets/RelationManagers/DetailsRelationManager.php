@@ -57,7 +57,7 @@ class DetailsRelationManager extends RelationManager
                 TextColumn::make('alamat_outlet')->label('Alamat')->limit(60)->wrap(),
                 TextColumn::make('distric')->label('Distrik')->toggleable(),
                 TextColumn::make('latlong')->label('GPS')->placeholder('Belum ada'),
-                TextColumn::make('radius')->label('Radius')->suffix(' meter'),
+                TextColumn::make('radius')->label('Radius')->formatStateUsing(OutletResource::radiusText(...)),
                 TextColumn::make('region.name')->label('Region'),
                 TextColumn::make('cluster.name')->label('Cluster'),
                 TextColumn::make('status_reason')->label('Alasan Status')->placeholder('-')->wrap()->toggleable(),

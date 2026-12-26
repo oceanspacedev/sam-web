@@ -4,6 +4,7 @@ namespace App\Http\Resources\PlanVisit;
 
 use App\Http\Resources\Outlet\OutletDetailCompactResource;
 use App\Models\Outlet;
+use App\Models\OutletDetail;
 use App\Services\SystemSettingResolver;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
@@ -101,7 +102,7 @@ class PlanVisitCompactResource extends JsonResource
                     'register_type' => $registerType,
                     'target_badge_label' => $targetBadgeLabel,
                     'radius' => $this->visitable_type === Outlet::class
-                        ? ($place?->radius ? (int) $place->radius : 100)
+                        ? ($place?->radius ?? OutletDetail::DEFAULT_RADIUS)
                         : $systemSettings->defaultRegisterRadiusForIds(
                             $this->visitable?->badanusaha_id ? (int) $this->visitable->badanusaha_id : null,
                             $this->visitable?->divisi_id ? (int) $this->visitable->divisi_id : null,
@@ -124,7 +125,7 @@ class PlanVisitCompactResource extends JsonResource
                     'distric' => $place?->distric,
                     'latlong' => $place?->latlong,
                     'alamat_outlet' => $place?->alamat_outlet,
-                    'radius' => $place?->radius ? (int) $place->radius : 100,
+                    'radius' => $place?->radius ?? OutletDetail::DEFAULT_RADIUS,
                 ] : null;
             }),
             'register' => $this->whenLoaded('visitable', function () use ($systemSettings) {

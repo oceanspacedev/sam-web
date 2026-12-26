@@ -336,10 +336,15 @@ class OutletResource extends Resource
             ->label('Radius Check-in')
             ->required()
             ->integer()
-            ->minValue(1)
+            ->minValue(0)
             ->default(OutletDetail::DEFAULT_RADIUS)
             ->suffix('meter')
-            ->helperText('Jarak terjauh sales dari toko saat check-in. Bawaan '.OutletDetail::DEFAULT_RADIUS.' meter.');
+            ->helperText('Jarak terjauh sales dari toko saat check-in. Bawaan '.OutletDetail::DEFAULT_RADIUS.' meter. Isi 0 supaya bebas, bisa check-in dari mana saja.');
+    }
+
+    public static function radiusText(int $state): string
+    {
+        return $state > 0 ? $state.' meter' : 'Bebas';
     }
 
     public static function infolist(Schema $schema): Schema
@@ -476,7 +481,7 @@ class OutletResource extends Resource
                                     TextEntry::make('radius')
                                         ->label('Radius')
                                         ->state(self::pointState('radius'))
-                                        ->suffix(' meter'),
+                                        ->formatStateUsing(self::radiusText(...)),
                                 ]),
                             Section::make('Riwayat Reset')
                                 ->schema([

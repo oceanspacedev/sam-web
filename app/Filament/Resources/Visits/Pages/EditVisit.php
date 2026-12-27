@@ -10,6 +10,9 @@ class EditVisit extends EditRecord
 {
     protected static string $resource = VisitResource::class;
 
+    /** The daily rule is checked and the visit saved as one. */
+    protected ?bool $hasDatabaseTransactions = true;
+
     protected function getHeaderActions(): array
     {
         return [
@@ -20,6 +23,7 @@ class EditVisit extends EditRecord
     protected function mutateFormDataBeforeSave(array $data): array
     {
         VisitResource::assertTargetAvailable($data, $this->getRecord());
+        VisitResource::assertOncePerDay($data, $this->getRecord());
         VisitResource::assertPlannedIsBackedByPlan($data, $this->getRecord());
 
         return VisitResource::placeVisit($data, $this->getRecord());

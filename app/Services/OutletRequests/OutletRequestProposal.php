@@ -156,6 +156,10 @@ class OutletRequestProposal
     {
         $type = $undecided->type;
 
+        if ($type === OutletRequestType::ManualVisit) {
+            return false; // One per person per day: {@see ManualVisits::assertPossible()}
+        }
+
         if (! $type->carriesDetailData() && $type !== OutletRequestType::UpdateProfile) {
             return true;
         }
@@ -222,6 +226,13 @@ class OutletRequestProposal
             },
             OutletRequestType::UpdateProfile => $master === OperationalStatus::Closed
                 ? ['outlet_closed', 'Outlet sudah tutup permanen.'] : null,
+            // The visit was made before, whatever happened to the outlet since.
+            OutletRequestType::ManualVisit => null,
+            OutletRequestType::ResetDetail => match (true) {
+                $master === OperationalStatus::Closed => ['outlet_closed', 'Outlet sudah tutup permanen.'],
+                $point === OperationalStatus::Closed => ['detail_closed', 'Titik sudah tutup permanen.'],
+                default => null,
+            },
         };
 
         if ($refusal !== null) {
@@ -323,6 +334,17 @@ class OutletRequestProposal
                 'nama_pemilik_outlet' => ['sometimes', 'nullable', 'string', 'max:255'],
                 'nomer_tlp_outlet' => ['sometimes', 'nullable', 'string', 'max:50'],
             ],
+            OutletRequestType::ManualVisit => [
+                'visit_date' => [$required, 'date_format:Y-m-d'],
+                'check_in_time' => [$required, 'date_format:H:i'],
+                'check_out_time' => [$required, 'date_format:H:i', 'after:check_in_time'],
+                'utc_offset' => ['sometimes', 'integer', 'between:-720,840'],
+                'laporan_visit' => [$required, 'string', 'max:3000'],
+                'transaksi' => [$required, 'string', 'in:YES,NO'],
+            ],
+            OutletRequestType::ResetDetail => [
+                'with_owner' => ['sometimes', 'boolean'],
+            ],
         };
     }
 
@@ -357,6 +379,13 @@ class OutletRequestProposal
             'reopen_on.after' => 'Perkiraan buka harus setelah hari ini',
             'reopen_on.prohibited_unless' => 'Perkiraan buka hanya untuk tutup sementara',
             'closure_type.in' => 'Jenis penutupan harus TEMPORARY atau PERMANENT',
+            'visit_date.*' => 'Tanggal kunjungan wajib diisi',
+            'check_in_time.*' => 'Jam datang wajib diisi',
+            'check_out_time.after' => 'Jam pulang harus setelah jam datang',
+            'check_out_time.*' => 'Jam pulang wajib diisi',
+            'laporan_visit.required' => 'Laporan visit wajib diisi',
+            'laporan_visit.max' => 'Laporan visit maksimal 3000 karakter',
+            'transaksi.*' => 'Status transaksi wajib dipilih',
         ];
     }
 }

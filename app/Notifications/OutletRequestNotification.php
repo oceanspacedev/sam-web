@@ -71,6 +71,12 @@ class OutletRequestNotification extends Notification implements ShouldQueue
         return $this->outlet.$this->detail;
     }
 
+    /** Where the app goes when the push is tapped. */
+    public function route(): string
+    {
+        return '/outlet-requests/'.$this->requestId;
+    }
+
     /** @return list<string> */
     public function via(User $user): array
     {

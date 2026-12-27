@@ -113,6 +113,8 @@ class AppServiceProvider extends ServiceProvider
             return $isBot ? $bot : $normal;
         });
 
+        RateLimiter::for('helpdesk', fn (Request $request) => Limit::perMinute(120)->by('helpdesk:'.$request->ip()));
+
         // Login limiter: protect against brute-force and scripted logins
         RateLimiter::for('login', function (Request $request) {
             $ip = $request->ip();

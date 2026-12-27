@@ -1,6 +1,7 @@
 <?php
 
 use App\Helpers\SendNotif;
+use App\Http\Controllers\API\HelpdeskController;
 use App\Http\Controllers\API\Management\BadanUsahaController as ManagementBadanUsahaController;
 use App\Http\Controllers\API\Management\ClusterController as ManagementClusterController;
 use App\Http\Controllers\API\Management\DivisionController as ManagementDivisionController;
@@ -12,10 +13,14 @@ use App\Http\Controllers\API\OutletRequestController;
 use App\Http\Controllers\API\PlanVisitController;
 use App\Http\Controllers\API\PlanVisitReportController;
 use App\Http\Controllers\API\RegisterController;
+use App\Http\Controllers\API\SupportTicketController;
 use App\Http\Controllers\API\UserController;
 use App\Http\Controllers\API\VisitController;
 use App\Http\Controllers\API\WhatsAppAuthController;
 use App\Http\Controllers\SettingController;
+use App\Http\Middleware\AuthenticateHelpdesk;
+use App\Http\Middleware\EnsureMinimumAppVersion;
+use App\Http\Middleware\RateLimitUploads;
 use App\Services\FileUploadService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -81,9 +86,19 @@ Route::middleware(['auth:sanctum', 'logku'])->group(function () {
         Route::post('/{id}/resubmit', [OutletRequestController::class, 'resubmit'])->whereNumber('id');
     });
 
+    // HELP: every report of the user, and the conversations with the office
+    Route::get('help-reports', [SupportTicketController::class, 'reports']);
+    Route::prefix('support-tickets')->group(function () {
+        Route::post('/', [SupportTicketController::class, 'store']);
+        Route::get('/{id}', [SupportTicketController::class, 'show'])->whereNumber('id');
+        Route::post('/{id}/messages', [SupportTicketController::class, 'write'])->whereNumber('id');
+        Route::post('/{id}/close', [SupportTicketController::class, 'close'])->whereNumber('id');
+    });
+
     // VISIT
     Route::get('visit', [VisitController::class, 'fetch']);
     Route::get('visit/targets', [VisitController::class, 'getTargets']);
+    Route::get('visit/manual-outlets', [VisitController::class, 'manualOutlets']);
     Route::post('visit/checkin', [VisitController::class, 'checkin']);
     Route::post('visit/{id}/checkout', [VisitController::class, 'checkout']);
     Route::get('visit/monitor', [VisitController::class, 'monitor']);
@@ -156,6 +171,18 @@ Route::middleware(['auth:sanctum', 'logku'])->group(function () {
     // Custom register attributes (resolved from System Settings hierarchy)
     Route::get('register-attributes', [RegisterController::class, 'getRegisterAttributes']);
 });
+
+// HELPDESK: server to server, so neither the app version nor the upload limit per phone applies
+Route::prefix('helpdesk/v1')
+    ->withoutMiddleware([EnsureMinimumAppVersion::class, RateLimitUploads::class])
+    ->middleware(['throttle:helpdesk', AuthenticateHelpdesk::class])
+    ->group(function () {
+        Route::get('categories', [HelpdeskController::class, 'categories']);
+        Route::get('forms/{key}', [HelpdeskController::class, 'form']);
+        Route::get('tickets', [HelpdeskController::class, 'index']);
+        Route::post('tickets', [HelpdeskController::class, 'store']);
+        Route::get('tickets/{ref}', [HelpdeskController::class, 'show']);
+    });
 
 Route::post('notif', [SendNotif::class, 'sendMessage']);
 

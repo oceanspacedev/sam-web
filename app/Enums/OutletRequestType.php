@@ -13,6 +13,8 @@ enum OutletRequestType: string
     case ReopenDetail = 'REOPEN_DETAIL';
     case ReopenOutlet = 'REOPEN_OUTLET';
     case UpdateProfile = 'UPDATE_PROFILE';
+    case ManualVisit = 'MANUAL_VISIT';
+    case ResetDetail = 'RESET_DETAIL';
 
     public const DETAIL_FIELDS = ['name', 'alamat_outlet', 'distric', 'latlong', 'region_id', 'cluster_id'];
 
@@ -36,12 +38,20 @@ enum OutletRequestType: string
             self::ReopenDetail => 'Buka Kembali Titik',
             self::ReopenOutlet => 'Buka Kembali Outlet',
             self::UpdateProfile => 'Ubah Profil/Pemilik',
+            self::ManualVisit => 'Visit Manual',
+            self::ResetDetail => 'Reset Outlet',
         };
     }
 
     public function targetsDetail(): bool
     {
-        return in_array($this, [self::MoveDetail, self::UpdateDetail, self::CloseDetail, self::ReopenDetail], true);
+        return in_array($this, [self::MoveDetail, self::UpdateDetail, self::CloseDetail, self::ReopenDetail, self::ManualVisit, self::ResetDetail], true);
+    }
+
+    /** Reported from the help menu, not offered as a change of the outlet. */
+    public function isHelpReport(): bool
+    {
+        return in_array($this, [self::ManualVisit, self::ResetDetail], true);
     }
 
     public function targetsWholeOutlet(): bool
@@ -69,10 +79,10 @@ enum OutletRequestType: string
         return [self::AddDetail, self::MoveDetail, self::UpdateDetail, self::ReopenDetail, self::ReopenOutlet, self::UpdateProfile];
     }
 
-    /** @return list<self> */
+    /** @return list<self> what the screen of an outlet offers */
     public static function outletTypes(): array
     {
-        return array_values(array_filter(self::cases(), fn (self $type): bool => $type !== self::Noo));
+        return array_values(array_filter(self::cases(), fn (self $type): bool => $type !== self::Noo && ! $type->isHelpReport()));
     }
 
     /** @return array<string, string> */

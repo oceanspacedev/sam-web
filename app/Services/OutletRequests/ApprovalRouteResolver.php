@@ -18,13 +18,15 @@ class ApprovalRouteResolver
 
     private const APPROVE_PERMISSION = 'Approve:Register';
 
+    public const RESET_PERMISSION = 'Reset:Outlet';
+
     public const NOO_PERMISSIONS = [self::CONFIRM_PERMISSION, self::APPROVE_PERMISSION];
 
     public function __construct(private SalesHierarchy $hierarchy) {}
 
     /**
-     * A configured rule first. Without one AR decides a NOO, and the
-     * requester's superior everything else. Who that is, or AR for a requester
+     * A configured rule first. Without one AR decides a NOO, whoever may reset
+     * outlets a reset, and the requester's superior everything else. Who that is, or AR for a requester
      * without one, is looked up when it matters: a superior can be set later.
      *
      * @return list<array{role_id: int|null, role_name: string, permission: string|null, by_superior?: bool, by_requester?: bool}>
@@ -39,6 +41,10 @@ class ApprovalRouteResolver
 
         if ($type === OutletRequestType::Noo) {
             return $this->nooSteps();
+        }
+
+        if ($type === OutletRequestType::ResetDetail) {
+            return [['role_id' => null, 'role_name' => 'Admin', 'permission' => self::RESET_PERMISSION]];
         }
 
         return [['role_id' => null, 'role_name' => self::SUPERIOR_LABEL, 'permission' => null, 'by_superior' => true]];

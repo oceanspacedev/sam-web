@@ -70,6 +70,15 @@ class OutletRequest extends Model
         return $this->belongsTo(OutletDetail::class, 'outlet_detail_id');
     }
 
+    /** A Visit Manual whose store got another address or GPS point after it was reported. */
+    public function hasMovedSinceReported(): bool
+    {
+        return $this->type === OutletRequestType::ManualVisit
+            && $this->detail !== null
+            && collect(['alamat_outlet', 'latlong'])->contains(fn (string $field): bool => filled($this->before['detail'][$field] ?? null)
+                && $this->before['detail'][$field] !== $this->detail->{$field});
+    }
+
     /** The point this request opened for visits when it was submitted. */
     public function openedPoint(): HasOne
     {

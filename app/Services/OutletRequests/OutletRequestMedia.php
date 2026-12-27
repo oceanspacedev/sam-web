@@ -40,7 +40,7 @@ class OutletRequestMedia
      * @param  list<UploadedFile>  $evidence
      * @return array{media: array<string, string>, evidence: list<string>}
      */
-    public function stageFiles(array $files, array $evidence = []): array
+    public function stageFiles(array $files, array $evidence = [], string $directory = self::DIRECTORY): array
     {
         $stored = [];
 
@@ -49,9 +49,9 @@ class OutletRequestMedia
 
             foreach ($files as $field => $file) {
                 $media[$field] = $stored[] = $field === 'video'
-                    ? $this->files->uploadVideoOptimized($file, 'outlet-video', ['directory' => self::DIRECTORY])
+                    ? $this->files->uploadVideoOptimized($file, 'outlet-video', ['directory' => $directory])
                     : $this->files->uploadImageOptimized($file, 'outlet-photo', [
-                        'directory' => self::DIRECTORY,
+                        'directory' => $directory,
                         'allowed_mimes' => ['jpg', 'jpeg', 'png'],
                     ]);
             }
@@ -60,7 +60,7 @@ class OutletRequestMedia
 
             foreach ($evidence as $file) {
                 $paths[] = $stored[] = $this->files->uploadImageOptimized($file, 'document', [
-                    'directory' => self::DIRECTORY,
+                    'directory' => $directory,
                     'allowed_mimes' => ['jpg', 'jpeg', 'png', 'pdf'],
                 ]);
             }

@@ -1,5 +1,21 @@
 <?php
 
+use App\Filament\Resources\BadanUsahas\BadanUsahaResource;
+use App\Filament\Resources\Clusters\ClusterResource;
+use App\Filament\Resources\Divisions\DivisionResource;
+use App\Filament\Resources\OutletRequests\OutletRequestResource;
+use App\Filament\Resources\Outlets\OutletResource;
+use App\Filament\Resources\PlanVisits\PlanVisitResource;
+use App\Filament\Resources\Regions\RegionResource;
+use App\Filament\Resources\Registers\RegisterResource;
+use App\Filament\Resources\SupportTickets\SupportTicketResource;
+use App\Filament\Resources\Users\UserResource;
+use App\Filament\Resources\Visits\VisitResource;
+use BezhanSalleh\FilamentShield\Resources\Roles\RoleResource;
+use Filament\Pages\Dashboard;
+use Filament\Widgets\AccountWidget;
+use Filament\Widgets\FilamentInfoWidget;
+
 return [
 
     /*
@@ -165,50 +181,53 @@ return [
     'resources' => [
         'subject' => 'model',
         'manage' => [
-            \BezhanSalleh\FilamentShield\Resources\Roles\RoleResource::class => [
+            RoleResource::class => [
                 'viewAny', 'view', 'create', 'update', 'delete', 'deleteAny',
                 'restore', 'forceDelete', 'forceDeleteAny', 'restoreAny',
             ],
-            \App\Filament\Resources\BadanUsahas\BadanUsahaResource::class => [
+            BadanUsahaResource::class => [
                 'viewAny', 'view', 'create', 'update', 'delete', 'deleteAny',
                 'restore', 'forceDelete', 'forceDeleteAny', 'restoreAny',
             ],
-            \App\Filament\Resources\Divisions\DivisionResource::class => [
+            DivisionResource::class => [
                 'viewAny', 'view', 'create', 'update', 'delete', 'deleteAny',
                 'restore', 'forceDelete', 'forceDeleteAny', 'restoreAny',
             ],
-            \App\Filament\Resources\Regions\RegionResource::class => [
+            RegionResource::class => [
                 'viewAny', 'view', 'create', 'update', 'delete', 'deleteAny',
                 'restore', 'forceDelete', 'forceDeleteAny', 'restoreAny',
             ],
-            \App\Filament\Resources\Clusters\ClusterResource::class => [
+            ClusterResource::class => [
                 'viewAny', 'view', 'create', 'update', 'delete', 'deleteAny',
                 'restore', 'forceDelete', 'forceDeleteAny', 'restoreAny',
             ],
-            \App\Filament\Resources\Registers\RegisterResource::class => [
+            RegisterResource::class => [
                 'viewAny', 'view', 'create', 'update', 'delete', 'deleteAny',
                 'restore', 'forceDelete', 'forceDeleteAny', 'restoreAny',
                 'approve', 'confirm', 'reject', 'export', 'upgrade',
             ],
-            \App\Filament\Resources\Outlets\OutletResource::class => [
+            OutletResource::class => [
                 'viewAny', 'view', 'create', 'update', 'delete', 'deleteAny',
                 'restore', 'forceDelete', 'forceDeleteAny', 'restoreAny',
                 'export', 'reset', 'resetLocation',
             ],
-            \App\Filament\Resources\OutletRequests\OutletRequestResource::class => [
+            OutletRequestResource::class => [
                 'viewAny', 'create', 'approve', 'approveAssigned',
             ],
-            \App\Filament\Resources\PlanVisits\PlanVisitResource::class => [
+            SupportTicketResource::class => [
+                'viewAny', 'reply',
+            ],
+            PlanVisitResource::class => [
                 'viewAny', 'view', 'create', 'update', 'delete', 'deleteAny',
                 'restore', 'forceDelete', 'forceDeleteAny', 'restoreAny',
                 'export',
             ],
-            \App\Filament\Resources\Users\UserResource::class => [
+            UserResource::class => [
                 'viewAny', 'view', 'create', 'update', 'delete', 'deleteAny',
                 'restore', 'forceDelete', 'forceDeleteAny', 'restoreAny',
                 'export',
             ],
-            \App\Filament\Resources\Visits\VisitResource::class => [
+            VisitResource::class => [
                 'viewAny', 'view', 'create', 'update', 'delete', 'deleteAny',
                 'restore', 'forceDelete', 'forceDeleteAny', 'restoreAny',
                 'export',
@@ -234,7 +253,7 @@ return [
         'subject' => 'class',
         'prefix' => 'view',
         'exclude' => [
-            \Filament\Pages\Dashboard::class,
+            Dashboard::class,
         ],
     ],
 
@@ -253,8 +272,8 @@ return [
         'subject' => 'class',
         'prefix' => 'view',
         'exclude' => [
-            \Filament\Widgets\AccountWidget::class,
-            \Filament\Widgets\FilamentInfoWidget::class,
+            AccountWidget::class,
+            FilamentInfoWidget::class,
         ],
     ],
 

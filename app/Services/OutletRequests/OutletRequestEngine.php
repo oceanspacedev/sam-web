@@ -21,6 +21,7 @@ use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 
 class OutletRequestEngine
 {
@@ -41,6 +42,8 @@ class OutletRequestEngine
         private PlanFollowUp $plans,
         private OutletRequestNotifier $notifier,
         private SalesHierarchy $hierarchy,
+        private ManualVisits $manualVisits,
+        private OutletMaintenance $maintenance,
     ) {}
 
     /**
@@ -82,11 +85,16 @@ class OutletRequestEngine
         try {
             return DB::transaction(function () use ($actor, $input, $type, $outlet, $detail, $proposal, $evidence, $draft, $source, $observation): OutletRequest {
                 if (! $draft) {
+                    $this->lockForWriting($outlet->id, $type, $actor->id);
                     [$outlet, $detail] = $this->lockedTarget($outlet->id, $detail?->id);
                 }
 
                 $this->assertSubmittable($actor, $type, $outlet, $detail, $proposal, $draft);
                 $this->claimLinks($source, $observation);
+
+                if (! $draft && $type->isHelpReport()) {
+                    $this->assertReportable($actor, $type, $outlet, $detail, $proposal, $input['reason'] ?? null, $evidence);
+                }
 
                 if (! $draft) {
                     $proposal = $this->withoutRepeats($type, $outlet, $detail, $proposal);
@@ -304,6 +312,11 @@ class OutletRequestEngine
             } else {
                 [$outlet, $detail] = $this->lockedTarget($request->outlet_id, $request->outlet_detail_id);
                 $this->assertSubmittable($actor, $request->type, $outlet, $detail, $proposal, $draft);
+
+                if (! $draft && $request->type->isHelpReport()) {
+                    $this->assertReportable($actor, $request->type, $outlet, $detail, $proposal, $input['reason'] ?? $request->reason, $evidence ?: ($request->evidence ?? []), $request);
+                }
+
                 $proposal = $draft ? $proposal : $this->withoutRepeats($request->type, $outlet, $detail, $proposal, $request);
             }
 
@@ -320,7 +333,8 @@ class OutletRequestEngine
                 return $request->refresh();
             }
 
-            if ($request->type !== Type::Noo) {
+            // A visit stays at the place it was first reported for.
+            if (! in_array($request->type, [Type::Noo, Type::ManualVisit], true)) {
                 $request->fill($this->targetState($request->type, $outlet, $detail, $proposal));
             }
 
@@ -844,6 +858,20 @@ class OutletRequestEngine
         }
     }
 
+    /** What the decider of a report needs to judge it, and the limits the approval would run into. */
+    private function assertReportable(User $actor, Type $type, Outlet $outlet, OutletDetail $detail, array $proposal, ?string $reason, array $evidence, ?OutletRequest $self = null): void
+    {
+        if (blank($reason)) {
+            throw ValidationException::withMessages(['reason' => 'Alasan wajib diisi.']);
+        }
+
+        if ($type === Type::ManualVisit) {
+            $this->manualVisits->assertPossible($actor, $outlet, $detail, $proposal, $evidence, $self?->created_at ?? now(), $self);
+        } else {
+            $this->maintenance->enforceResetLimits($outlet, 'Reset outlet');
+        }
+    }
+
     /** @return array{0: Outlet, 1: OutletDetail|null} */
     private function matchedTarget(OutletRequest $request, User $actor, array $decision, bool $detailRequired): array
     {
@@ -932,7 +960,8 @@ class OutletRequestEngine
 
         return [
             'before' => $before,
-            'target_versions' => [
+            // A visit that was made stays true, whatever changes at the outlet meanwhile.
+            'target_versions' => $type === Type::ManualVisit ? [] : [
                 'outlet' => $outlet?->version,
                 'details' => $details->mapWithKeys(fn (OutletDetail $point) => [(string) $point->id => $point->version])->all(),
             ],
@@ -1035,13 +1064,23 @@ class OutletRequestEngine
     }
 
     /**
-     * Locks the outlet (for a NOO, the master it is matched with) before the
-     * request, the order a new request and a check-in take them in. No plain
-     * read comes first: it would hide what others commit during the wait.
+     * The outlet, then the sales whose visit is written: the order a check-in
+     * takes them in, and a check-out waits for the sales too. No plain read
+     * comes first: it would hide what others commit during the wait.
      */
+    private function lockForWriting(mixed $outletId, Type $type, ?int $requesterId): void
+    {
+        Outlet::withTrashed()->whereKey($outletId)->lockForUpdate()->value('id');
+
+        if ($type === Type::ManualVisit) {
+            User::withTrashed()->whereKey($requesterId)->lockForUpdate()->value('id');
+        }
+    }
+
+    /** Locks a request, after what it writes to (for a NOO, the master it is matched with). */
     private function locked(OutletRequest $request, mixed $matchedOutletId = null): OutletRequest
     {
-        Outlet::withTrashed()->whereKey($request->outlet_id ?? $matchedOutletId)->lockForUpdate()->value('id');
+        $this->lockForWriting($request->outlet_id ?? $matchedOutletId, $request->type, $request->requested_by_id);
         $locked = OutletRequest::query()->with('allSteps')->whereKey($request->id)->lockForUpdate()->firstOrFail();
         // Another superior may have been set since this request first looked, or during the wait.
         $this->hierarchy->forget();

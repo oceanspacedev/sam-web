@@ -41,6 +41,12 @@ class VisitObserver
         }
     }
 
+    /** A visit that was deleted and reported again already has its replacement: a store counts once a day. */
+    public function restoring(Visit $visit): bool
+    {
+        return ! $visit->hasTwin();
+    }
+
     public function restored(Visit $visit): void
     {
         $this->matchPlan($visit);

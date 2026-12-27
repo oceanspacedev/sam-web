@@ -18,6 +18,7 @@ function lifecycleMigration(): object
 /** Later migrations build on this one, so they are undone first, as a rollback does. */
 function undoLaterMigrations(): void
 {
+    (require database_path('migrations/2026_12_27_000000_add_manual_request_id_to_visits_table.php'))->down();
     (require database_path('migrations/2026_12_22_000100_let_field_work_start_before_approval.php'))->down();
 }
 

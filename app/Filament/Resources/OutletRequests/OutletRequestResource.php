@@ -9,10 +9,12 @@ use App\Filament\Resources\OutletRequests\Pages\ListOutletRequests;
 use App\Filament\Resources\OutletRequests\Pages\ViewOutletRequest;
 use App\Filament\Resources\Outlets\OutletResource;
 use App\Filament\Resources\Registers\RegisterResource;
+use App\Filament\Resources\Visits\VisitResource;
 use App\Models\ApprovalRequestStep;
 use App\Models\OutletRequest;
 use App\Models\OutletRequestEvent;
 use App\Models\User;
+use App\Models\Visit;
 use App\Services\OutletRequests\ApprovalRouteResolver;
 use App\Services\OutletRequests\OutletRequestAuthority;
 use App\Support\StorageDisk;
@@ -31,7 +33,6 @@ use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\HtmlString;
 
 class OutletRequestResource extends Resource
 {
@@ -119,6 +120,9 @@ class OutletRequestResource extends Resource
                             ? OutletResource::getUrl('view', ['record' => $record->outlet_id])
                             : null),
                     TextEntry::make('detail.name')->label('Titik')
+                        ->helperText(fn (OutletRequest $record): ?string => $record->hasMovedSinceReported()
+                            ? 'Alamat atau GPS titik ini berubah sesudah dilaporkan. Visit dicatat di tempat lama: '.($record->before['detail']['alamat_outlet'] ?? '-')
+                            : null)
                         ->visible(fn (OutletRequest $record): bool => self::seesTarget($record) && $record->outlet_detail_id !== null),
                     TextEntry::make('register.nama_outlet')->label('Register asal')
                         ->url(fn (OutletRequest $record): ?string => $record->register_id ? RegisterResource::getUrl('view', ['record' => $record->register_id]) : null)
@@ -138,15 +142,29 @@ class OutletRequestResource extends Resource
                     TextEntry::make('visits_count')->label('Kunjungan sebelum ada keputusan')
                         ->state(fn (OutletRequest $record): int => $record->visits()->count())
                         ->visible(fn (OutletRequest $record): bool => $record->visits()->exists()),
+                    TextEntry::make('result.visit_id')->label('Visit yang tercatat')
+                        ->formatStateUsing(fn (int $state): string => Visit::query()->whereKey($state)->exists() ? 'Buka visit #'.$state : 'Visit #'.$state.' sudah dihapus')
+                        ->url(fn (int $state): ?string => VisitResource::canViewAny() && Visit::query()->whereKey($state)->exists() ? VisitResource::getUrl('view', ['record' => $state]) : null)
+                        ->visible(fn (OutletRequest $record): bool => isset($record->result['visit_id'])),
                     TextEntry::make('reason')->label('Alasan pengaju')->placeholder('—')->columnSpanFull(),
                 ]),
-            Section::make('Data lama dan usulan')
+            Section::make(fn (OutletRequest $record): string => match ($record->type) {
+                OutletRequestType::ManualVisit => 'Kunjungan yang dilaporkan',
+                OutletRequestType::ResetDetail => 'Data yang dikosongkan',
+                default => 'Data lama dan usulan',
+            })
+                ->description(fn (OutletRequest $record): ?string => match ($record->type) {
+                    OutletRequestType::ManualVisit => 'Setelah disetujui, kunjungan ini tercatat sebagai visit sales dengan tanda manual.',
+                    OutletRequestType::ResetDetail => 'Alamat, lokasi, foto, dan video dikosongkan supaya sales bisa mengisi ulang. Nilai lama tersimpan di arsip outlet.',
+                    default => null,
+                })
                 ->schema([
                     TextEntry::make('out_of_scope')
                         ->hiddenLabel()
                         ->state('Data pelanggan yang dicocokkan berada di luar akses Anda.')
                         ->visible(fn (OutletRequest $record): bool => ! self::seesTarget($record)),
                     RepeatableEntry::make('comparison')
+                        ->label('Perbandingan')
                         ->hiddenLabel()
                         ->state(fn (OutletRequest $record): array => OutletRequestComparison::rows($record))
                         ->visible(fn (OutletRequest $record): bool => self::seesTarget($record))
@@ -156,9 +174,9 @@ class OutletRequestResource extends Resource
                             TableColumn::make('Usulan'),
                         ])
                         ->schema([
-                            TextEntry::make('field'),
-                            TextEntry::make('before'),
-                            TextEntry::make('after')->color(fn (Get $get): ?string => $get('changed') ? 'warning' : null),
+                            TextEntry::make('field')->label('Bidang'),
+                            TextEntry::make('before')->label('Sebelum'),
+                            TextEntry::make('after')->label('Usulan')->color(fn (Get $get): ?string => $get('changed') ? 'warning' : null),
                         ]),
                 ]),
             Section::make('Foto, video, dan bukti')
@@ -170,23 +188,21 @@ class OutletRequestResource extends Resource
                             StorageImageEntry::make('media_before_'.$file['field'])->label($file['label'].' (sebelum)')->state($file['before'])->placeholder('—'),
                             StorageImageEntry::make('media_after_'.$file['field'])->label($file['label'].' (usulan)')->state($file['after']),
                         ])->all()),
-                    TextEntry::make('evidence')
-                        ->label('Bukti')
-                        ->state(fn (OutletRequest $record): ?HtmlString => filled($record->evidence)
-                            ? new HtmlString(collect($record->evidence)->map(fn (string $path, int $index): string => '<a class="text-primary-600 underline" target="_blank" href="'.e(StorageDisk::url($path)).'">Bukti '.($index + 1).'</a>')->implode(' · '))
-                            : null)
-                        ->placeholder('—'),
+                    Grid::make(4)->schema(collect($record->evidence)->map(fn (string $path, int $index): TextEntry|StorageImageEntry => str_ends_with(strtolower($path), '.pdf')
+                        ? TextEntry::make('evidence_'.$index)->label('Bukti '.($index + 1))->state('Buka PDF')->url(StorageDisk::url($path), true)
+                        : StorageImageEntry::make('evidence_'.$index)->label('Bukti '.($index + 1))->state($path))->all()),
                 ]),
             Section::make('Tahap persetujuan')
                 ->schema([
                     RepeatableEntry::make('steps')
+                        ->label('Tahap persetujuan')
                         ->hiddenLabel()
                         ->state(fn (OutletRequest $record): array => $record->currentSteps()->map(fn (ApprovalRequestStep $step): array => [
                             'position' => $step->position,
                             'role' => $step->roleLabel(),
                             'status' => $step->status->label(),
                             'actor' => $step->actor_name,
-                            'decided_at' => $step->decided_at?->format('d M Y H:i'),
+                            'decided_at' => $step->decided_at?->translatedFormat('d M Y H:i'),
                             'reason' => $step->reason,
                         ])->all())
                         ->table([
@@ -198,22 +214,23 @@ class OutletRequestResource extends Resource
                             TableColumn::make('Catatan'),
                         ])
                         ->schema([
-                            TextEntry::make('position'),
-                            TextEntry::make('role'),
-                            TextEntry::make('status'),
-                            TextEntry::make('actor')->placeholder('—'),
-                            TextEntry::make('decided_at')->placeholder('—'),
-                            TextEntry::make('reason')->placeholder('—'),
+                            TextEntry::make('position')->label('Tahap'),
+                            TextEntry::make('role')->label('Pemeriksa'),
+                            TextEntry::make('status')->label('Status'),
+                            TextEntry::make('actor')->label('Oleh')->placeholder('—'),
+                            TextEntry::make('decided_at')->label('Waktu')->placeholder('—'),
+                            TextEntry::make('reason')->label('Catatan')->placeholder('—'),
                         ]),
                 ]),
             Section::make('Riwayat')
                 ->collapsible()
                 ->schema([
                     RepeatableEntry::make('history')
+                        ->label('Riwayat')
                         ->hiddenLabel()
                         ->state(fn (OutletRequest $record): array => $record->events->map(fn (OutletRequestEvent $event): array => [
-                            'at' => $event->created_at?->format('d M Y H:i'),
-                            'event' => $event->event,
+                            'at' => $event->created_at?->translatedFormat('d M Y H:i'),
+                            'event' => $event->label(),
                             'status' => trim(($event->from_status ? OutletRequestStatus::tryFrom($event->from_status)?->label().' → ' : '').(OutletRequestStatus::tryFrom((string) $event->to_status)?->label() ?? '')),
                             'actor' => $event->actor_name,
                             'reason' => $event->reason,
@@ -226,11 +243,11 @@ class OutletRequestResource extends Resource
                             TableColumn::make('Alasan'),
                         ])
                         ->schema([
-                            TextEntry::make('at'),
-                            TextEntry::make('event'),
-                            TextEntry::make('status')->placeholder('—'),
-                            TextEntry::make('actor')->placeholder('—'),
-                            TextEntry::make('reason')->placeholder('—'),
+                            TextEntry::make('at')->label('Waktu'),
+                            TextEntry::make('event')->label('Peristiwa'),
+                            TextEntry::make('status')->label('Status')->placeholder('—'),
+                            TextEntry::make('actor')->label('Oleh')->placeholder('—'),
+                            TextEntry::make('reason')->label('Alasan')->placeholder('—'),
                         ]),
                 ]),
         ]);
@@ -259,7 +276,8 @@ class OutletRequestResource extends Resource
                 ->orWhereHas('allSteps', fn (Builder $step) => $step->where(fn (Builder $mine) => $mine
                     ->where(fn (Builder $assigned) => $assigned->assignedTo($user))
                     ->orWhere('actor_id', $user->id))))
-            ->when($decidesNoo, fn (Builder $noo) => $noo->orWhere('outlet_requests.type', OutletRequestType::Noo->value)));
+            ->when($decidesNoo, fn (Builder $noo) => $noo->orWhere('outlet_requests.type', OutletRequestType::Noo->value))
+            ->when($user->can(ApprovalRouteResolver::RESET_PERMISSION), fn (Builder $reset) => $reset->orWhere('outlet_requests.type', OutletRequestType::ResetDetail->value)));
     }
 
     public static function getNavigationBadge(): ?string

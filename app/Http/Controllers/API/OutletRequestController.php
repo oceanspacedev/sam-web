@@ -144,9 +144,11 @@ class OutletRequestController extends Controller
     private function outcome(OutletRequest $outletRequest, string $otherwise): string
     {
         return match (true) {
-            $outletRequest->status === OutletRequestStatus::Approved => 'Data outlet tersimpan.',
+            $outletRequest->status === OutletRequestStatus::Approved => $outletRequest->type === OutletRequestType::ManualVisit ? 'Visit tercatat.' : 'Data outlet tersimpan.',
             $outletRequest->status !== OutletRequestStatus::Pending => $otherwise,
             $outletRequest->type === OutletRequestType::AddDetail => 'Gerai baru sudah bisa dikunjungi. Persetujuan menyusul.',
+            $outletRequest->type === OutletRequestType::ManualVisit => 'Laporan terkirim. Visit tercatat setelah disetujui.',
+            $outletRequest->type === OutletRequestType::ResetDetail => 'Laporan terkirim. Outlet direset setelah disetujui.',
             $outletRequest->type === OutletRequestType::MoveDetail => 'Gerai sudah bisa dikunjungi di alamat baru. Persetujuan menyusul.',
             default => $otherwise,
         };

@@ -16,10 +16,11 @@ class NotificationResource extends JsonResource
         return [
             'id' => $this->id,
             'notice' => $this->data['notice'] ?? null,
-            'label' => OutletRequestNotice::tryFrom($this->data['notice'] ?? '')?->label(),
+            'label' => OutletRequestNotice::tryFrom($this->data['notice'] ?? '')?->label() ?? $this->data['label'] ?? null,
             'title' => $this->data['title'] ?? null,
             'body' => $this->data['body'] ?? null,
             'outlet_request_id' => $this->data['outlet_request_id'] ?? null,
+            'support_ticket_id' => $this->data['support_ticket_id'] ?? null,
             'status' => match (isset($this->data['task'])) {
                 true => $this->read_at ? 'DONE' : 'TODO',
                 false => $this->read_at ? 'READ' : 'UNREAD',

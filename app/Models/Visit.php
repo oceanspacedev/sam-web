@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Enums\OutletRequestStatus;
 use App\Enums\OutletRequestType;
+use App\Observers\VisitObserver;
 use App\Services\OutletRequests\OutletRequestAuthority;
 use App\Traits\CleansUpMedia;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -13,12 +14,15 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\Relations\MorphTo;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Facades\DB;
 
 class Visit extends Model
 {
     use CleansUpMedia;
     use HasFactory;
-    use SoftDeletes;
+    use SoftDeletes {
+        restore as private restoreRow;
+    }
 
     protected $guarded = [
         'id',
@@ -39,6 +43,28 @@ class Visit extends Model
         ];
     }
 
+    /** In one transaction with the check in {@see VisitObserver::restoring()}. */
+    public function restore(): ?bool
+    {
+        return DB::transaction(fn (): ?bool => $this->restoreRow());
+    }
+
+    /**
+     * Another visit of the same sales to the same customer that day: it counts once a day. Inside a
+     * transaction the sales is locked first, and the read is of what is committed by then.
+     */
+    public function hasTwin(): bool
+    {
+        User::withTrashed()->whereKey($this->user_id)->lockForUpdate()->value('id');
+
+        return self::query()
+            ->sharedLock()
+            ->whereKeyNot($this->getKey())
+            ->where($this->only('user_id', 'visitable_type', 'visitable_id'))
+            ->whereDate('tanggal_visit', $this->tanggal_visit)
+            ->value('id') !== null;
+    }
+
     public function outletDetail(): BelongsTo
     {
         return $this->belongsTo(OutletDetail::class);
@@ -48,6 +74,12 @@ class Visit extends Model
     public function outletRequest(): BelongsTo
     {
         return $this->belongsTo(OutletRequest::class);
+    }
+
+    /** The approved report this visit, or its check-out, was recorded from by hand. */
+    public function manualRequest(): BelongsTo
+    {
+        return $this->belongsTo(OutletRequest::class, 'manual_request_id');
     }
 
     public function user(): BelongsTo
@@ -83,8 +115,14 @@ class Visit extends Model
         };
     }
 
-    /** What to tell a reader about a visit whose point or address was never, or not yet, approved. */
+    /** What to tell a reader about a visit that rests on a decision: how it was recorded, and its place. */
     public function approvalNote(): ?string
+    {
+        return collect([$this->manual_request_id ? 'Dicatat lewat Visit Manual' : null, $this->placeNote()])->filter()->implode('. ') ?: null;
+    }
+
+    /** The point or address was never, or not yet, approved. */
+    private function placeNote(): ?string
     {
         $request = $this->outletRequest;
         $outcome = match ($request?->status) {

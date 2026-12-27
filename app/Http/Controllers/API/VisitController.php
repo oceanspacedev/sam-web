@@ -25,7 +25,9 @@ use App\Services\SystemSettingResolver;
 use App\Services\VisitPoints;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\MorphTo;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
@@ -40,6 +42,9 @@ class VisitController extends Controller
     private const MAX_LEAD_VISITS_PER_WINDOW = 4;
 
     private const LEAD_VISIT_WINDOW_DAYS = 30;
+
+    /** A sales reaches a few hundred at most. */
+    private const MAX_KEPT_OUTLETS = 1000;
 
     public function __construct(
         protected FileUploadService $fileUpload,
@@ -114,6 +119,7 @@ class VisitController extends Controller
                 'outlet_detail_id',
                 'outlet_detail_snapshot',
                 'outlet_request_id',
+                'manual_request_id',
                 'tanggal_visit',
                 'tipe_visit',
                 'check_in_time',
@@ -240,6 +246,7 @@ class VisitController extends Controller
                 'outlet_detail_id',
                 'outlet_detail_snapshot',
                 'outlet_request_id',
+                'manual_request_id',
                 'tanggal_visit',
                 'tipe_visit',
                 'check_in_time',
@@ -529,15 +536,11 @@ class VisitController extends Controller
         try {
             $user = Auth::user();
 
-            // Get visit
-            $visit = Visit::where('id', $id)
+            $openVisit = fn (): Visit => Visit::where('id', $id)
                 ->where('user_id', $user->id)
                 ->whereNull('check_out_time')
-                ->first();
-
-            if (! $visit) {
-                throw new ResourceNotFoundException('Visit tidak ditemukan atau sudah check-out');
-            }
+                ->first() ?? throw new ResourceNotFoundException('Visit tidak ditemukan atau sudah check-out');
+            $openVisit();
 
             $ext = $request->file('picture_visit')->guessExtension() ?: $request->file('picture_visit')->extension();
             $imageName = date('Y-m-d').'-'.$user->username.'-OUT-'.Carbon::now()->getPreciseTimestamp(3).'.'.$ext;
@@ -556,20 +559,24 @@ class VisitController extends Controller
                 'filename' => $imageName,
             ];
 
-            // Calculate duration
-            $checkInTime = Carbon::parse($visit->check_in_time);
-            $checkOutTime = now();
-            $duration = $checkOutTime->diffInMinutes($checkInTime);
+            // Read again under the lock an approved Visit Manual takes too: only one of them closes the visit.
+            [$visit, $duration] = DB::transaction(function () use ($request, $user, $openVisit, $temporaryPath): array {
+                User::query()->whereKey($user->id)->lockForUpdate()->firstOrFail();
+                $visit = $openVisit();
+                $checkOutTime = now();
+                $duration = $checkOutTime->diffInMinutes(Carbon::parse($visit->check_in_time));
 
-            // Update visit
-            $visit->forceFill([
-                'latlong_out' => $request->latlong_out,
-                'check_out_time' => $checkOutTime,
-                'laporan_visit' => $request->laporan_visit,
-                'transaksi' => $request->transaksi,
-                'durasi_visit' => $duration,
-                'picture_visit_out' => $temporaryPath,
-            ])->save();
+                $visit->forceFill([
+                    'latlong_out' => $request->latlong_out,
+                    'check_out_time' => $checkOutTime,
+                    'laporan_visit' => $request->laporan_visit,
+                    'transaksi' => $request->transaksi,
+                    'durasi_visit' => $duration,
+                    'picture_visit_out' => $temporaryPath,
+                ])->save();
+
+                return [$visit, $duration];
+            });
 
             // Process media
             if ($mediaQueue !== []) {
@@ -728,6 +735,35 @@ class VisitController extends Controller
                 'message' => 'berhasil mendapatkan target visit',
             ],
             'data' => $targets,
+            'errors' => null,
+        ]);
+    }
+
+    /**
+     * The outlets a phone keeps, so that a visit can be reported while SAM
+     * cannot be reached and nothing can be searched.
+     */
+    public function manualOutlets(): JsonResponse
+    {
+        $user = Auth::user();
+        $open = fn (Builder|HasMany $points) => $points->visibleTo($user)->active();
+        $outlets = Outlet::query()
+            ->visibleTo($user)
+            ->where('operational_status', OperationalStatus::Active->value)
+            ->whereHas('details', $open)
+            ->with(['details' => fn (HasMany $points) => $open($points)->select('id', 'outlet_id', 'name', 'alamat_outlet')])
+            ->orderBy('nama_outlet')
+            ->limit(self::MAX_KEPT_OUTLETS)
+            ->get(['id', 'kode_outlet', 'nama_outlet']);
+
+        return response()->json([
+            'meta' => ['code' => 200, 'status' => 'success', 'message' => 'berhasil'],
+            'data' => $outlets->map(fn (Outlet $outlet): array => [
+                'id' => $outlet->id,
+                'kode_outlet' => $outlet->kode_outlet,
+                'nama_outlet' => $outlet->nama_outlet,
+                'details' => $outlet->details->map(fn (OutletDetail $point): array => $point->only(['id', 'name', 'alamat_outlet']))->values(),
+            ]),
             'errors' => null,
         ]);
     }

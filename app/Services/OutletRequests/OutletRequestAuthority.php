@@ -30,6 +30,8 @@ class OutletRequestAuthority
 
     public const REJECT_NOO = 'Reject:Register';
 
+    private const ENTER_VISIT = 'Create:Visit';
+
     public function __construct(private OutletRequestProposal $proposal, private SalesHierarchy $hierarchy) {}
 
     /** @param  list<array{0: ?int, 1: ?int, 2: ?int, 3: ?int}>  $scopes */
@@ -189,7 +191,24 @@ class OutletRequestAuthority
             return null;
         }
 
-        return $this->fitsStep($user, $step, $action) && $this->reaches($user, $request) ? $step : null;
+        return ($this->fitsStep($user, $step, $action) || $this->entersVisits($user, $request)) && $this->reaches($user, $request) ? $step : null;
+    }
+
+    /**
+     * Whoever may enter a visit in SAM Web may also settle one a sales reported,
+     * without waiting for their turn: after an outage there are many at once.
+     */
+    private function entersVisits(User $user, OutletRequest $request): bool
+    {
+        return $request->type === OutletRequestType::ManualVisit && $user->can(self::ENTER_VISIT);
+    }
+
+    /** Unlike {@see decidableStep()}, not for somebody who may but is not expected to. */
+    private function isExpected(User $user, OutletRequest $request, ApprovalRequestStep $step): bool
+    {
+        return (int) $request->requested_by_id !== (int) $user->id
+            && $this->fitsStep($user, $step)
+            && $this->reaches($user, $request);
     }
 
     /** A superior answers for the team, also where the team works outside the superior's own area. */
@@ -307,7 +326,7 @@ class OutletRequestAuthority
 
         return $step !== null
             && (($step->by_superior && $step->superiorIds() !== [])
-                || $this->candidates($step)->contains(fn (User $user): bool => $this->decidableStep($user, $request) !== null));
+                || $this->candidates($step)->contains(fn (User $user): bool => $this->isExpected($user, $request, $step)));
     }
 
     /**
@@ -328,7 +347,7 @@ class OutletRequestAuthority
         }
 
         $superiors = $step->by_superior ? $step->superiorIds() : [];
-        $deciders = $this->candidates($step)->filter(fn (User $user): bool => $this->decidableStep($user, $request) !== null);
+        $deciders = $this->candidates($step)->filter(fn (User $user): bool => $this->isExpected($user, $request, $step));
         $theirs = $deciders->reject(fn (User $user): bool => $user->role?->name === config('filament-shield.super_admin.name')
             && ! in_array((int) $user->id, $superiors, true));
 

@@ -7,6 +7,7 @@ use App\Http\Resources\NotificationResource;
 use App\Http\Resources\UserResource;
 use App\Models\User;
 use App\Notifications\OutletRequestNotification;
+use App\Notifications\SupportTicketNotification;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Database\Eloquent\Relations\MorphMany;
 use Illuminate\Http\JsonResponse;
@@ -107,7 +108,7 @@ class NotificationController extends Controller
 
     private function notifications(User $user): MorphMany
     {
-        return $user->notifications()->where('type', OutletRequestNotification::TYPE)->orderBy('id');
+        return $user->notifications()->whereIn('type', [OutletRequestNotification::TYPE, SupportTicketNotification::TYPE])->orderBy('id');
     }
 
     private function openTasks(User $user): MorphMany

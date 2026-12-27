@@ -323,13 +323,13 @@ Output `200`: `meta.message = "Akun berhasil dihapus"`, `data = null`.
 
 ## Notifications
 
-About outlet requests, newest first.
+About outlet requests and answers to support tickets, newest first.
 
 ### `GET /api/notifications`
 
 Query: `cursor`, `per_page` (max 50, default 20), `filter=task` for open tasks only. `meta.pagination` has `per_page` and `next_cursor`: send it as `cursor` for the next page, `null` means that was the last one.
 
-Each item: `id` (UUID), `notice` (`DECIDE`, `OVERDUE`, `REVISE`, `APPROVED`, `REJECTED`, `REDIRECTED`, `DUPLICATE`; `OVERDUE` comes without push or WhatsApp), `label` (the notice in words, e.g. `Perlu persetujuan`), `title` (the outlet), `body` (what is asked and by whom, or the reason), `outlet_request_id`, `status`, `created_at`.
+Each item: `id` (UUID), `notice` (`DECIDE`, `OVERDUE`, `REVISE`, `APPROVED`, `REJECTED`, `REDIRECTED`, `DUPLICATE`; `OVERDUE` comes without push or WhatsApp), `label` (the notice in words, e.g. `Perlu persetujuan`), `title` (the outlet), `body` (what is asked and by whom, or the reason), `outlet_request_id` or `support_ticket_id`, `status`, `created_at`. An answer to a support ticket has no `notice`.
 
 | `status` | Meaning |
 | --- | --- |
@@ -344,6 +344,45 @@ Each item: `id` (UUID), `notice` (`DECIDE`, `OVERDUE`, `REVISE`, `APPROVED`, `RE
 ### `POST /api/notifications/{id}/read` and `POST /api/notifications/read-all`
 
 Mark `UNREAD` as `READ` and return the summary. A `TODO` stays as it is until the request moves on.
+
+## Bantuan
+
+Visit Manual (`MANUAL_VISIT`) and Reset Outlet (`RESET_DETAIL`) are outlet requests:
+
+| type | payload | other |
+|---|---|---|
+| `MANUAL_VISIT` | `visit_date` (Y-m-d, at most 7 days back), `check_in_time`, `check_out_time` (H:i, as read off the phone), `utc_offset` (minutes the phone is ahead of UTC, e.g. `480` for WITA; without it the times are WIB), `laporan_visit`, `transaksi` (`YES`/`NO`) | `reason` and at least one photo in `evidence[]` |
+| `RESET_DETAIL` | `with_owner` (bool, also clears the owner data) | `reason` |
+
+A manual visit is decided by the superior of its sales, or at once by whoever holds `Create:Visit`. Sending the same `client_request_id` again returns the same request, so the app may keep a report on the phone and send it when SAM is reachable.
+
+A visit the sales already checked in to that day is completed with the reported check-out, so the report must name the same point (`422` with the point's name otherwise). A day that already has a finished visit to the outlet is refused, both when the report is sent and when it is approved.
+
+### `GET /api/visit/manual-outlets`
+
+The open outlets of the user with their open points, at most 1000: `id`, `kode_outlet`, `nama_outlet`, `details[]` (`id`, `name`, `alamat_outlet`). The app keeps the list on the phone, so a manual visit can be reported while SAM cannot be reached.
+
+Helpdesk reads the same reports, see [helpdesk-integration.md](helpdesk-integration.md).
+
+### `GET /api/help-reports`
+
+All reports of the user, newest first (`page`, `per_page` up to 50). Row: `ref`, `outlet_request_id` or `support_ticket_id`, `type_label`, `title`, `status` (`open`, `in_progress`, `done`, `cancelled`), `status_label`, `needs_reporter`, `created_at`, `updated_at`.
+
+### `POST /api/support-tickets`
+
+`category` (`APP_PROBLEM`, `QUESTION`), `client_request_id` (uuid, sending it again returns the same ticket), `body`, optional `attachments[]` (jpg, png, pdf, at most 5 of 10 MB) and `device[app|os|model]`.
+
+### `GET /api/support-tickets/{id}`
+
+The ticket with its `messages`: `from_staff`, `author_name`, `body`, `attachments`, `created_at`. Only for its reporter.
+
+### `POST /api/support-tickets/{id}/messages`
+
+`client_request_id`, and `body` or `attachments[]`. Opens an answered or closed ticket again.
+
+### `POST /api/support-tickets/{id}/close`
+
+The reporter marks the problem as solved.
 
 ## User Management
 

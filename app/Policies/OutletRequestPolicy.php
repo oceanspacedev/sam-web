@@ -22,6 +22,7 @@ class OutletRequestPolicy
         OutletRequestAuthority::REJECT_NOO,
         ApprovalRouteResolver::CONFIRM_PERMISSION,
         'Approve:Register',
+        ApprovalRouteResolver::RESET_PERMISSION,
     ];
 
     /** Whoever leads a team decides its requests, whatever their role may do. */

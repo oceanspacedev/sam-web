@@ -7,7 +7,9 @@ use App\Enums\OutletRequestType;
 use App\Models\Cluster;
 use App\Models\OutletRequest;
 use App\Models\Region;
+use App\Services\OutletRequests\ManualVisits;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
 
 class OutletRequestComparison
@@ -29,6 +31,12 @@ class OutletRequestComparison
         'closure_type' => 'Jenis penutupan',
         'reopen_on' => 'Rencana buka',
         'detail_ids' => 'Titik yang dibuka',
+        'visit_date' => 'Tanggal kunjungan',
+        'check_in_time' => 'Jam datang',
+        'check_out_time' => 'Jam pulang',
+        'transaksi' => 'Transaksi',
+        'laporan_visit' => 'Laporan',
+        'with_owner' => 'Data pemilik',
     ];
 
     private const MEDIA_LABELS = [
@@ -45,7 +53,7 @@ class OutletRequestComparison
     {
         $current = self::current($request);
 
-        $changes = Arr::except($request->payload ?? [], [...OutletRequestType::FILE_FIELDS, 'evidence']);
+        $changes = Arr::except($request->payload ?? [], [...OutletRequestType::FILE_FIELDS, 'evidence', 'utc_offset']);
         if (in_array($request->type, [OutletRequestType::ReopenDetail, OutletRequestType::ReopenOutlet], true)) {
             $changes['operational_status'] = OperationalStatus::Active->value;
             if ($request->type === OutletRequestType::ReopenOutlet) {
@@ -53,9 +61,14 @@ class OutletRequestComparison
             }
         }
 
-        return collect($changes)
+        if ($request->type === OutletRequestType::ResetDetail) {
+            $changes = [...array_fill_keys(['alamat_outlet', 'latlong'], ''), ...array_filter($changes)];
+        }
+
+        // In the order of the labels: MySQL returns a JSON payload in an order of its own.
+        return collect(array_replace(array_intersect_key(self::LABELS, $changes), $changes))
             ->map(function (mixed $value, string $key) use ($request, $current): array {
-                $before = $request->type === OutletRequestType::Noo ? '—' : self::format($key, $current[$key] ?? null, $request);
+                $before = in_array($request->type, [OutletRequestType::Noo, OutletRequestType::ManualVisit], true) ? '—' : self::format($key, $current[$key] ?? null, $request);
                 $after = self::format($key, $value, $request);
 
                 return ['field' => self::LABELS[$key] ?? Str::headline($key), 'before' => $before, 'after' => $after, 'changed' => $before !== $after];
@@ -102,6 +115,10 @@ class OutletRequestComparison
             'cluster_id' => Cluster::withTrashed()->find($value)?->name ?? '#'.$value,
             'limit' => number_format((float) $value, 0, ',', '.'),
             'closure_type' => $value === 'PERMANENT' ? 'Permanen' : 'Sementara',
+            'visit_date' => Carbon::parse($value)->translatedFormat('l, j F Y'),
+            'check_in_time', 'check_out_time' => $value.' '.ManualVisits::zoneName($request->payload),
+            'transaksi' => $value === 'YES' ? 'Ada' : 'Tidak ada',
+            'with_owner' => 'Ikut dikosongkan',
             'detail_ids' => collect($value)->map(fn ($id) => $points[$id]['name'] ?? 'Titik #'.$id)->implode(', '),
             default => is_array($value) ? json_encode($value, JSON_UNESCAPED_UNICODE) : (string) $value,
         };

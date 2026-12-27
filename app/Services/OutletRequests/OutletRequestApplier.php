@@ -18,6 +18,8 @@ class OutletRequestApplier
         private OutletWriter $writer,
         private PlanFollowUp $plans,
         private SystemSettingResolver $settings,
+        private ManualVisits $manualVisits,
+        private OutletMaintenance $maintenance,
     ) {}
 
     /**
@@ -50,6 +52,12 @@ class OutletRequestApplier
                 'outlet_id' => $outlet->id,
                 'archive_id' => $this->writer->updateMaster($outlet, Arr::only($payload, [...OutletRequestType::PROFILE_FIELDS, ...OutletRequestType::PROFILE_MEDIA_FIELDS]), $actor, $request)?->id,
             ]),
+            OutletRequestType::ManualVisit => $this->manualVisits->record($request),
+            OutletRequestType::ResetDetail => [
+                'outlet_id' => $outlet->id,
+                'outlet_detail_id' => $detail->id,
+                'archive_id' => $this->maintenance->reset($outlet, $detail, $actor, ! ($payload['with_owner'] ?? false), ['outlet_request_id' => $request->id])?->id,
+            ],
         };
     }
 

@@ -39,9 +39,11 @@ class OutletRequestActions
             ->color('success')
             ->visible(fn (OutletRequest $record): bool => self::can($record, 'can_approve'))
             ->modalHeading(fn (OutletRequest $record): string => 'Setujui: '.($record->activeStep()?->roleLabel() ?? ''))
-            ->modalDescription(fn (OutletRequest $record): string => $record->activeStep() && $record->isFinalStep($record->activeStep())
-                ? 'Tahap akhir: perubahan diterapkan ke data outlet setelah pemeriksaan ulang.'
-                : 'Pengajuan maju ke tahap berikutnya.')
+            ->modalDescription(fn (OutletRequest $record): string => match (true) {
+                $record->activeStep() === null || ! $record->isFinalStep($record->activeStep()) => 'Pengajuan maju ke tahap berikutnya.',
+                $record->type === OutletRequestType::ManualVisit => 'Visit langsung tercatat atas nama pelapor.',
+                default => 'Tahap akhir: perubahan diterapkan ke data outlet setelah pemeriksaan ulang.',
+            })
             ->schema(fn (OutletRequest $record): array => self::can($record, 'can_set_code') ? [
                 TextInput::make('kode_outlet')
                     ->label('Kode outlet')

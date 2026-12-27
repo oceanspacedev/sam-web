@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\Visits;
 
 use App\Filament\Infolists\Components\StorageImageEntry;
+use App\Filament\Resources\OutletRequests\OutletRequestResource;
 use App\Filament\Resources\Outlets\OutletResource;
 use App\Filament\Resources\Visits\Pages\CreateVisit;
 use App\Filament\Resources\Visits\Pages\EditVisit;
@@ -47,10 +48,12 @@ use Filament\Schemas\Components\Section;
 use Filament\Schemas\Schema;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\Filter;
+use Filament\Tables\Filters\TernaryFilter;
 use Filament\Tables\Filters\TrashedFilter;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\HtmlString;
@@ -103,6 +106,21 @@ class VisitResource extends Resource
         throw ValidationException::withMessages([
             'data.tipe_visit' => 'Tidak ada plan visit yang belum terealisasi untuk user, target, dan periode ini. Pilih EXTRACALL.',
         ]);
+    }
+
+    /** A customer counts once a day per sales. An edit that keeps sales, customer and day is left alone: old data has doubles. */
+    public static function assertOncePerDay(array $data, ?Visit $record = null): void
+    {
+        $visit = ($record?->replicate() ?? new Visit)
+            ->forceFill(Arr::only($data, ['tanggal_visit', 'user_id', 'visitable_type', 'visitable_id']))
+            ->forceFill(['id' => $record?->id]);
+        $isMoved = ! $record
+            || ! $visit->tanggal_visit->isSameDay($record->tanggal_visit)
+            || collect(['user_id', 'visitable_type', 'visitable_id'])->contains(fn (string $key): bool => (string) $visit->{$key} !== (string) $record->{$key});
+
+        if ($isMoved && $visit->hasTwin()) {
+            throw ValidationException::withMessages(['data.tanggal_visit' => 'Sales ini sudah punya visit ke outlet yang sama di tanggal itu.']);
+        }
     }
 
     /**
@@ -556,6 +574,7 @@ class VisitResource extends Resource
                                         ->label('Catatan persetujuan')
                                         ->state(fn (Visit $record): ?string => $record->approvalNote())
                                         ->color('warning')
+                                        ->url(fn (Visit $record): ?string => $record->manual_request_id ? OutletRequestResource::getUrl('view', ['record' => $record->manual_request_id]) : null)
                                         ->visible(fn (Visit $record): bool => $record->approvalNote() !== null),
                                     TextEntry::make('visited_distric')->label('Distrik')->state(self::visited('distric'))->placeholder('-'),
                                     TextEntry::make('visited_alamat')->label('Alamat')->state(self::visited('alamat_outlet'))->placeholder('-')->columnSpanFull(),
@@ -747,6 +766,12 @@ class VisitResource extends Resource
                                 fn (Builder $query, $date): Builder => $query->whereDate('tanggal_visit', '<=', $date),
                             );
                     }),
+                TernaryFilter::make('manual_request_id')
+                    ->label('Cara dicatat')
+                    ->nullable()
+                    ->placeholder('Semua')
+                    ->trueLabel('Visit Manual')
+                    ->falseLabel('Lewat check-in'),
                 TrashedFilter::make()
                     ->hidden(fn () => ! Gate::any(['RestoreAny:Visit', 'ForceDeleteAny:Visit'], Visit::class)),
 
@@ -762,6 +787,7 @@ class VisitResource extends Resource
                     ForceDeleteBulkAction::make()
                         ->authorize('forceDeleteAny'),
                     RestoreBulkAction::make()
+                        ->missingBulkProcessingFailureNotificationMessage(fn (int $failureCount): string => $failureCount.' visit tidak dipulihkan karena sales itu sudah punya visit lain ke outlet yang sama di hari itu.')
                         ->authorize('restoreAny'),
                 ]),
             ]);

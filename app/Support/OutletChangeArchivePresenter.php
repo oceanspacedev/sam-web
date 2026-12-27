@@ -34,7 +34,7 @@ class OutletChangeArchivePresenter
         'custom_attributes' => 'Atribut Tambahan',
         'last_reset_at' => 'Terakhir Reset',
         'reset_count_yearly' => 'Jumlah Reset Tahunan',
-        'name' => 'Nama Titik',
+        'name' => 'Nama Toko / Cabang',
         'operational_status' => 'Status Operasional',
         'status_reason' => 'Alasan Status',
         'reopen_on' => 'Perkiraan Buka',

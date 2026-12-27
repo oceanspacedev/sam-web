@@ -40,7 +40,6 @@ class OutletRequestResource extends JsonResource
             'register_id' => $this->register_id,
             'parent_request_id' => $this->parent_request_id,
             'replacement_request_id' => $this->replacement?->id,
-            'observation_id' => $this->observation_id,
             'nama_outlet' => $seesTarget ? $this->subjectName() : $this->register?->nama_outlet,
             'kode_outlet' => $seesTarget ? $this->subjectCode() : null,
             'reason' => $this->reason,

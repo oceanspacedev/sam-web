@@ -31,19 +31,19 @@ class OutletMaintenanceActions
             ->color('warning')
             ->requiresConfirmation()
             ->modalDescription($locationOnly
-                ? 'Alamat, GPS, dan foto titik dikosongkan agar diambil ulang. Status operasional tidak berubah.'
-                : 'Alamat, GPS, dan foto titik dikosongkan; pada outlet satu titik, data pemilik juga. Status operasional tidak berubah.')
+                ? 'Alamat, GPS, dan foto toko dikosongkan agar diambil ulang. Status operasional tidak berubah.'
+                : 'Alamat, GPS, dan foto toko dikosongkan; pada outlet tanpa cabang, data pemilik juga. Status operasional tidak berubah.')
             ->authorize(fn (Outlet $record): bool => Gate::allows($locationOnly ? 'resetLocation' : 'reset', $record))
             ->schema(fn (Outlet $record): array => self::points($record)->count() > 1 ? [
                 Select::make('outlet_detail_id')
-                    ->label('Titik')
+                    ->label('Toko / Cabang')
                     ->options(self::points($record)->mapWithKeys(fn (OutletDetail $point): array => [$point->id => $point->name.' — '.$point->alamat_outlet])->all())
                     ->required(),
             ] : [])
             ->action(fn (Outlet $record, array $data, Action $action) => OutletRequestActions::run($action, function () use ($record, $data, $locationOnly): void {
                 self::resetOne($record, $data['outlet_detail_id'] ?? null, $locationOnly);
 
-                Notification::make()->title($locationOnly ? 'Lokasi titik direset' : 'Data titik direset')->success()->send();
+                Notification::make()->title($locationOnly ? 'Lokasi toko direset' : 'Data toko direset')->success()->send();
             }));
     }
 
@@ -103,8 +103,8 @@ class OutletMaintenanceActions
 
                     if (! $allowed) {
                         throw ValidationException::withMessages(['restore' => $archive->outlet_detail_id === null
-                            ? 'Memulihkan arsip master memerlukan akses ke semua titik outlet ini.'
-                            : 'Titik arsip ini di luar akses Anda.']);
+                            ? 'Memulihkan arsip master memerlukan akses ke semua cabang outlet ini.'
+                            : 'Cabang di arsip ini di luar akses Anda.']);
                     }
 
                     app(OutletMaintenance::class)->restore($outlet, $archive, $user, ['path' => 'admin']);

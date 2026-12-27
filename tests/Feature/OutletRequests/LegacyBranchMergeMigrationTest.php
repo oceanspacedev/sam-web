@@ -493,7 +493,7 @@ test('a merge stays inside its group: other divisi, other codes and unrelated ou
         ->and(OutletDetail::query()->where('outlet_id', $unsafe->id)->count())->toBe(1);
 });
 
-test('a new master cannot take a -CBn code; the refusal points to Tambah Titik on the base master', function () {
+test('a new master cannot take a -CBn code; the refusal points to Tambah Cabang on the base master', function () {
     Storage::fake('public');
     Storage::fake('s3');
     Bus::fake();
@@ -512,11 +512,11 @@ test('a new master cannot take a -CBn code; the refusal points to Tambah Titik o
         $this->fail('A -CB code created a master.');
     } catch (OutletRequestRuleException $refusal) {
         expect($refusal->reason())->toBe('branch_code')
-            ->and($refusal->getMessage())->toContain('Tambah Titik')->toContain('GD100')
+            ->and($refusal->getMessage())->toContain('Tambah Cabang')->toContain('GD100')
             ->and($refusal->getData()['existing_outlet_id'])->toBe($base->id);
     }
 
-    expect(fn () => $writer->updateMaster($base, ['kode_outlet' => 'GD100-CB9'], null))->toThrow(OutletRequestRuleException::class, 'Tambah Titik');
+    expect(fn () => $writer->updateMaster($base, ['kode_outlet' => 'GD100-CB9'], null))->toThrow(OutletRequestRuleException::class, 'Tambah Cabang');
 
     $import = new OutletImport('create');
     $row = Mockery::mock(Row::class);
@@ -529,7 +529,7 @@ test('a new master cannot take a -CBn code; the refusal points to Tambah Titik o
     $summary = (fn () => $this->getSummary())->call($import);
 
     expect($summary['created'])->toBe(0)
-        ->and($summary['errors_export'][0]['message'])->toContain('Tambah Titik');
+        ->and($summary['errors_export'][0]['message'])->toContain('Tambah Cabang');
 
     $writer->updateMaster($legacy, ['kode_outlet' => 'gd100-cb1', 'nama_outlet' => 'Cabang Lama'], null);
     expect($legacy->fresh()->nama_outlet)->toBe('Cabang Lama');

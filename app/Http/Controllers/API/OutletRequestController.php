@@ -84,7 +84,7 @@ class OutletRequestController extends Controller
 
         try {
             $outletRequest = $this->engine->submit($request->user(), [
-                ...$request->safe()->only(['type', 'outlet_id', 'outlet_detail_id', 'reason', 'client_request_id', 'observation_id', 'source_request_id']),
+                ...$request->safe()->only(['type', 'outlet_id', 'outlet_detail_id', 'reason', 'client_request_id', 'source_request_id']),
                 'payload' => $request->validated('payload') ?? [],
                 'draft' => $request->boolean('draft'),
             ], $staged['media'], $staged['evidence']);
@@ -146,10 +146,10 @@ class OutletRequestController extends Controller
         return match (true) {
             $outletRequest->status === OutletRequestStatus::Approved => $outletRequest->type === OutletRequestType::ManualVisit ? 'Visit tercatat.' : 'Data outlet tersimpan.',
             $outletRequest->status !== OutletRequestStatus::Pending => $otherwise,
-            $outletRequest->type === OutletRequestType::AddDetail => 'Gerai baru sudah bisa dikunjungi. Persetujuan menyusul.',
+            $outletRequest->type === OutletRequestType::AddDetail => 'Cabang baru sudah bisa dikunjungi. Persetujuan menyusul.',
             $outletRequest->type === OutletRequestType::ManualVisit => 'Laporan terkirim. Visit tercatat setelah disetujui.',
             $outletRequest->type === OutletRequestType::ResetDetail => 'Laporan terkirim. Outlet direset setelah disetujui.',
-            $outletRequest->type === OutletRequestType::MoveDetail => 'Gerai sudah bisa dikunjungi di alamat baru. Persetujuan menyusul.',
+            $outletRequest->type === OutletRequestType::MoveDetail => 'Alamat baru sudah bisa dikunjungi. Persetujuan menyusul.',
             default => $otherwise,
         };
     }

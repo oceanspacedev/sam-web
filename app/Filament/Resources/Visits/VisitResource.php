@@ -176,7 +176,7 @@ class VisitResource extends Resource
         if ($sameTarget && ($pointId === null || $pointId === (int) $record->outlet_detail_id)) {
             if ($record->outlet_detail_id && (int) $record->user_id !== (int) $sales?->id
                 && ! ($sales && OutletDetail::query()->whereKey($record->outlet_detail_id)->visibleTo($sales)->exists())) {
-                throw ValidationException::withMessages(['data.user_id' => 'Gerai kunjungan ini di luar wilayah sales yang dipilih.']);
+                throw ValidationException::withMessages(['data.user_id' => 'Toko atau cabang kunjungan ini di luar wilayah sales yang dipilih.']);
             }
 
             return $data;
@@ -189,8 +189,8 @@ class VisitResource extends Resource
 
         if (! $point) {
             throw ValidationException::withMessages(['data.outlet_detail_id' => $pointId
-                ? 'Gerai tidak aktif, bukan bagian outlet ini, atau di luar wilayah sales maupun wilayah Anda.'
-                : 'Pilih gerai yang dikunjungi.']);
+                ? 'Cabang tidak aktif, bukan bagian outlet ini, atau di luar wilayah sales maupun wilayah Anda.'
+                : 'Pilih toko atau cabang yang dikunjungi.']);
         }
 
         return [
@@ -218,7 +218,7 @@ class VisitResource extends Resource
             : [];
 
         if ($record?->outlet_detail_id && (int) $record->visitable_id === (int) $outletId && $record->isOutletVisit()) {
-            $options[$record->outlet_detail_id] ??= ($record->snapshotFor(Auth::user())['name'] ?? 'Gerai #'.$record->outlet_detail_id).' (tercatat)';
+            $options[$record->outlet_detail_id] ??= ($record->snapshotFor(Auth::user())['name'] ?? 'Cabang #'.$record->outlet_detail_id).' (tercatat)';
         }
 
         return $options;
@@ -424,8 +424,8 @@ class VisitResource extends Resource
                                         }
                                     }),
                                 Select::make('outlet_detail_id')
-                                    ->label('Gerai')
-                                    ->helperText('Gerai aktif yang dapat dikunjungi sales dan ada di wilayah Anda.')
+                                    ->label('Toko / Cabang')
+                                    ->helperText('Toko dan cabang aktif yang dapat dikunjungi sales dan ada di wilayah Anda.')
                                     ->visible(fn (callable $get): bool => $get('visitable_type') === Outlet::class && filled($get('visitable_id')))
                                     ->required(fn (callable $get, ?Visit $record): bool => ! $record
                                         || $record->visitable_type !== $get('visitable_type')
@@ -563,13 +563,13 @@ class VisitResource extends Resource
                                         ->tooltip(fn ($record) => $record->isOutletVisit() ? 'Outlet' : 'Register'),
                                 ])
                                 ->columns(2),
-                            Section::make('Gerai Dikunjungi')
+                            Section::make('Toko yang Dikunjungi')
                                 ->visible(fn (Visit $record): bool => $record->isOutletVisit())
                                 ->description(fn (Visit $record): ?string => $record->outlet_detail_snapshot === null
-                                    ? 'Kunjungan ini tercatat sebelum gerai disimpan per kunjungan.'
-                                    : 'Data gerai saat kunjungan, bukan data outlet saat ini.')
+                                    ? 'Kunjungan ini tercatat sebelum data toko disimpan per kunjungan.'
+                                    : 'Data toko saat kunjungan, bukan data outlet saat ini.')
                                 ->schema([
-                                    TextEntry::make('visited_point')->label('Gerai')->state(self::visited('name'))->placeholder('-'),
+                                    TextEntry::make('visited_point')->label('Toko / Cabang')->state(self::visited('name'))->placeholder('-'),
                                     TextEntry::make('approval_note')
                                         ->label('Catatan persetujuan')
                                         ->state(fn (Visit $record): ?string => $record->approvalNote())
@@ -579,7 +579,7 @@ class VisitResource extends Resource
                                     TextEntry::make('visited_distric')->label('Distrik')->state(self::visited('distric'))->placeholder('-'),
                                     TextEntry::make('visited_alamat')->label('Alamat')->state(self::visited('alamat_outlet'))->placeholder('-')->columnSpanFull(),
                                     TextEntry::make('visited_latlong')
-                                        ->label('Lokasi Gerai')
+                                        ->label('Lokasi Toko')
                                         ->state(self::visited('latlong'))
                                         ->url(fn (?string $state): ?string => $state ? "https://www.google.com/maps/place/{$state}" : null, shouldOpenInNewTab: true)
                                         ->color('primary')

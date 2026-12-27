@@ -58,7 +58,7 @@ class PlanVisitResource extends Resource
                         TextEntry::make('review_reason')
                             ->hiddenLabel()
                             ->color('danger')
-                            ->helperText('Pindahkan ke sales atau target yang masih memiliki gerai aktif, atau hapus rencana ini.'),
+                            ->helperText('Pindahkan ke sales atau target yang masih memiliki toko atau cabang aktif, atau hapus rencana ini.'),
                     ]),
                 Section::make('User Information')
                     ->schema([

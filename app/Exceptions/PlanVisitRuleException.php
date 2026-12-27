@@ -64,7 +64,7 @@ final class PlanVisitRuleException extends ValidationException
     {
         return self::forReason(
             'no_visitable_point',
-            self::targetName($plan).' sedang tutup atau tidak punya gerai aktif dalam akses sales, jadi tidak dapat direncanakan.',
+            self::targetName($plan).' sedang tutup atau tidak punya cabang aktif dalam akses sales, jadi tidak dapat direncanakan.',
             [],
         );
     }

@@ -121,7 +121,7 @@ test('AR sets code and limit in SAM Web, never through the app, then the final a
         ->and($register->fresh()->status)->toBe('APPROVED');
 });
 
-test('a NOO found to be an existing customer is redirected to Tambah Titik; no new customer, the NOO links to the master', function () {
+test('a NOO found to be an existing customer is redirected to Tambah Cabang; no new customer, the NOO links to the master', function () {
     $existing = $this->customer($this->unit, ['kode_outlet' => 'SJ001', 'nama_outlet' => 'Sejahtera Bekasi']);
     $register = nooRegister($this);
     $noo = OutletRequest::query()->where('register_id', $register->id)->sole();

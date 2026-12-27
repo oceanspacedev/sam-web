@@ -63,7 +63,7 @@ class VisitPoints
         if ($points->isEmpty()) {
             throw filled($detailId)
                 ? $this->unavailable($outlet, (int) $detailId)
-                : $this->refusal('no_active_detail', 'Tidak ada gerai aktif outlet ini yang dapat Anda kunjungi.');
+                : $this->refusal('no_active_detail', 'Outlet ini tidak punya toko atau cabang aktif yang dapat Anda kunjungi.');
         }
 
         $here = $points
@@ -107,10 +107,10 @@ class VisitPoints
         $point = OutletDetail::query()->where('outlet_id', $outlet->id)->find($detailId);
 
         return match (true) {
-            $point === null => $this->refusal('detail_not_member', 'Gerai tidak termasuk outlet ini.'),
-            ! $outlet->isOperational() => $this->refusal('outlet_closed', 'Outlet sedang tutup dan tidak dapat dikunjungi.'),
-            $point->operational_status !== OperationalStatus::Active => $this->refusal('detail_inactive', 'Gerai sedang tutup dan tidak dapat dikunjungi.'),
-            default => $this->refusal('detail_out_of_scope', 'Gerai di luar wilayah akses Anda.'),
+            $point === null => $this->refusal('detail_not_member', 'Cabang ini bukan bagian outlet tersebut.'),
+            ! $outlet->isOperational() => $this->refusal('outlet_closed', 'Toko sedang tutup dan tidak dapat dikunjungi.'),
+            $point->operational_status !== OperationalStatus::Active => $this->refusal('detail_inactive', 'Cabang ini sedang tutup dan tidak dapat dikunjungi.'),
+            default => $this->refusal('detail_out_of_scope', 'Toko ini di luar wilayah akses Anda.'),
         };
     }
 
@@ -121,14 +121,14 @@ class VisitPoints
         if ($distance === null) {
             return $this->refusal(
                 'detail_without_gps',
-                'Lokasi GPS gerai belum ada. Isi lewat Koreksi Data Titik, langsung tersimpan tanpa menunggu persetujuan.',
+                'GPS toko belum ada. Lengkapi datanya dulu, langsung tersimpan.',
                 ['outlet_detail_id' => $point->id],
             );
         }
 
         return $this->refusal(
             'out_of_radius',
-            sprintf('Anda berada %d m dari gerai %s. Mendekatlah ke gerai untuk check-in.', (int) round($distance), $point->name),
+            sprintf('Anda berada %d m dari %s. Mendekatlah ke toko untuk check-in.', (int) round($distance), $point->name),
             [
                 'outlet_detail_id' => $point->id,
                 'distance_m' => (int) round($distance),

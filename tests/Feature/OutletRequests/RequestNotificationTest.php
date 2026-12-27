@@ -98,7 +98,7 @@ test('the superior is asked in the app, by push and by WhatsApp, and nobody else
     bell($this, $this->asm)
         ->assertJsonPath('data.0.label', 'Perlu persetujuan')
         ->assertJsonPath('data.0.title', 'Toko Baru (BL001)')
-        ->assertJsonPath('data.0.body', 'Ubah Profil/Pemilik, diajukan BUDI')
+        ->assertJsonPath('data.0.body', 'Ganti Nama / Pemilik, diajukan BUDI')
         ->assertJsonPath('data.0.outlet_request_id', $request->id)
         ->assertJsonPath('data.0.status', 'TODO');
     foreach ([$this->rgm, $this->ar, $this->sales] as $other) {
@@ -108,10 +108,10 @@ test('the superior is asked in the app, by push and by WhatsApp, and nobody else
 
     Http::assertSentCount(1);
     Http::assertSent(fn (Request $push): bool => $push['include_player_ids'] === [$this->asm->id_notif]
-        && $push['headings']['en'] === 'Perlu persetujuan: Ubah Profil/Pemilik'
+        && $push['headings']['en'] === 'Perlu persetujuan: Ganti Nama / Pemilik'
         && $push['data'] === ['route' => '/outlet-requests/'.$request->id, 'user_id' => $this->asm->id]);
     $message = json_decode((string) $this->whatsApp[0]['request']->getBody(), true);
-    expect($message['message']['text'])->toStartWith("*Perlu persetujuan: Ubah Profil/Pemilik*\nToko Baru (BL001), diajukan BUDI")
+    expect($message['message']['text'])->toStartWith("*Perlu persetujuan: Ganti Nama / Pemilik*\nToko Baru (BL001), diajukan BUDI")
         ->and(messaged($this))->toBe(['628111111102']);
 });
 
@@ -193,7 +193,7 @@ test('the requester hears the outcome; only what needs work goes to WhatsApp', f
     bell($this, $this->sales)
         ->assertJsonPath('data.0.label', 'Perlu diperbaiki')
         ->assertJsonPath('data.0.title', 'Toko Baru (BL001)')
-        ->assertJsonPath('data.0.body', 'Ubah Profil/Pemilik. Alasan: Nama salah')
+        ->assertJsonPath('data.0.body', 'Ganti Nama / Pemilik. Alasan: Nama salah')
         ->assertJsonPath('data.0.status', 'TODO');
     expect(counts($this, $this->asm)[0])->toBe(0);
     expect(messaged($this))->toBe(['628111111103']);
@@ -328,7 +328,7 @@ test('who returned a request hears it is back when its requester left, once', fu
         ->and(counts($this, $this->asm))->toBe([1, 1])
         ->and(counts($this, $this->ar))->toBe([1, 1]);
     bell($this, $this->asm)->assertJsonPath('data.0.label', 'Perlu persetujuan')
-        ->assertJsonPath('data.0.body', 'Ubah Profil/Pemilik, diajukan BUDI (sudah keluar)');
+        ->assertJsonPath('data.0.body', 'Ganti Nama / Pemilik, diajukan BUDI (sudah keluar)');
     bell($this, $this->ar)->assertJsonPath('data.0.body', 'NOO, diajukan BUDI (sudah keluar)');
 });
 
@@ -436,7 +436,7 @@ test('the SAM Web bell shows the same request with a link to it', function () {
     Livewire::test(DatabaseNotifications::class)
         ->assertSeeHtml('aria-label="Buka notifikasi: 1"')
         ->set('isOpen', true)
-        ->assertSee(['Perlu persetujuan', 'Toko Baru (BL001)', 'Ubah Profil/Pemilik, diajukan BUDI'])
+        ->assertSee(['Perlu persetujuan', 'Toko Baru (BL001)', 'Ganti Nama / Pemilik, diajukan BUDI'])
         ->assertSee('/admin/outlet-requests/'.$request->id);
 });
 
@@ -546,7 +546,7 @@ test('what a decision could not announce any more is set right within the hour',
     expect(counts($this, $this->asm))->toBe($asm)->and(counts($this, $this->sales))->toBe($sales);
     if ($action === 'REVISE') {
         bell($this, $this->sales)->assertJsonPath('data.0.label', 'Perlu diperbaiki')
-            ->assertJsonPath('data.0.body', 'Ubah Profil/Pemilik. Alasan: Nama salah');
+            ->assertJsonPath('data.0.body', 'Ganti Nama / Pemilik. Alasan: Nama salah');
         expect(messaged($this))->toBe(['628111111103']);
     }
 })->with([

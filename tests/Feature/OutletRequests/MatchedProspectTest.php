@@ -117,7 +117,7 @@ test('a matched NOO stops being a prospect target on every path from the match, 
         ->and(Visit::query()->count())->toBe(0);
 })->with(['REDIRECT', 'DUPLICATE']);
 
-test('the redirected register stays out of the targets after its Tambah Titik is approved or rejected', function (string $decision) {
+test('the redirected register stays out of the targets after its Tambah Cabang is approved or rejected', function (string $decision) {
     matchNoo($this, 'REDIRECT');
     $replacement = OutletRequest::query()->where('parent_request_id', $this->noo->id)->sole();
 

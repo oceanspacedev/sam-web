@@ -19,7 +19,7 @@ use Throwable;
 /**
  * What helpdesk reads and sends, by its integration contract v1.3
  * (docs/helpdesk-integration.md). Its form offers only what needs no SAM
- * account: a manual visit or a reset is reported in the app, by the sales.
+ * account: a manual visit is reported in the app, by the sales.
  */
 class HelpdeskController extends Controller
 {
@@ -46,7 +46,7 @@ class HelpdeskController extends Controller
         return response()->json(['data' => [
             'key' => HelpReport::CATEGORY_KEYS[$category->value],
             'title' => $category->label().' SAM',
-            'description' => $category->description().' Untuk Visit Manual dan Reset Outlet, buka menu Bantuan di aplikasi SAM.',
+            'description' => $category->description().' Untuk Visit Manual, buka menu Bantuan di aplikasi SAM.',
             'fields' => [
                 ['key' => 'name', 'type' => 'text', 'label' => 'Nama', 'required' => true, 'prefill' => 'reporter.name', 'rules' => ['max' => 255]],
                 ['key' => 'phone', 'type' => 'phone', 'label' => 'Nomor WhatsApp', 'required' => true, 'prefill' => 'reporter.phone', 'rules' => ['max' => 30]],

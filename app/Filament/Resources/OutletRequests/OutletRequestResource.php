@@ -119,9 +119,9 @@ class OutletRequestResource extends Resource
                         ->url(fn (OutletRequest $record): ?string => self::seesTarget($record) && $record->outlet?->isVisibleTo(Auth::user())
                             ? OutletResource::getUrl('view', ['record' => $record->outlet_id])
                             : null),
-                    TextEntry::make('detail.name')->label('Titik')
+                    TextEntry::make('detail.name')->label('Toko / Cabang')
                         ->helperText(fn (OutletRequest $record): ?string => $record->hasMovedSinceReported()
-                            ? 'Alamat atau GPS titik ini berubah sesudah dilaporkan. Visit dicatat di tempat lama: '.($record->before['detail']['alamat_outlet'] ?? '-')
+                            ? 'Alamat atau GPS toko ini berubah sesudah dilaporkan. Visit dicatat di tempat lama: '.($record->before['detail']['alamat_outlet'] ?? '-')
                             : null)
                         ->visible(fn (OutletRequest $record): bool => self::seesTarget($record) && $record->outlet_detail_id !== null),
                     TextEntry::make('register.nama_outlet')->label('Register asal')

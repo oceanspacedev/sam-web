@@ -24,7 +24,7 @@ class OutletExporter extends BaseExporter
                 ->formatStateUsing(fn ($state): string => static::textValue($state))
                 ->label('Kode Outlet'),
             ExportColumn::make('nama_outlet')->label('Nama Outlet'),
-            ExportColumn::make('point_name')->label('Gerai')->state(self::point('name')),
+            ExportColumn::make('point_name')->label('Toko / Cabang')->state(self::point('name')),
             ExportColumn::make('alamat_outlet')->label('Alamat Outlet')->state(self::point('alamat_outlet')),
             ExportColumn::make('distric')->label('Distrik')->state(self::point('distric')),
             ExportColumn::make('status_outlet')->label('Status Outlet'),

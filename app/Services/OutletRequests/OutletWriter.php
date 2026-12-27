@@ -128,7 +128,7 @@ class OutletWriter
         return OutletRequestRuleException::because(
             'duplicate_code',
             "Kode outlet {$kodeOutlet} sudah dipakai di divisi ini (termasuk outlet yang tutup). "
-                .'Gunakan kode lain, atau alihkan pengajuan ke master tersebut (Tambah Titik, Pindah Toko, Koreksi, Buka Kembali) atau tandai Duplikat.',
+                .'Gunakan kode lain, atau alihkan pengajuan ke master tersebut (Tambah Cabang, Pindah Alamat, Betulkan Data, Buka Lagi) atau tandai Duplikat.',
             [
                 'kode_outlet' => $kodeOutlet,
                 'existing_outlet_id' => $existing?->id,
@@ -153,9 +153,9 @@ class OutletWriter
 
         $master = Outlet::findByCode($division, $base);
         $help = match (true) {
-            $master === null => "Periksa kode induk {$base} sebelum mengajukan Tambah Titik.",
-            $master->trashed() || ! $master->isOperational() => "Periksa status outlet {$base} sebelum mengajukan Tambah Titik.",
-            default => "Buka outlet {$base} lalu ajukan Tambah Titik.",
+            $master === null => "Periksa kode induk {$base} sebelum mengajukan Tambah Cabang.",
+            $master->trashed() || ! $master->isOperational() => "Periksa status outlet {$base} sebelum mengajukan Tambah Cabang.",
+            default => "Buka outlet {$base} lalu ajukan Tambah Cabang.",
         };
 
         return OutletRequestRuleException::because(

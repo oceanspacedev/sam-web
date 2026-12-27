@@ -33,7 +33,7 @@ class OutletRequestsRelationManager extends RelationManager
                     ->label('Jenis')
                     ->badge()
                     ->formatStateUsing(fn (OutletRequestType $state): string => $state->label()),
-                TextColumn::make('detail.name')->label('Titik')->placeholder('Seluruh outlet'),
+                TextColumn::make('detail.name')->label('Toko / Cabang')->placeholder('Seluruh outlet'),
                 TextColumn::make('status')
                     ->label('Status')
                     ->badge()

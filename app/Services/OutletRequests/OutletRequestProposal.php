@@ -96,7 +96,7 @@ class OutletRequestProposal
             $foreign = array_diff($proposal['detail_ids'], $outlet->details->pluck('id')->all());
 
             if ($foreign !== []) {
-                throw ValidationException::withMessages(['payload.detail_ids' => 'Titik yang dipilih bukan milik outlet ini.']);
+                throw ValidationException::withMessages(['payload.detail_ids' => 'Cabang yang dipilih bukan bagian outlet ini.']);
             }
         }
 
@@ -138,7 +138,7 @@ class OutletRequestProposal
     /** @param  array<string, mixed>  $proposal */
     public function assertNewPlaceHasMedia(OutletRequestType $type, array $proposal): void
     {
-        $place = $type === OutletRequestType::MoveDetail ? 'alamat baru' : 'gerai baru';
+        $place = $type === OutletRequestType::MoveDetail ? 'alamat baru' : 'cabang baru';
         $missing = array_filter(self::NEW_PLACE_MEDIA, fn (string $field): bool => blank($proposal[$field] ?? null), ARRAY_FILTER_USE_KEY);
 
         if ($missing !== []) {
@@ -177,7 +177,7 @@ class OutletRequestProposal
         }
 
         if ($type->targetsDetail() && ($detail === null || (int) $detail->outlet_id !== (int) $outlet->id)) {
-            throw OutletRequestRuleException::because('detail_required', 'Pilih titik milik outlet ini.');
+            throw OutletRequestRuleException::because('detail_required', 'Pilih toko atau cabang outlet ini.');
         }
 
         $master = $outlet->operational_status ?? OperationalStatus::Active;
@@ -186,51 +186,51 @@ class OutletRequestProposal
         $refusal = match ($type) {
             OutletRequestType::Noo => null,
             OutletRequestType::AddDetail => $master !== OperationalStatus::Active
-                ? ['outlet_closed', 'Outlet sedang tutup. Ajukan Buka Kembali Outlet terlebih dahulu.'] : null,
+                ? ['outlet_closed', 'Toko sedang tutup. Ajukan Buka Lagi Toko dulu.'] : null,
             OutletRequestType::MoveDetail, OutletRequestType::UpdateDetail => match (true) {
-                $master === OperationalStatus::Closed => ['outlet_closed', 'Outlet sudah tutup permanen.'],
-                $point === OperationalStatus::Closed => ['detail_closed', 'Titik sudah tutup permanen. Ajukan Buka Kembali bila beroperasi lagi.'],
+                $master === OperationalStatus::Closed => ['outlet_closed', 'Toko sudah tutup permanen.'],
+                $point === OperationalStatus::Closed => ['detail_closed', 'Tempat ini sudah tutup permanen. Ajukan Buka Lagi bila beroperasi lagi.'],
                 $type === OutletRequestType::MoveDetail && $detail->undecidedSource() !== null => [
                     'detail_pending',
-                    'Gerai ini masih menunggu persetujuan. Batalkan pengajuannya, lalu ajukan ulang dengan alamat yang baru.',
+                    'Cabang ini masih menunggu persetujuan. Batalkan pengajuannya, lalu ajukan ulang dengan alamat yang baru.',
                 ],
                 default => null,
             },
             OutletRequestType::CloseDetail => match (true) {
-                $point === OperationalStatus::Closed => ['detail_closed', 'Titik sudah tutup permanen.'],
-                $point === OperationalStatus::TemporarilyClosed && ($payload['closure_type'] ?? null) === 'TEMPORARY' => ['detail_closed', 'Titik sudah tutup sementara.'],
+                $point === OperationalStatus::Closed => ['detail_closed', 'Tempat ini sudah tutup permanen.'],
+                $point === OperationalStatus::TemporarilyClosed && ($payload['closure_type'] ?? null) === 'TEMPORARY' => ['detail_closed', 'Tempat ini sudah tutup sementara.'],
                 $point === OperationalStatus::Active && $this->isLastActiveDetail($outlet, $detail) => [
                     'last_active_detail',
-                    'Ini titik aktif terakhir outlet. Ajukan Tutup Seluruh Outlet (sementara atau permanen), atau Pindah Toko bila hanya pindah alamat.',
+                    'Tidak ada cabang lain yang masih buka. Ajukan Tutup Toko, atau Pindah Alamat bila hanya pindah.',
                 ],
                 default => null,
             },
             OutletRequestType::CloseOutlet => match (true) {
-                $master === OperationalStatus::Closed => ['outlet_closed', 'Outlet sudah tutup permanen.'],
-                $master === OperationalStatus::TemporarilyClosed && ($payload['closure_type'] ?? null) === 'TEMPORARY' => ['outlet_closed', 'Outlet sudah tutup sementara.'],
+                $master === OperationalStatus::Closed => ['outlet_closed', 'Toko sudah tutup permanen.'],
+                $master === OperationalStatus::TemporarilyClosed && ($payload['closure_type'] ?? null) === 'TEMPORARY' => ['outlet_closed', 'Toko sudah tutup sementara.'],
                 default => null,
             },
             OutletRequestType::ReopenDetail => match (true) {
-                $this->wasTurnedDown($detail) => ['detail_rejected', 'Pengajuan gerai ini tidak disetujui. Ajukan ulang Tambah Titik.'],
-                $point === OperationalStatus::Active => ['detail_active', 'Titik sudah aktif.'],
-                $master !== OperationalStatus::Active => ['outlet_closed', 'Outlet sedang tutup. Ajukan Buka Kembali Outlet dan pilih titik yang aktif.'],
+                $this->wasTurnedDown($detail) => ['detail_rejected', 'Pengajuan cabang ini tidak disetujui. Ajukan ulang Tambah Cabang.'],
+                $point === OperationalStatus::Active => ['detail_active', 'Tempat ini sudah aktif.'],
+                $master !== OperationalStatus::Active => ['outlet_closed', 'Toko sedang tutup. Ajukan Buka Lagi Toko, lalu pilih cabang yang buka.'],
                 default => null,
             },
             OutletRequestType::ReopenOutlet => match (true) {
-                $master === OperationalStatus::Active => ['outlet_active', 'Outlet sudah aktif. Ajukan Buka Kembali Titik untuk titik yang tutup.'],
+                $master === OperationalStatus::Active => ['outlet_active', 'Toko sudah aktif. Ajukan Buka Lagi Cabang untuk cabang yang tutup.'],
                 $outlet->details->whereIn('id', $payload['detail_ids'] ?? [])->contains(fn (OutletDetail $chosen): bool => $this->wasTurnedDown($chosen)) => [
                     'detail_rejected',
-                    'Ada gerai pilihan yang pengajuannya tidak disetujui. Ajukan ulang Tambah Titik setelah outlet dibuka.',
+                    'Ada cabang pilihan yang pengajuannya tidak disetujui. Ajukan ulang Tambah Cabang setelah toko dibuka.',
                 ],
                 default => null,
             },
             OutletRequestType::UpdateProfile => $master === OperationalStatus::Closed
-                ? ['outlet_closed', 'Outlet sudah tutup permanen.'] : null,
+                ? ['outlet_closed', 'Toko sudah tutup permanen.'] : null,
             // The visit was made before, whatever happened to the outlet since.
             OutletRequestType::ManualVisit => null,
             OutletRequestType::ResetDetail => match (true) {
-                $master === OperationalStatus::Closed => ['outlet_closed', 'Outlet sudah tutup permanen.'],
-                $point === OperationalStatus::Closed => ['detail_closed', 'Titik sudah tutup permanen.'],
+                $master === OperationalStatus::Closed => ['outlet_closed', 'Toko sudah tutup permanen.'],
+                $point === OperationalStatus::Closed => ['detail_closed', 'Tempat ini sudah tutup permanen.'],
                 default => null,
             },
         };

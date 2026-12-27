@@ -95,6 +95,11 @@ class OutletObserver
             ]));
         }
 
+        // A store without branches goes by the name of its outlet.
+        if ($outlet->wasChanged('nama_outlet') && $outlet->details()->count() === 1) {
+            $outlet->details()->first()?->update(['name' => $outlet->nama_outlet]);
+        }
+
         $mirrored = array_intersect(array_keys($outlet->getChanges()), OutletDetail::MASTER_MIRROR_FIELDS);
 
         if ($mirrored !== []) {

@@ -101,11 +101,6 @@ class OutletRequest extends Model
         return $this->hasOne(self::class, 'parent_request_id')->latestOfMany();
     }
 
-    public function observation(): BelongsTo
-    {
-        return $this->belongsTo(OutletObservation::class);
-    }
-
     public function allSteps(): HasMany
     {
         return $this->hasMany(ApprovalRequestStep::class)->chaperone('request')->orderBy('revision')->orderBy('position');

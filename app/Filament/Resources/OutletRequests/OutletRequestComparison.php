@@ -16,7 +16,7 @@ class OutletRequestComparison
 {
     private const LABELS = [
         'operational_status' => 'Status operasional',
-        'name' => 'Nama titik',
+        'name' => 'Nama toko / cabang',
         'nama_outlet' => 'Nama outlet',
         'nama_pemilik_outlet' => 'Pemilik',
         'nomer_tlp_outlet' => 'Telepon',
@@ -30,7 +30,7 @@ class OutletRequestComparison
         'limit' => 'Limit',
         'closure_type' => 'Jenis penutupan',
         'reopen_on' => 'Rencana buka',
-        'detail_ids' => 'Titik yang dibuka',
+        'detail_ids' => 'Yang dibuka lagi',
         'visit_date' => 'Tanggal kunjungan',
         'check_in_time' => 'Jam datang',
         'check_out_time' => 'Jam pulang',
@@ -119,7 +119,7 @@ class OutletRequestComparison
             'check_in_time', 'check_out_time' => $value.' '.ManualVisits::zoneName($request->payload),
             'transaksi' => $value === 'YES' ? 'Ada' : 'Tidak ada',
             'with_owner' => 'Ikut dikosongkan',
-            'detail_ids' => collect($value)->map(fn ($id) => $points[$id]['name'] ?? 'Titik #'.$id)->implode(', '),
+            'detail_ids' => collect($value)->map(fn ($id) => $points[$id]['name'] ?? 'Cabang #'.$id)->implode(', '),
             default => is_array($value) ? json_encode($value, JSON_UNESCAPED_UNICODE) : (string) $value,
         };
     }

@@ -40,7 +40,7 @@ class OutletRequestNotification extends Notification implements ShouldQueue
     public int $backoff = 30;
 
     /**
-     * @param  string  $type  what is asked for, e.g. "Pindah Toko"
+     * @param  string  $type  what is asked for, e.g. "Pindah Alamat"
      * @param  string  $outlet  the outlet as far as the user may see it
      * @param  string  $detail  goes on after either of them, e.g. ", diajukan BUDI"
      * @param  string|null  $task  {@see OutletRequest::openTask()} at the time of sending

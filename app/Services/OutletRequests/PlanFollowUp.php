@@ -16,7 +16,7 @@ use Illuminate\Validation\ValidationException;
 
 class PlanFollowUp
 {
-    public const NO_ACTIVE_POINT = 'Tidak ada titik aktif yang dapat diakses sales untuk outlet ini.';
+    public const NO_ACTIVE_POINT = 'Tidak ada toko atau cabang aktif yang dapat diakses sales untuk outlet ini.';
 
     public function syncOutlet(Outlet $outlet): void
     {

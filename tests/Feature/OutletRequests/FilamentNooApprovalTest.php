@@ -173,7 +173,7 @@ test('a branch code is unavailable at the NOO code check even before it has ever
 
     expect($check['available'])->toBeFalse()
         ->and($check['existing_outlet_id'])->toBe($master->id)
-        ->and($check['message'])->toContain('Tambah Titik');
+        ->and($check['message'])->toContain('Tambah Cabang');
 });
 
 test('the register result follows the matched master only inside the reviewer scope', function () {

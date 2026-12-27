@@ -30,14 +30,14 @@ enum OutletRequestType: string
     {
         return match ($this) {
             self::Noo => 'NOO',
-            self::AddDetail => 'Tambah Titik',
-            self::MoveDetail => 'Pindah Toko',
-            self::UpdateDetail => 'Koreksi Data Titik',
-            self::CloseDetail => 'Tutup Titik',
-            self::CloseOutlet => 'Tutup Seluruh Outlet',
-            self::ReopenDetail => 'Buka Kembali Titik',
-            self::ReopenOutlet => 'Buka Kembali Outlet',
-            self::UpdateProfile => 'Ubah Profil/Pemilik',
+            self::AddDetail => 'Tambah Cabang',
+            self::MoveDetail => 'Pindah Alamat',
+            self::UpdateDetail => 'Betulkan Data Toko',
+            self::CloseDetail => 'Tutup Cabang',
+            self::CloseOutlet => 'Tutup Toko',
+            self::ReopenDetail => 'Buka Lagi Cabang',
+            self::ReopenOutlet => 'Buka Lagi Toko',
+            self::UpdateProfile => 'Ganti Nama / Pemilik',
             self::ManualVisit => 'Visit Manual',
             self::ResetDetail => 'Reset Outlet',
         };

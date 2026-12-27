@@ -325,7 +325,7 @@ class LaporanPlanVisit extends Page implements HasTable
                     TextColumn::make('unique_outlets')
                         ->wrapHeader()
                         ->label('Toko Terjangkau')
-                        ->tooltip('Outlet berbeda yang benar-benar dikunjungi; beberapa gerai satu outlet dihitung satu.')
+                        ->tooltip('Outlet berbeda yang benar-benar dikunjungi; toko dan cabang satu outlet dihitung satu.')
                         ->numeric()
                         ->alignCenter()
                         ->sortable(),
@@ -483,18 +483,18 @@ class LaporanPlanVisit extends Page implements HasTable
             Stat::make('Toko Terjangkau', $number($summary['unique_outlets']))
                 ->icon('heroicon-o-building-storefront')
                 ->description('Outlet berbeda yang dikunjungi'),
-            Stat::make('Titik Aktif', $number($summary['active_details']))
+            Stat::make('Toko & Cabang Aktif', $number($summary['active_details']))
                 ->icon('heroicon-o-map')
-                ->description('Gerai yang masih aktif di outlet yang dikunjungi'),
+                ->description('Yang masih aktif di outlet yang dikunjungi'),
             Stat::make('Prospek Dikunjungi', $number($summary['unique_prospects']))
                 ->icon('heroicon-o-user-group')
                 ->description('Prospek unik yang belum tertaut ke outlet'),
             Stat::make('Outlet Baru', $number($summary['new_outlets']))
                 ->icon('heroicon-o-building-office-2')
                 ->description('Pelanggan baru dari NOO yang disetujui'),
-            Stat::make('Tambah Titik', $number($summary['added_details']))
+            Stat::make('Tambah Cabang', $number($summary['added_details']))
                 ->icon('heroicon-o-plus-circle')
-                ->description('Gerai tambahan yang disetujui'),
+                ->description('Cabang baru yang disetujui'),
         ];
     }
 
@@ -511,8 +511,8 @@ class LaporanPlanVisit extends Page implements HasTable
                     Text::make('Kunjungan dibedakan menurut jenisnya: terencana atau dadakan.'),
                     Text::make('Ambang warna status, porsi plan, dan LEAD/NOO diatur per wilayah di System Settings: tiap baris memakai aturan wilayah sales itu, ringkasan memakai aturan wilayah Anda.'),
                     Text::make('Lebih dari satu minggu: tiap minggu dihitung sendiri lalu dijumlahkan. Toko yang di-plan di dua minggu dihitung dua plan, dan plan hanya tervisit oleh kunjungan di minggu yang sama.'),
-                    Text::make('Toko Terjangkau dan Prospek Dikunjungi menghitung setiap toko atau prospek satu kali dalam periode yang dipilih, meski dikunjungi beberapa sales atau pada minggu berbeda. Titik Aktif memakai status gerai saat ini.'),
-                    Text::make('NOO yang menghasilkan pelanggan baru masuk ke Outlet Baru. Jika NOO dialihkan untuk membuka gerai pelanggan lama, hasilnya masuk ke Tambah Titik. Keduanya dicatat untuk sales pengaju pada tanggal persetujuan akhir.'),
+                    Text::make('Toko Terjangkau dan Prospek Dikunjungi menghitung setiap toko atau prospek satu kali dalam periode yang dipilih, meski dikunjungi beberapa sales atau pada minggu berbeda. Toko & Cabang Aktif memakai status saat ini.'),
+                    Text::make('NOO yang menghasilkan pelanggan baru masuk ke Outlet Baru. Jika NOO dialihkan menjadi cabang pelanggan lama, hasilnya masuk ke Tambah Cabang. Keduanya dicatat untuk sales pengaju pada tanggal persetujuan akhir.'),
                     Text::make('Filter Atasan menampilkan seluruh tim di bawahnya (semua tingkat, mis. RGM → ASM → sales), tetap terbatas pada wilayah akses Anda.'),
                     Text::make('Minggu yang belum selesai berstatus Sementara dan ditampilkan abu-abu.'),
                 ]),

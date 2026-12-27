@@ -8,7 +8,6 @@ use App\Http\Controllers\API\Management\DivisionController as ManagementDivision
 use App\Http\Controllers\API\Management\RegionController as ManagementRegionController;
 use App\Http\Controllers\API\NotificationController;
 use App\Http\Controllers\API\OutletController;
-use App\Http\Controllers\API\OutletObservationController;
 use App\Http\Controllers\API\OutletRequestController;
 use App\Http\Controllers\API\PlanVisitController;
 use App\Http\Controllers\API\PlanVisitReportController;
@@ -75,8 +74,6 @@ Route::middleware(['auth:sanctum', 'logku'])->group(function () {
     Route::patch('outlet/{id}/reset', [OutletController::class, 'reset']);
     Route::patch('outlet/{id}/reset-location', [OutletController::class, 'resetLocation']);
     Route::delete('outlet/{id}', [OutletController::class, 'destroy']);
-    Route::get('outlet/{id}/observations', [OutletObservationController::class, 'index'])->whereNumber('id');
-    Route::post('outlet/{id}/observations', [OutletObservationController::class, 'store'])->whereNumber('id');
 
     Route::prefix('outlet-requests')->group(function () {
         Route::get('/', [OutletRequestController::class, 'index']);

@@ -18,7 +18,7 @@ use Illuminate\Support\Facades\DB;
 
 class DetailsRelationManager extends RelationManager
 {
-    protected static ?string $title = 'Titik / Gerai';
+    protected static ?string $title = 'Toko & Cabang';
 
     protected static string $relationship = 'details';
 
@@ -41,7 +41,7 @@ class DetailsRelationManager extends RelationManager
             ->recordTitleAttribute('name')
             ->modifyQueryUsing(fn (Builder $query) => $query->visibleTo(Auth::user())->with(['region', 'cluster', 'sourceRequest']))
             ->columns([
-                TextColumn::make('name')->label('Nama Titik')->searchable(),
+                TextColumn::make('name')->label('Nama')->searchable(),
                 TextColumn::make('operational_status')
                     ->label('Status Operasional')
                     ->badge()

@@ -217,9 +217,9 @@ class OutletController extends Controller
 
     /**
      * Older app versions update an outlet directly. That write now becomes
-     * requests: address, GPS and photos as Koreksi Data Titik on the chosen
+     * requests: address, GPS and photos as Betulkan Data Toko on the chosen
      * point (`outlet_detail_id`, or the only point the user can access), owner
-     * and KTP as Ubah Profil. Missing data is saved at once (200); changing a
+     * and KTP as Ganti Nama / Pemilik. Missing data is saved at once (200); changing a
      * set value waits for approval (202). A closed outlet never reopens here.
      */
     public function update(UpdateOutletRequest $request, int $id): JsonResponse
@@ -280,7 +280,7 @@ class OutletController extends Controller
         $saved = $refusals->every(fn (OutletRequestRuleException $refusal): bool => $refusal->reason() === 'no_change')
             && $created->every(fn (OutletRequest $outletRequest): bool => $outletRequest->status === OutletRequestStatus::Approved);
 
-        Log::channel('outlet')->info('Pembaruan outlet versi lama diteruskan sebagai pengajuan', [
+        Log::channel('outlet')->info('Data toko dari aplikasi diteruskan sebagai pengajuan', [
             'user_id' => $user->id,
             'outlet_id' => $outlet->id,
             'outlet_request_ids' => $ids,
@@ -313,7 +313,7 @@ class OutletController extends Controller
                 'client_request_id' => $clientRequestId
                     ? Uuid::uuid5(Uuid::NAMESPACE_URL, 'legacy-outlet-update:'.$clientRequestId.':'.$type->value)->toString()
                     : (string) Str::uuid(),
-                'reason' => 'Diajukan dari pembaruan outlet aplikasi versi lama.',
+                'reason' => 'Melengkapi data toko dari aplikasi.',
                 'payload' => $payload,
             ], Arr::only($media, $type->mediaFields()));
         } catch (OutletRequestRuleException $refusal) {
@@ -488,7 +488,7 @@ class OutletController extends Controller
                 ?? throw new ResourceNotFoundException('Arsip perubahan outlet tidak ditemukan');
 
             if ($sourceArchive->outlet_detail_id === null && ! $outlet->isWhollyCoveredBy($user)) {
-                abort(403, 'Memulihkan arsip master memerlukan akses ke semua titik outlet ini.');
+                abort(403, 'Memulihkan arsip master memerlukan akses ke semua cabang outlet ini.');
             }
 
             $restoreArchive = $this->maintenance->restore($outlet, $sourceArchive, $user, $this->archiveRequestMeta($request));
@@ -516,7 +516,7 @@ class OutletController extends Controller
         $outlet = $this->visibleOutlet($user, $id);
 
         if (Gate::forUser($user)->denies('delete', $outlet)) {
-            abort(403, 'Menghapus outlet memerlukan izin hapus dan akses ke semua titik outlet ini.');
+            abort(403, 'Menghapus outlet memerlukan izin hapus dan akses ke semua cabang outlet ini.');
         }
 
         $outlet->delete();

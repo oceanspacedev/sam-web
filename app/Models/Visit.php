@@ -136,7 +136,7 @@ class Visit extends Model
             return null;
         }
 
-        return ($request->type === OutletRequestType::MoveDetail ? 'Alamat baru ' : 'Gerai baru ').$outcome;
+        return ($request->type === OutletRequestType::MoveDetail ? 'Alamat baru ' : 'Cabang baru ').$outcome;
     }
 
     public function snapshotFor(?User $viewer): ?array

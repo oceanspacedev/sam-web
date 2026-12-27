@@ -39,7 +39,7 @@ test('an import updates a master only for someone who covers every point, throug
     $partial = $this->scopedUser([$this->a], ['Import:Outlet']);
 
     expect(fn () => (new OutletImport('update', $partial->id))->model($row, 2))
-        ->toThrow(Exception::class, 'semua titik');
+        ->toThrow(Exception::class, 'semua cabang');
     expect($outlet->fresh()->nama_outlet)->toBe('TOKO LAMA');
 
     $whole = $this->scopedUser([$this->a, $this->b], ['Import:Outlet']);

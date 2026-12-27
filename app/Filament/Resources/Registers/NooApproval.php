@@ -187,7 +187,7 @@ class NooApproval
                 ->required(),
             Placeholder::make('final_step')
                 ->label('Persetujuan')
-                ->content('Kode dan limit sudah ditetapkan. Persetujuan ini membuat outlet dan gerai pertamanya.')
+                ->content('Kode dan limit sudah ditetapkan. Persetujuan ini membuat outlet beserta data tokonya.')
                 ->visible(fn (?Register $record): bool => ! self::setsTerms($record)),
         ];
     }
@@ -215,7 +215,7 @@ class NooApproval
             'existing_outlet_id' => $existing->id,
             'message' => "Kode {$kodeOutlet} sudah dipakai {$existing->nama_outlet}"
                 .($existing->trashed() ? ' (dihapus)' : '')
-                .'. Gunakan kode lain, atau buka Pengajuan Outlet dan alihkan NOO ini ke master tersebut (Tambah Titik, Pindah Toko, Koreksi, Buka Kembali) atau tandai Duplikat.',
+                .'. Gunakan kode lain, atau buka Pengajuan Outlet dan alihkan NOO ini ke master tersebut (Tambah Cabang, Pindah Alamat, Betulkan Data, Buka Lagi) atau tandai Duplikat.',
         ];
     }
 

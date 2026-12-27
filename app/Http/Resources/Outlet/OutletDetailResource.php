@@ -8,7 +8,7 @@ use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
 /**
- * One point (gerai) of an outlet, with its media.
+ * One point (the store or a branch) of an outlet, with its media.
  *
  * @mixin OutletDetail
  */

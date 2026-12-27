@@ -11,7 +11,6 @@ use App\Exceptions\Api\ResourceNotFoundException;
 use App\Models\ApprovalRequestStep;
 use App\Models\Outlet;
 use App\Models\OutletDetail;
-use App\Models\OutletObservation;
 use App\Models\OutletRequest;
 use App\Models\Register;
 use App\Models\User;
@@ -50,7 +49,7 @@ class OutletRequestEngine
      * New request about an existing customer. Retrying with the same
      * client_request_id returns the request created the first time.
      *
-     * @param  array{type: string, outlet_id: int, outlet_detail_id?: int|null, reason?: string|null, client_request_id: string, payload?: array, observation_id?: int|null, source_request_id?: int|null, draft?: bool}  $input
+     * @param  array{type: string, outlet_id: int, outlet_detail_id?: int|null, reason?: string|null, client_request_id: string, payload?: array, source_request_id?: int|null, draft?: bool}  $input
      * @param  array<string, string>  $media  staged media paths by column
      * @param  list<string>  $evidence  staged evidence paths
      */
@@ -80,17 +79,16 @@ class OutletRequestEngine
         }
 
         $proposal = $this->proposal->normalize($type, $outlet, $detail, $payload, $media, $draft);
-        $observation = $this->observationFor($type, $outlet, $detail, $input['observation_id'] ?? null, $source);
 
         try {
-            return DB::transaction(function () use ($actor, $input, $type, $outlet, $detail, $proposal, $evidence, $draft, $source, $observation): OutletRequest {
+            return DB::transaction(function () use ($actor, $input, $type, $outlet, $detail, $proposal, $evidence, $draft, $source): OutletRequest {
                 if (! $draft) {
                     $this->lockForWriting($outlet->id, $type, $actor->id);
                     [$outlet, $detail] = $this->lockedTarget($outlet->id, $detail?->id);
                 }
 
                 $this->assertSubmittable($actor, $type, $outlet, $detail, $proposal, $draft);
-                $this->claimLinks($source, $observation);
+                $this->assertNotReapplied($source);
 
                 if (! $draft && $type->isHelpReport()) {
                     $this->assertReportable($actor, $type, $outlet, $detail, $proposal, $input['reason'] ?? null, $evidence);
@@ -109,7 +107,6 @@ class OutletRequestEngine
                     'outlet_detail_id' => $detail?->id,
                     'register_id' => $source?->register_id,
                     'parent_request_id' => $source?->id,
-                    'observation_id' => $observation?->id,
                     'reason' => $input['reason'] ?? null,
                     'payload' => $proposal,
                     'evidence' => $evidence,
@@ -118,7 +115,6 @@ class OutletRequestEngine
                 ]);
                 $request->save();
 
-                $observation?->forceFill(['follow_up_request_id' => $request->id])->save();
                 $this->record($request, $draft ? 'DRAFT_SAVED' : 'SUBMITTED', null, $request->status, $actor, $request->reason, $source ? ['source_request_id' => $source->id] : null);
 
                 if (! $draft && $this->launch($request, $outlet, $detail, $actor)) {
@@ -462,7 +458,7 @@ class OutletRequestEngine
 
         if ($request->type === Type::AddDetail) {
             [$outlet] = $this->lockedTarget($request->outlet_id);
-            $this->applier->withdrawPoint($request, $outlet, $actor, 'Pengajuan gerai '.mb_strtolower($to->label()).($reason ? ': '.$reason : '.'));
+            $this->applier->withdrawPoint($request, $outlet, $actor, 'Pengajuan cabang '.mb_strtolower($to->label()).($reason ? ': '.$reason : '.'));
         }
 
         if ($request->type === Type::Noo && $to === Status::Rejected) {
@@ -524,7 +520,7 @@ class OutletRequestEngine
         $proposal = $this->withoutRepeats($type, $outlet, $detail, $proposal);
 
         if (! $this->authority->covers($actor, $this->authority->scopesOf($type, $outlet, $detail, $proposal))) {
-            throw new ForbiddenException('Tindakan pengganti menyentuh titik atau wilayah di luar akses Anda.');
+            throw new ForbiddenException('Tindakan pengganti menyentuh cabang atau wilayah di luar akses Anda.');
         }
 
         $replacement = OutletRequest::query()->create([
@@ -626,7 +622,7 @@ class OutletRequestEngine
             $this->proposal->assertTargetAllows($request->type, $outlet, $detail, $request->payload ?? []);
 
             if (! $this->authority->reaches($actor, $request)) {
-                throw new ForbiddenException('Sasaran pengajuan kini mencakup titik atau wilayah di luar akses Anda.');
+                throw new ForbiddenException('Sasaran pengajuan kini mencakup cabang atau wilayah di luar akses Anda.');
             }
 
             return null;
@@ -845,8 +841,8 @@ class OutletRequestEngine
 
         if (! $completesOwner && ! $this->authority->canSubmit($actor, $type, $outlet, $detail, $proposal, $draft)) {
             throw new ForbiddenException($type->targetsWholeOutlet()
-                ? 'Tindakan seluruh outlet memerlukan akses ke semua titik outlet ini.'
-                : 'Anda tidak memiliki akses untuk mengajukan perubahan pada titik atau wilayah ini.');
+                ? 'Pengajuan ini memerlukan akses ke semua cabang outlet ini.'
+                : 'Anda tidak memiliki akses untuk mengajukan perubahan pada toko atau wilayah ini.');
         }
 
         if (! $draft) {
@@ -887,7 +883,7 @@ class OutletRequestEngine
             : null;
 
         if ($detail && ! $this->authority->covers($actor, [OutletRequestAuthority::scopeOf($detail)])) {
-            throw new ForbiddenException('Titik tersebut di luar akses Anda.');
+            throw new ForbiddenException('Cabang tersebut di luar akses Anda.');
         }
 
         return [$outlet, $detail];
@@ -983,7 +979,7 @@ class OutletRequestEngine
     private function detailOf(Outlet $outlet, mixed $detailId): OutletDetail
     {
         return $outlet->details->firstWhere('id', (int) $detailId)
-            ?? throw OutletRequestRuleException::because('detail_required', 'Pilih titik milik outlet ini.');
+            ?? throw OutletRequestRuleException::because('detail_required', 'Pilih toko atau cabang outlet ini.');
     }
 
     private function sourceRequest(User $actor, Type $type, Outlet $outlet, ?OutletDetail $detail, mixed $sourceId): ?OutletRequest
@@ -1006,45 +1002,16 @@ class OutletRequestEngine
         return $source;
     }
 
-    private function observationFor(Type $type, Outlet $outlet, ?OutletDetail $detail, mixed $observationId, ?OutletRequest $source): ?OutletObservation
+    private function assertNotReapplied(?OutletRequest $source): void
     {
-        if ($source?->observation_id && filled($observationId) && (int) $observationId !== (int) $source->observation_id) {
-            throw OutletRequestRuleException::because('invalid_observation', 'Pengajuan ulang tetap memakai catatan kunjungan pengajuan asal.');
+        if (! $source) {
+            return;
         }
 
-        $observationId = filled($observationId) ? $observationId : $source?->observation_id;
+        OutletRequest::query()->whereKey($source->id)->lockForUpdate()->value('id');
 
-        if (blank($observationId)) {
-            return null;
-        }
-
-        $observation = OutletObservation::query()->where('outlet_id', $outlet->id)->find($observationId)
-            ?? throw OutletRequestRuleException::because('invalid_observation', 'Catatan kunjungan tidak ditemukan pada outlet ini.');
-
-        if (! in_array($type, [Type::CloseDetail, Type::CloseOutlet], true)
-            || ($type === Type::CloseDetail && (int) $observation->outlet_detail_id !== (int) $detail?->id)) {
-            throw OutletRequestRuleException::because('invalid_observation', 'Catatan kunjungan hanya dapat ditindaklanjuti dengan penutupan titik yang dicatat atau penutupan seluruh outlet.');
-        }
-
-        return $observation;
-    }
-
-    private function claimLinks(?OutletRequest $source, ?OutletObservation $observation): void
-    {
-        if ($source) {
-            OutletRequest::query()->whereKey($source->id)->lockForUpdate()->value('id');
-
-            if (OutletRequest::query()->where('parent_request_id', $source->id)->exists()) {
-                throw OutletRequestRuleException::because('already_reapplied', 'Pengajuan ini sudah diajukan ulang.', status: 409);
-            }
-        }
-
-        $followUp = $observation
-            ? OutletObservation::query()->whereKey($observation->id)->lockForUpdate()->first()?->followUpRequest
-            : null;
-
-        if ($followUp && ! in_array($followUp->status, [Status::Rejected, Status::Cancelled], true)) {
-            throw OutletRequestRuleException::because('observation_followed_up', 'Catatan kunjungan ini sudah ditindaklanjuti pengajuan lain.', status: 409);
+        if (OutletRequest::query()->where('parent_request_id', $source->id)->exists()) {
+            throw OutletRequestRuleException::because('already_reapplied', 'Pengajuan ini sudah diajukan ulang.', status: 409);
         }
     }
 

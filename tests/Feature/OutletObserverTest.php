@@ -75,3 +75,16 @@ test('outlet without register id does not sync registers by matching kode outlet
 
     expect($register->refresh()->kode_outlet)->toBe('OLD-CODE');
 });
+
+test('a store without branches keeps the name of its outlet, a branch keeps its own', function () {
+    $outlet = Outlet::factory()->create(outletObserverHierarchy() + ['nama_outlet' => 'TOKO LAMA']);
+    $outlet->details()->update(['name' => 'NAMA YANG TERTINGGAL']);
+    $outlet->update(['nama_outlet' => 'TOKO BARU']);
+
+    expect($outlet->details()->pluck('name')->all())->toBe(['TOKO BARU']);
+
+    $outlet->details()->create(['name' => 'CABANG PASAR', ...$outlet->only(['badanusaha_id', 'divisi_id', 'region_id', 'cluster_id'])]);
+    $outlet->update(['nama_outlet' => 'GRUP TOKO']);
+
+    expect($outlet->details()->orderBy('id')->pluck('name')->all())->toBe(['TOKO BARU', 'CABANG PASAR']);
+});

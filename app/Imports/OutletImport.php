@@ -198,7 +198,7 @@ class OutletImport implements OnEachRow, ShouldQueue, WithChunkReading, WithEven
         $importer = $this->importer();
 
         if ($existing && $importer && ! $existing->isWhollyCoveredBy($importer)) {
-            throw new Exception("User import tidak memiliki akses ke semua titik outlet {$lookupCode}.");
+            throw new Exception("User import tidak memiliki akses ke semua cabang outlet {$lookupCode}.");
         }
 
         if ($importer && ! app(OutletRequestAuthority::class)->covers($importer, [[$badanusahaId, $divisiId, $regionId, $clusterId]])) {

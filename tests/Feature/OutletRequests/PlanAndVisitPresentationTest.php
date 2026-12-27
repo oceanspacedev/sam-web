@@ -154,7 +154,7 @@ test('the visit view shows the point as it was visited, not the master, and only
     $this->actingAs($this->supervisor);
 
     Livewire::test(ViewVisit::class, ['record' => $visit->id])
-        ->assertSee('Gerai Dikunjungi')
+        ->assertSee('Toko yang Dikunjungi')
         ->assertSee('Jl. Cabang 2')
         ->assertSee('DIST-CABANG')
         ->assertSee('REG CABANG')

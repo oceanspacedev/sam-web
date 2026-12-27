@@ -86,7 +86,7 @@ function visitAt($test, OutletDetail $point, string $latlong): TestResponse
 test('a new point can be visited as soon as it is submitted, and becomes official on approval', function () {
     $id = askNewPoint($this)->assertCreated()
         ->assertJsonPath('data.status', 'PENDING')
-        ->assertJsonPath('meta.message', 'Gerai baru sudah bisa dikunjungi. Persetujuan menyusul.')
+        ->assertJsonPath('meta.message', 'Cabang baru sudah bisa dikunjungi. Persetujuan menyusul.')
         ->json('data.id');
     $point = OutletDetail::query()->where('source_request_id', $id)->sole();
 
@@ -95,7 +95,7 @@ test('a new point can be visited as soon as it is submitted, and becomes officia
         ->assertJsonPath('data.details.1.approval_status', 'PENDING');
     $visitId = visitAt($this, $point, NEW_PLACE)->assertOk()
         ->assertJsonPath('data.outlet_detail_id', $point->id)
-        ->assertJsonPath('data.approval_note', 'Gerai baru menunggu persetujuan')
+        ->assertJsonPath('data.approval_note', 'Cabang baru menunggu persetujuan')
         ->json('data.id');
 
     decideAs($this, $this->approver, $id, 'APPROVE')->assertOk()->assertJsonPath('data.outlet_detail_id', $point->id);
@@ -153,8 +153,8 @@ test('a rejected new point closes, keeps its visits marked, and comes back when 
     decideAs($this, $this->approver, $id, 'REJECT', 'Bukan cabang')->assertOk();
 
     expect($point->fresh()->operational_status)->toBe(OperationalStatus::Closed)
-        ->and($point->fresh()->status_reason)->toBe('Pengajuan gerai ditolak: Bukan cabang')
-        ->and(Visit::query()->findOrFail($visitId)->approvalNote())->toBe('Gerai baru ditolak');
+        ->and($point->fresh()->status_reason)->toBe('Pengajuan cabang ditolak: Bukan cabang')
+        ->and(Visit::query()->findOrFail($visitId)->approvalNote())->toBe('Cabang baru ditolak');
     Visit::query()->whereKey($visitId)->update(['check_out_time' => now(), 'tanggal_visit' => today()->subDay()]);
     visitAt($this, $point, NEW_PLACE)->assertStatus(400)->assertJsonPath('data.reason', 'detail_inactive');
     ask($this, ['type' => 'REOPEN_DETAIL', 'outlet_detail_id' => $point->id, 'reason' => 'Buka'])
@@ -169,7 +169,7 @@ test('a rejected new point closes, keeps its visits marked, and comes back when 
         ->alamat_outlet->toBe('Jl. Dua 22')
         ->source_request_id->toBe($again)
         ->and($this->outlet->details()->count())->toBe(2)
-        ->and(Visit::query()->findOrFail($visitId)->approvalNote())->toBe('Gerai baru menunggu persetujuan');
+        ->and(Visit::query()->findOrFail($visitId)->approvalNote())->toBe('Cabang baru menunggu persetujuan');
     visitAt($this, $point, NEW_PLACE)->assertOk();
 });
 
@@ -201,7 +201,7 @@ test('a moved store is visited at its new address before the approval, and only 
         'type' => 'MOVE_DETAIL', 'outlet_detail_id' => $this->primary->id, 'reason' => 'Pindah',
         'payload' => ['alamat_outlet' => 'Jl. Pindah 9', 'distric' => 'D9', 'latlong' => NEW_PLACE], ...$this->pointMedia(),
     ])->assertCreated()
-        ->assertJsonPath('meta.message', 'Gerai sudah bisa dikunjungi di alamat baru. Persetujuan menyusul.')
+        ->assertJsonPath('meta.message', 'Alamat baru sudah bisa dikunjungi. Persetujuan menyusul.')
         ->json('data.id');
 
     expect($this->primary->fresh()->latlong)->toBe('-6.200000,106.800000');
@@ -587,7 +587,7 @@ test('the admin panel shows which points and visits still wait, and what a rejec
 
     Livewire::test(DetailsRelationManager::class, ['ownerRecord' => Outlet::find($this->outlet->id), 'pageClass' => ViewOutlet::class])
         ->assertSee('Menunggu Persetujuan')->assertSee('Resmi');
-    Livewire::test(ListVisits::class)->call('loadTable')->assertSee('Gerai baru menunggu persetujuan');
+    Livewire::test(ListVisits::class)->call('loadTable')->assertSee('Cabang baru menunggu persetujuan');
     Livewire::test(ViewOutletRequest::class, ['record' => $id])
         ->assertSee('Kunjungan sebelum ada keputusan')
         ->mountAction('reject')

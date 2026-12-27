@@ -423,35 +423,6 @@ test('a route whose role no longer exists stays stuck instead of skipping the st
     $this->actingAs($this->ar, 'sanctum')->postJson("/api/outlet-requests/{$id}/decision", ['action' => 'APPROVE'])->assertForbidden();
 });
 
-test('a field observation is idempotent, changes nothing, and can lead to a closure request', function () {
-    $point = $this->primaryPoint($this->outlet);
-    $body = ['outlet_detail_id' => $point->id, 'reason' => 'Toko tutup saat dikunjungi', 'latlong' => '-6.2,106.8', 'client_request_id' => (string) Str::uuid()];
-
-    $first = $this->actingAs($this->sales, 'sanctum')
-        ->post("/api/outlet/{$this->outlet->id}/observations", [...$body, 'evidence' => UploadedFile::fake()->image('foto.jpg')], ['Accept' => 'application/json'])
-        ->assertCreated()
-        ->assertJsonPath('data.follow_up_request', null);
-    $this->postJson("/api/outlet/{$this->outlet->id}/observations", $body)->assertOk()->assertJsonPath('data.id', $first->json('data.id'));
-
-    expect($point->fresh()->operational_status)->toBe(OperationalStatus::Active);
-
-    $second = $this->point($this->outlet, $this->jakarta);
-    $this->actingAs($this->sales, 'sanctum')->postJson("/api/outlet/{$this->outlet->id}/observations", [...$body, 'outlet_detail_id' => $second->id, 'client_request_id' => (string) Str::uuid()])->assertCreated();
-    $requestId = submitRequest($this, $this->sales, [
-        'type' => 'CLOSE_DETAIL', 'outlet_id' => $this->outlet->id, 'outlet_detail_id' => $point->id,
-        'reason' => 'Usaha berhenti', 'observation_id' => $first->json('data.id'), 'payload' => ['closure_type' => 'PERMANENT'],
-    ])->assertCreated()->json('data.id');
-
-    $this->actingAs($this->sales, 'sanctum')->getJson("/api/outlet/{$this->outlet->id}/observations")
-        ->assertOk()
-        ->assertJsonPath('meta.pagination.total', 2)
-        ->assertJsonPath('data.1.follow_up_request.id', $requestId);
-
-    $this->actingAs($this->requester([$this->orgUnit('SMG')]), 'sanctum')
-        ->postJson("/api/outlet/{$this->outlet->id}/observations", [...$body, 'client_request_id' => (string) Str::uuid()])
-        ->assertNotFound();
-});
-
 test('a point correction into another cluster needs that cluster: sales of one cluster are refused, a regional supervisor is not', function () {
     $clusterB = Cluster::create([
         'code' => 'CLUS_JKT_B', 'name' => 'CLUS JKT B',

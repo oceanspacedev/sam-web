@@ -138,7 +138,7 @@ class ManualVisits
         if ($visit?->outlet_detail_id && (int) $visit->outlet_detail_id !== $pointId) {
             throw OutletRequestRuleException::because(
                 'other_point_visited',
-                'Hari itu sudah ada check-in di '.($visit->outlet_detail_snapshot['name'] ?? 'gerai lain').' untuk outlet ini. Laporkan jam pulangnya untuk gerai itu.',
+                'Hari itu sudah ada check-in di '.($visit->outlet_detail_snapshot['name'] ?? 'cabang lain').' untuk outlet ini. Laporkan jam pulangnya untuk tempat itu.',
                 ['visit_id' => $visit->id, 'outlet_detail_id' => $visit->outlet_detail_id],
             );
         }

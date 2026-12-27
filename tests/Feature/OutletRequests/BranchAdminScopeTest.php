@@ -1,24 +1,18 @@
 <?php
 
 use AnourValar\EloquentSerialize\Facades\EloquentSerializeFacade;
-use App\Enums\OutletRequestStatus;
-use App\Enums\OutletRequestType;
 use App\Filament\Exports\OutletExporter;
 use App\Filament\Resources\Outlets\OutletResource;
 use App\Filament\Resources\Outlets\Pages\ListOutlets;
 use App\Filament\Resources\Outlets\Pages\ViewOutlet;
 use App\Filament\Resources\Outlets\RelationManagers\ChangeArchivesRelationManager;
 use App\Filament\Resources\Outlets\RelationManagers\DetailsRelationManager;
-use App\Filament\Resources\Outlets\RelationManagers\ObservationsRelationManager;
-use App\Models\OutletObservation;
-use App\Models\OutletRequest;
 use App\Services\OutletRequests\OutletMaintenance;
 use App\Support\VisitTargetSelectOptions;
 use Filament\Actions\Exports\Models\Export;
 use Filament\Facades\Filament;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Storage;
-use Illuminate\Support\Str;
 use Livewire\Livewire;
 use Tests\Concerns\BuildsOutletLifecycle;
 
@@ -113,20 +107,11 @@ test('an admin covering every point still sees the primary point, with a note th
 
     Livewire::test(ViewOutlet::class, ['record' => $this->outlet->id])
         ->assertSee('Jl. Pusat 1')
-        ->assertSee('Gerai lain ada di tab Titik / Gerai')
+        ->assertSee('Yang lain ada di tab Toko & Cabang')
         ->assertActionVisible('edit');
 });
 
-test('the points tab shows the media of covered points and the notes tab their observations with the follow-up', function () {
-    $requester = $this->requester([$this->a, $this->b]);
-    $noteA = OutletObservation::query()->create(['outlet_id' => $this->outlet->id, 'outlet_detail_id' => $this->pointA->id, 'user_id' => $requester->id, 'client_request_id' => (string) Str::uuid(), 'reason' => 'Tutup pusat']);
-    $noteB = OutletObservation::query()->create(['outlet_id' => $this->outlet->id, 'outlet_detail_id' => $this->pointB->id, 'user_id' => $requester->id, 'client_request_id' => (string) Str::uuid(), 'reason' => 'Rolling door tertutup', 'evidence' => ['bukti/tutup.jpg']]);
-    $followUp = OutletRequest::query()->create([
-        'type' => OutletRequestType::CloseDetail, 'status' => OutletRequestStatus::Pending, 'requested_by_id' => $requester->id,
-        'client_request_id' => (string) Str::uuid(), 'outlet_id' => $this->outlet->id, 'outlet_detail_id' => $this->pointB->id,
-        'observation_id' => $noteB->id, 'payload' => ['closure_type' => 'PERMANENT'],
-    ]);
-    $noteB->forceFill(['follow_up_request_id' => $followUp->id])->save();
+test('the points tab shows the media of covered points', function () {
     $this->actingAs($this->adminB);
 
     Livewire::test(DetailsRelationManager::class, ['ownerRecord' => $this->outlet, 'pageClass' => ViewOutlet::class])
@@ -134,12 +119,4 @@ test('the points tab shows the media of covered points and the notes tab their o
         ->assertCanNotSeeTableRecords([$this->pointA])
         ->assertTableColumnStateSet('poto_depan', 'cabang/depan.jpg', $this->pointB)
         ->assertTableColumnStateSet('video', 'cabang/video.mp4', $this->pointB);
-
-    Livewire::test(ObservationsRelationManager::class, ['ownerRecord' => $this->outlet, 'pageClass' => ViewOutlet::class])
-        ->assertCanSeeTableRecords([$noteB])
-        ->assertCanNotSeeTableRecords([$noteA])
-        ->assertTableColumnFormattedStateSet('followUpRequest.status', 'Tutup Titik · Menunggu Persetujuan', $noteB)
-        ->assertSee('tutup.jpg');
-
-    expect($this->pointB->fresh()->operational_status->value)->toBe('ACTIVE');
 });

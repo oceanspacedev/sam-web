@@ -97,7 +97,7 @@ class OutletRequestActions
     {
         return self::decision('reject', 'Tolak', 'heroicon-o-x-circle', 'danger', 'can_reject', 'REJECT')
             ->modalDescription(fn (OutletRequest $record): ?string => match (true) {
-                $record->type === OutletRequestType::AddDetail => 'Gerai baru ini ditutup dan tidak bisa dikunjungi lagi. Kunjungan yang sudah terjadi tetap tercatat dengan tanda ditolak.',
+                $record->type === OutletRequestType::AddDetail => 'Cabang baru ini ditutup dan tidak bisa dikunjungi lagi. Kunjungan yang sudah terjadi tetap tercatat dengan tanda ditolak.',
                 $record->visits()->exists() => 'Kunjungan di lokasi usulan tetap tercatat dengan tanda ditolak.',
                 default => null,
             });
@@ -147,7 +147,7 @@ class OutletRequestActions
             ->icon('heroicon-o-document-duplicate')
             ->color('gray')
             ->visible(fn (OutletRequest $record): bool => self::can($record, 'can_redirect'))
-            ->modalDescription('Gerai yang sama sudah terdaftar dengan data yang benar. NOO ditutup dan ditautkan ke titik tersebut; tidak ada master, titik, atau NOO sukses tambahan.')
+            ->modalDescription('Toko yang sama sudah terdaftar dengan data yang benar. NOO ditutup dan ditautkan ke toko tersebut; tidak ada outlet, cabang, atau NOO sukses tambahan.')
             ->schema(fn (OutletRequest $record): array => [
                 self::masterSelect($record),
                 self::pointSelect()->required(),
@@ -238,7 +238,7 @@ class OutletRequestActions
     private static function pointSelect(): Select
     {
         return Select::make('outlet_detail_id')
-            ->label('Titik')
+            ->label('Toko / Cabang')
             ->options(fn (Get $get): array => $get('outlet_id')
                 ? OutletDetail::query()->where('outlet_id', $get('outlet_id'))->visibleTo(Auth::user())->orderBy('id')->get()
                     ->mapWithKeys(fn (OutletDetail $point): array => [$point->id => $point->name.' — '.$point->alamat_outlet.' ('.$point->operational_status?->label().')'])

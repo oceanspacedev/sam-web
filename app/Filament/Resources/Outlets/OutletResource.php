@@ -10,7 +10,6 @@ use App\Filament\Resources\Outlets\Pages\ListOutlets;
 use App\Filament\Resources\Outlets\Pages\ViewOutlet;
 use App\Filament\Resources\Outlets\RelationManagers\ChangeArchivesRelationManager;
 use App\Filament\Resources\Outlets\RelationManagers\DetailsRelationManager;
-use App\Filament\Resources\Outlets\RelationManagers\ObservationsRelationManager;
 use App\Filament\Resources\Outlets\RelationManagers\OutletRequestsRelationManager;
 use App\Models\Outlet;
 use App\Models\OutletDetail;
@@ -362,11 +361,11 @@ class OutletResource extends Resource
                                     TextEntry::make('nama_outlet')
                                         ->label('Nama Outlet'),
                                     TextEntry::make('point_name')
-                                        ->label('Gerai')
+                                        ->label('Toko / Cabang')
                                         ->state(self::pointState('name'))
                                         ->placeholder('-'),
                                     TextEntry::make('point_status')
-                                        ->label('Status Gerai')
+                                        ->label('Status Toko / Cabang')
                                         ->state(self::pointState('operational_status'))
                                         ->badge()
                                         ->formatStateUsing(fn (OperationalStatus $state): string => $state->label())
@@ -525,7 +524,7 @@ class OutletResource extends Resource
                 'AMBIGUOUS_CODE', 'NESTED_CODE' => 'Kode cabang tidak unik atau bertingkat',
                 'PARENT_SCOPE', 'POINT_SCOPE' => 'Badan usaha atau divisi berbeda',
                 'BRANCH_DELETED', 'BRANCH_CLOSED', 'PARENT_DELETED', 'PARENT_CLOSED' => 'Induk atau cabang sudah tutup atau diarsipkan',
-                'BRANCH_POINTS', 'PARENT_POINTS' => 'Jumlah gerai perlu diperiksa',
+                'BRANCH_POINTS', 'PARENT_POINTS' => 'Jumlah cabang perlu diperiksa',
                 'REGISTER_CONFLICT' => 'Register terhubung ke outlet lain',
                 'OPEN_REQUEST' => 'Masih ada pengajuan terbuka',
                 default => 'Periksa hubungan cabang dengan outlet induk',
@@ -583,7 +582,7 @@ class OutletResource extends Resource
                     ->label('Nomor Telepon Outlet')
                     ->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('point_name')
-                    ->label('Gerai')
+                    ->label('Toko / Cabang')
                     ->state(self::pointState('name'))
                     ->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('distric')
@@ -780,14 +779,13 @@ class OutletResource extends Resource
     {
         $count = $record->relationLoaded('details') ? $record->details->count() : 0;
 
-        return $count > 1 ? 'Data fisik dari gerai '.self::shownPoint($record)?->name.'. Gerai lain ada di tab Titik / Gerai.' : null;
+        return $count > 1 ? 'Alamat dan foto dari '.self::shownPoint($record)?->name.'. Yang lain ada di tab Toko & Cabang.' : null;
     }
 
     public static function getRelations(): array
     {
         return [
             DetailsRelationManager::class,
-            ObservationsRelationManager::class,
             OutletRequestsRelationManager::class,
             ChangeArchivesRelationManager::class,
         ];

@@ -118,11 +118,6 @@ class Outlet extends Model
         return $this->hasMany(OutletRequest::class);
     }
 
-    public function observations(): HasMany
-    {
-        return $this->hasMany(OutletObservation::class);
-    }
-
     public function isOperational(): bool
     {
         return $this->operational_status === null || $this->operational_status === OperationalStatus::Active;

@@ -41,7 +41,7 @@ class OutletMaintenance
     {
         if (filled($detailId)) {
             return $accessible->firstWhere('id', (int) $detailId)
-                ?? throw OutletRequestRuleException::because('detail_required', 'Pilih titik milik outlet ini yang dapat Anda akses.');
+                ?? throw OutletRequestRuleException::because('detail_required', 'Pilih toko atau cabang outlet ini yang dapat Anda akses.');
         }
 
         if ($accessible->count() === 1) {
@@ -50,7 +50,7 @@ class OutletMaintenance
 
         throw OutletRequestRuleException::because(
             'detail_required',
-            'Outlet ini memiliki beberapa titik. Pilih titik yang diubah (outlet_detail_id).',
+            'Outlet ini punya beberapa cabang. Pilih yang diubah (outlet_detail_id).',
             ['details' => $accessible->map(fn (OutletDetail $detail) => ['id' => $detail->id, 'name' => $detail->name])->values()->all()],
         );
     }
@@ -90,7 +90,7 @@ class OutletMaintenance
             : null;
 
         if ($archive->outlet_detail_id && ! $point) {
-            throw OutletRequestRuleException::because('detail_required', 'Titik arsip ini tidak ditemukan.');
+            throw OutletRequestRuleException::because('detail_required', 'Cabang di arsip ini tidak ditemukan.');
         }
 
         $restored = $point

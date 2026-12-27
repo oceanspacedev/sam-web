@@ -159,7 +159,7 @@ test('a report is about the store that was checked in at', function () {
     $visit = $checkIn();
 
     $this->actingAs($this->tm, 'sanctum')->postJson("/api/outlet-requests/{$id}/decision", ['action' => 'APPROVE'])
-        ->assertStatus(422)->assertJsonPath('meta.message', 'Hari itu sudah ada check-in di Cabang Barat untuk outlet ini. Laporkan jam pulangnya untuk gerai itu.');
+        ->assertStatus(422)->assertJsonPath('meta.message', 'Hari itu sudah ada check-in di Cabang Barat untuk outlet ini. Laporkan jam pulangnya untuk tempat itu.');
     $this->actingAs($this->tm, 'sanctum')->postJson("/api/outlet-requests/{$id}/decision", ['action' => 'REJECT', 'reason' => 'Salah gerai'])->assertOk();
 
     $right = reportedVisit($this, point: $branch);

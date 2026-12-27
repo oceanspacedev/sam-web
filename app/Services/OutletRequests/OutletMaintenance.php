@@ -83,7 +83,8 @@ class OutletMaintenance
             );
         }
 
-        $old = $archive->old_values ?? [];
+        // Only what that change touched: the rest may have been filled in or corrected since.
+        $old = Arr::only($archive->old_values ?? [], $archive->changed_fields ?: array_keys($archive->old_values ?? []));
         $point = $archive->outlet_detail_id
             ? $outlet->details()->whereKey($archive->outlet_detail_id)->first()
             : null;

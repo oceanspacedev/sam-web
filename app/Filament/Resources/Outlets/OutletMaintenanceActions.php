@@ -86,7 +86,7 @@ class OutletMaintenanceActions
             ->color('warning')
             ->requiresConfirmation()
             ->modalHeading('Restore data outlet dari arsip?')
-            ->modalDescription('Nilai lama di arsip ini dikembalikan. Perubahan dari pengajuan yang disetujui tidak dapat dipulihkan langsung.')
+            ->modalDescription('Nilai lama di arsip ini dikembalikan. Isian baru di bagian yang sama ikut diganti, dan masih bisa di-restore dari arsip berikutnya. Perubahan dari pengajuan yang disetujui tidak dapat dipulihkan langsung.')
             ->visible(fn (OutletChangeArchive $record): bool => blank($record->restored_at)
                 && in_array($record->action, OutletMaintenance::RESTORABLE_ACTIONS, true)
                 && (Gate::allows('Reset:Outlet') || Gate::allows('Update:Outlet')))

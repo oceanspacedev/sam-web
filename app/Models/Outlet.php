@@ -5,7 +5,6 @@ namespace App\Models;
 use App\Enums\OperationalStatus;
 use App\Services\RegisterAttributeService;
 use App\Support\OrganizationalEffectiveGrants;
-use App\Traits\CleansUpMedia;
 use App\Traits\HasOrganizationalScope;
 use Closure;
 use DateTimeInterface;
@@ -21,7 +20,6 @@ use Illuminate\Database\Eloquent\SoftDeletes;
 
 class Outlet extends Model
 {
-    use CleansUpMedia;
     use HasFactory;
     use HasOrganizationalScope;
     use SoftDeletes;
@@ -129,15 +127,6 @@ class Outlet extends Model
     {
         return $this->operational_status === null || $this->operational_status === OperationalStatus::Active;
     }
-
-    protected array $mediaCleanupFields = [
-        'poto_shop_sign',
-        'poto_depan',
-        'poto_kiri',
-        'poto_kanan',
-        'poto_ktp',
-        'video',
-    ];
 
     public const CHANGE_ARCHIVE_FIELDS = [
         'kode_outlet',

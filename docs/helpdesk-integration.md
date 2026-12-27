@@ -67,6 +67,5 @@ SAM tidak mengirim webhook. Helpdesk selalu membaca keadaan terbaru, dan menampi
 ## Urutan rilis
 
 1. Pasang SAM Web dan jalankan migrasi `2026_12_27_000000` dan `2026_12_27_000100`.
-2. Rilis SAM App versi berikutnya. Aplikasi 2.9.0 tetap jalan, tetapi belum punya form laporan dan
-   menampilkan dua jenis pengajuan baru dengan nama mentahnya.
+2. Rilis SAM App 3.0.0. Aplikasi 2.8.1 tetap jalan, tetapi belum punya form laporan.
 3. Hubungkan helpdesk seperti di atas. Boleh kapan saja setelah langkah 1.

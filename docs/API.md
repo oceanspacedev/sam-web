@@ -980,7 +980,8 @@ Input:
 | `clus` | conditional | nullable string, max 255, code/name fallback |
 | `photo0` to `photo3` | no | image file `jpg,jpeg,png`, max 10240 KB |
 | `video` | yes | file validated by `VideoMimeOrSignature`, max 51200 KB. Optional for `X-App-Version` up to 2.8.2 or without that header |
-| `client_request_id` | no | UUID, one per form. Sending the same one again returns the first answer and stores nothing |
+| `client_request_id` | no | UUID, one per form content. Sending the same one again returns the first answer and stores nothing |
+| `replaces_request_ids[]` | no | UUIDs, at most 20. `client_request_id` of earlier sends of this store that got no answer before the form was changed. Those that arrived are withdrawn (request `CANCELLED`, registration deleted) and this one is stored. `409` with `data.reason = "registration_handled"` and nothing stored when one of them was already worked with: confirmed, decided, sent back, matched, planned or visited |
 | `attributes[<key>]` | per attribute | custom register attributes, see `GET /api/register-attributes` |
 
 Controller requires complete organizational hierarchy after resolving request values and current user defaults.

@@ -29,6 +29,7 @@ use App\Rules\VideoMimeOrSignature;
 use App\Services\FileUploadService;
 use App\Services\OutletRequests\OutletRequestEngine;
 use App\Services\RegisterAttributeService;
+use App\Services\Registers\ReplacedRegistrations;
 use App\Support\OrganizationalName;
 use App\Support\StorageDisk;
 use Exception;
@@ -52,6 +53,7 @@ class RegisterController extends Controller
         protected FileUploadService $fileUpload,
         protected OutletRequestEngine $outletRequests,
         protected RegisterAttributeService $registerAttributes,
+        protected ReplacedRegistrations $replacedRegistrations,
     ) {}
 
     public function submitLead(SubmitLeadRequest $request)
@@ -192,7 +194,7 @@ class RegisterController extends Controller
                 ];
             }
 
-            $register = Register::create($data);
+            $register = $this->store($request, $data);
 
             // Process media files using unified trait
             $mediaDispatched = $this->dispatchMediaJob('register', $register->id, $mediaQueue);
@@ -729,7 +731,7 @@ class RegisterController extends Controller
                 ]);
             }
 
-            $register = DB::transaction(fn (): Register => Register::create($data));
+            $register = $this->store($request, $data);
 
             if ($register) {
                 SendRegisterCreatedNotificationJob::dispatch($register->id, $user->id, $hierarchy);
@@ -856,6 +858,16 @@ class RegisterController extends Controller
         foreach ($paths as $path) {
             StorageDisk::delete($path, $this->fileUpload->disk());
         }
+    }
+
+    /** @param  array<string, mixed>  $data */
+    private function store(SubmitLeadRequest|SubmitNooRequest $request, array $data): Register
+    {
+        return DB::transaction(function () use ($request, $data): Register {
+            $this->replacedRegistrations->withdraw($request->user(), $request->validated('replaces_request_ids', []));
+
+            return Register::create($data);
+        });
     }
 
     /** Whether this registration was stored already and is sent again because its answer got lost. */

@@ -28,6 +28,9 @@ class SubmitLeadRequest extends FormRequest
     {
         $rules = [
             'client_request_id' => ['sometimes', 'nullable', 'uuid'],
+            // Earlier sends of this store that got no answer, before the form was changed.
+            'replaces_request_ids' => ['sometimes', 'array', 'max:20'],
+            'replaces_request_ids.*' => ['uuid'],
             'nama_outlet' => ['required', 'string', 'max:255'],
             'alamat_outlet' => ['required', 'string'],
             'nama_pemilik' => ['required', 'string', 'max:255'],

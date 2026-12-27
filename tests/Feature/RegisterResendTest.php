@@ -1,5 +1,7 @@
 <?php
 
+use App\Enums\ApprovalStepStatus;
+use App\Enums\OutletRequestStatus;
 use App\Http\Middleware\RateLimitUploads;
 use App\Jobs\SendRegisterCreatedNotificationJob;
 use App\Models\BadanUsaha;
@@ -9,6 +11,7 @@ use App\Models\Region;
 use App\Models\Register;
 use App\Models\Role;
 use App\Models\User;
+use App\Models\Visit;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
@@ -135,6 +138,69 @@ test('a malformed request id is refused', function (string $endpoint): void {
         ->assertUnprocessable()
         ->assertJsonValidationErrors('client_request_id');
 })->with(['noos', 'leads']);
+
+test('a registration changed after a lost answer takes the place of the first one', function (string $first, string $second): void {
+    sendRegistration($this, $first, ['client_request_id' => FIRST_SEND, 'nama_outlet' => 'Toko Ulnag'])->assertOk();
+    $replaced = Register::sole();
+
+    $changed = ['client_request_id' => OTHER_SEND, 'replaces_request_ids' => [FIRST_SEND], 'nama_outlet' => 'Toko Ulang', 'nomer_pemilik' => '0899'];
+    sendRegistration($this, $second, $changed)->assertOk();
+    sendRegistration($this, $second, $changed)->assertOk();
+
+    $kept = Register::sole();
+    expect([$kept->nama_outlet, $kept->nomer_tlp_outlet, $kept->type])->toBe(['Toko Ulang', '0899', $second === 'noos' ? 'NOO' : 'LEAD'])
+        ->and($replaced->fresh()->trashed())->toBeTrue()
+        ->and($replaced->outletRequests()->pluck('status')->all())->toBe($first === 'noos' ? [OutletRequestStatus::Cancelled] : [])
+        ->and($kept->outletRequests()->pluck('status')->all())->toBe($second === 'noos' ? [OutletRequestStatus::Pending] : []);
+})->with([
+    'NOO' => ['noos', 'noos'],
+    'LEAD' => ['leads', 'leads'],
+    'LEAD that should be a NOO' => ['leads', 'noos'],
+    'NOO that should be a LEAD' => ['noos', 'leads'],
+]);
+
+test('every earlier send is replaced, also when some never arrived', function (): void {
+    sendRegistration($this, 'noos', ['client_request_id' => FIRST_SEND])->assertOk();
+    sendRegistration($this, 'noos', ['client_request_id' => OTHER_SEND, 'replaces_request_ids' => ['c0ffee00-0000-4000-8000-000000000009', FIRST_SEND], 'nama_outlet' => 'Toko Baru'])->assertOk();
+
+    expect(Register::sole()->nama_outlet)->toBe('Toko Baru');
+});
+
+test('a changed resend is refused once the first registration was worked with', function (Closure $handle): void {
+    sendRegistration($this, 'noos', ['client_request_id' => FIRST_SEND])->assertOk();
+    $register = Register::sole();
+    $handle->call($this, $register);
+    $before = $register->fresh()->getAttributes();
+    $files = Storage::disk('public')->allFiles();
+
+    sendRegistration($this, 'noos', ['client_request_id' => OTHER_SEND, 'replaces_request_ids' => [FIRST_SEND], 'nama_outlet' => 'Toko Baru'])
+        ->assertStatus(409)
+        ->assertJsonPath('data.reason', 'registration_handled')
+        ->assertJsonPath('meta.message', 'Registrasi Toko Ulang sudah diterima dan sudah diproses, jadi perubahan terakhir tidak tersimpan. Cek di menu Register, lalu hapus draft ini.');
+
+    expect(Register::withTrashed()->sole()->getAttributes())->toBe($before)
+        ->and(Storage::disk('public')->allFiles())->toBe($files);
+})->with([
+    'AR filled in the code and limit' => function (Register $register): void {
+        Register::withoutEvents(fn () => $register->update(['status' => 'CONFIRMED']));
+    },
+    'it was sent back for correction' => function (Register $register): void {
+        $register->outletRequests()->sole()->forceFill(['status' => OutletRequestStatus::Revision])->save();
+    },
+    'a step was approved' => function (Register $register): void {
+        $register->outletRequests()->sole()->allSteps()->create(['revision' => 1, 'position' => 9, 'role_name' => 'AR', 'status' => ApprovalStepStatus::Approved, 'decided_at' => now()]);
+    },
+    'the store was visited' => function (Register $register): void {
+        Visit::factory()->create(['user_id' => $this->user->id, 'visitable_type' => Register::class, 'visitable_id' => $register->id]);
+    },
+]);
+
+test('a changed resend cannot replace the registration of someone else', function (): void {
+    sendRegistration($this, 'noos', ['client_request_id' => FIRST_SEND], salesOfCluster($this))->assertOk();
+    sendRegistration($this, 'noos', ['client_request_id' => OTHER_SEND, 'replaces_request_ids' => [FIRST_SEND]])->assertOk();
+
+    expect(Register::count())->toBe(2);
+});
 
 test('sending an upgrade again after the lead became a NOO succeeds without changing it', function (): void {
     sendRegistration($this, 'leads')->assertOk();

@@ -24,7 +24,7 @@ Deploy the SAM Web migrations and API before distributing the SAM App build with
 - `2026_12_22_000100_let_field_work_start_before_approval` links a visit to the undecided request it was made on, and records since when an approval step waits.
 - `2026_12_22_000200_grant_outlet_requests_to_field_roles` gives `Create:OutletRequest` to every role whose users have recorded visits, and marks these roles as mobile roles. Rolling back keeps the grants.
 - `2026_12_22_000300_add_client_request_id_to_registers_table` lets a registration be sent again after a lost answer without being stored twice.
-- `2026_12_23_000000_route_requests_to_superiors_and_notify` marks the approval steps that belong to the requester's superiors, adds the personal WhatsApp switch (`users.whatsapp_notifications`, on for everyone) and lets a notification be found by its request (`notifications.outlet_request_id`, computed from `data`). It also clears the push ID of every phone that is stored for more than one account, so nobody gets another account's push. These users get push again after they sign in or open SAM App 2.9.0. Requests submitted before it keep their old step, so AR still decides those. Rolling back sends the open steps of superiors to AR.
+- `2026_12_23_000000_route_requests_to_superiors_and_notify` marks the approval steps that belong to the requester's superiors, adds the personal WhatsApp switch (`users.whatsapp_notifications`, on for everyone) and lets a notification be found by its request (`notifications.outlet_request_id`, computed from `data`). It also clears the push ID of every phone that is stored for more than one account, so nobody gets another account's push. These users get push again after they sign in or open SAM App 3.0.0. Requests submitted before it keep their old step, so AR still decides those. Rolling back sends the open steps of superiors to AR.
 
 ## After deploying
 
@@ -94,7 +94,7 @@ Deploy the SAM Web migrations and API before distributing the SAM App build with
 - The bell is in SAM App (Home) and SAM Web. A notification that asks for work stays unread until the request moves on, no matter how often it is opened. When one person decides, it closes for everyone who was asked. **Bersihkan** and **Tandai semua sudah dibaca** in the SAM Web bell leave it in place.
 - There are no reminders. A request rings once for each person who has to act on it from the start. Whoever may decide only because it has waited finds it in the bell, without a push or a WhatsApp message.
 - `outlet-requests:ask-deciders` runs every hour between 07:00 and 18:00. It adds the bell entry for everyone who may decide by then and has none yet: the next in line (silently), a new TM, or somebody whose notification got lost, the requester of a returned request included. It closes what no longer waits for someone, such as the notification of a former TM. Running it again sends nothing twice.
-- Push needs SAM App 2.9.0 or a new sign-in. A phone rings only for the account that used it last, and signing out stops it.
+- Push needs SAM App 3.0.0 or a new sign-in. A phone rings only for the account that used it last, and signing out stops it.
 - Each user can turn WhatsApp off in SAM App (Profile, Notifikasi WhatsApp) or in the SAM Web profile. The switch shows only with a verified number. Bell and push stay on.
 - Super admins are asked only when they are the TM or when nobody else can decide. Whoever causes an event gets no push or WhatsApp about it.
 - Adopting old NOOs sends nothing.
@@ -102,8 +102,8 @@ Deploy the SAM Web migrations and API before distributing the SAM App build with
 ## Release order
 
 1. Allow requests of at least 64 MB in PHP (`upload_max_filesize`, `post_max_size`) and the web server. Then deploy SAM Web and run the migrations.
-2. Distribute SAM App 2.9.0.
-3. Raise `MOBILE_MIN_APP_VERSION` to 2.9.0 once it is in the stores. Until then older releases can register without a video.
+2. Distribute SAM App 3.0.0.
+3. Raise `MOBILE_MIN_APP_VERSION` to 3.0.0 once it is in the stores. Until then older releases can register without a video.
 
 ## Verify the branch conversion
 

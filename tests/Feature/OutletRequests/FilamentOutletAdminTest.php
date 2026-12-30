@@ -8,8 +8,12 @@ use App\Filament\Resources\Outlets\RelationManagers\ChangeArchivesRelationManage
 use App\Filament\Resources\Outlets\RelationManagers\DetailsRelationManager;
 use App\Models\Outlet;
 use App\Models\OutletChangeArchive;
+use App\Models\PlanVisit;
+use App\Models\Role;
 use App\Services\OutletRequests\OutletMaintenance;
+use App\Services\OutletRequests\PlanFollowUp;
 use Filament\Facades\Filament;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -36,6 +40,9 @@ beforeEach(function (): void {
     $this->pointB = $this->point($this->outlet, $this->b, ['name' => 'Cabang B']);
     $this->adminA = $this->scopedUser([$this->a], OUTLET_ADMIN);
     $this->adminAll = $this->scopedUser([$this->a, $this->b], OUTLET_ADMIN);
+    $this->superAdmin = $this->scopedUser([], OUTLET_ADMIN, Role::create([
+        'name' => 'SUPER ADMIN', 'guard_name' => 'web', 'can_access_web' => true, 'organizational_scope_level' => 'all',
+    ]));
 });
 
 test('an admin who does not cover every point cannot delete the master from SAM Web', function () {
@@ -157,6 +164,100 @@ test('the edit form saves code, status, limit and radius; physical data waits fo
         ->and($single->limit)->toBe(9999)
         ->and($this->primaryPoint($single)->radius)->toBe(250)
         ->and($single->changeArchives()->where('action', OutletChangeArchive::ACTION_UPDATE)->count())->toBe(2);
+});
+
+test('a super admin edits every field of an outlet directly, and the change is recorded', function () {
+    $single = $this->customer($this->a, ['kode_outlet' => 'ADM-5', 'limit' => 0, 'poto_depan' => 'outlet/lama.jpg', 'poto_kiri' => 'outlet/kiri.jpg']);
+    $plan = PlanVisit::factory()->create([
+        'user_id' => $this->adminA->id,
+        'visitable_type' => Outlet::class,
+        'visitable_id' => $single->id,
+        'period_start' => now()->addWeek()->startOfWeek(),
+        'period_end' => now()->addWeek()->endOfWeek(),
+    ]);
+    $this->actingAs($this->superAdmin);
+
+    Livewire::test(EditOutlet::class, ['record' => $single->id])
+        ->assertFormFieldIsEnabled('badanusaha_id')
+        ->assertFormFieldIsEnabled('poto_ktp')
+        ->assertDontSee('diubah melalui Pengajuan Outlet')
+        ->fillForm(['latlong' => 'dekat pasar'])
+        ->call('save')
+        ->assertHasFormErrors(['latlong'])
+        ->fillForm(['poto_depan' => []])
+        ->fillForm([
+            'nama_outlet' => 'Toko Betul',
+            'alamat_outlet' => 'Jl. Betul',
+            'distric' => 'D09',
+            'latlong' => '-6.5,106.7',
+            'nama_pemilik_outlet' => 'Bu Sari',
+            'nomer_tlp_outlet' => '0813',
+            'poto_depan' => UploadedFile::fake()->image('baru.jpg'),
+            'region_id' => $this->b['reg']->id,
+            'cluster_id' => $this->b['clus']->id,
+        ])
+        ->call('save')
+        ->assertHasNoFormErrors();
+
+    $single->refresh();
+    $point = $this->primaryPoint($single);
+    $archive = $single->changeArchives()->sole();
+
+    expect($single->only(['nama_outlet', 'nama_pemilik_outlet', 'nomer_tlp_outlet']))->toBe(['nama_outlet' => 'Toko Betul', 'nama_pemilik_outlet' => 'Bu Sari', 'nomer_tlp_outlet' => '0813'])
+        ->and($single->poto_depan)->not->toBe('outlet/lama.jpg')
+        ->and($single->poto_kiri)->toBe('outlet/kiri.jpg')
+        ->and($point->only(['name', 'alamat_outlet', 'distric', 'latlong', 'cluster_id', 'poto_depan']))->toBe([
+            'name' => 'Toko Betul', 'alamat_outlet' => 'Jl. Betul', 'distric' => 'D09', 'latlong' => '-6.5,106.7',
+            'cluster_id' => $this->b['clus']->id, 'poto_depan' => $single->poto_depan,
+        ])
+        ->and($archive->actor_user_id)->toBe($this->superAdmin->id)
+        ->and($archive->old_values['poto_depan'])->toBe('outlet/lama.jpg')
+        ->and($plan->fresh()->review_reason)->toBe(PlanFollowUp::NO_ACTIVE_POINT);
+});
+
+test('a save by a super admin keeps what a sales sent while the form was open', function () {
+    $single = $this->customer($this->a, ['kode_outlet' => 'ADM-6', 'limit' => 0, 'latlong' => null, 'poto_depan' => null]);
+    $this->actingAs($this->superAdmin);
+
+    $form = Livewire::test(EditOutlet::class, ['record' => $single->id]);
+    $single->update(['latlong' => '-6.1,106.1', 'poto_depan' => 'outlet/sales.jpg']);
+
+    $form->fillForm(['nama_pemilik_outlet' => 'Pak Joko'])->call('save')->assertHasNoFormErrors();
+    $form->fillForm(['limit' => 500])->call('save')->assertHasNoFormErrors();
+
+    expect($single->fresh()->only(['latlong', 'poto_depan', 'nama_pemilik_outlet', 'limit']))->toBe([
+        'latlong' => '-6.1,106.1', 'poto_depan' => 'outlet/sales.jpg', 'nama_pemilik_outlet' => 'Pak Joko', 'limit' => 500,
+    ]);
+});
+
+test('an old outlet without an address or photos and with a deleted cluster can still be saved', function (string $admin) {
+    $single = $this->customer($this->a, ['kode_outlet' => 'ADM-7', 'alamat_outlet' => '', 'distric' => '', 'poto_depan' => 'kosong', 'video' => '-']);
+    $this->a['clus']->delete();
+    $this->actingAs($this->{$admin});
+
+    Livewire::test(EditOutlet::class, ['record' => $single->id])
+        ->assertSee('(sudah dihapus)')
+        ->assertSchemaStateSet(['poto_depan' => null, 'video' => null])
+        ->fillForm(['limit' => 700])
+        ->call('save')
+        ->assertHasNoFormErrors();
+
+    expect($single->fresh()->only(['limit', 'cluster_id', 'poto_depan']))->toBe(['limit' => 700, 'cluster_id' => $this->a['clus']->id, 'poto_depan' => 'kosong']);
+})->with(['superAdmin', 'adminA']);
+
+test('a super admin keeps the divisi of an outlet with branches, and changes only its main store', function () {
+    $this->actingAs($this->superAdmin);
+
+    Livewire::test(EditOutlet::class, ['record' => $this->outlet->id])
+        ->assertFormFieldIsDisabled('badanusaha_id')
+        ->assertFormFieldIsDisabled('divisi_id')
+        ->assertSee('outlet ini punya cabang')
+        ->fillForm(['alamat_outlet' => 'Jl. Pusat Baru', 'limit' => 0])
+        ->call('save')
+        ->assertHasNoFormErrors();
+
+    expect($this->pointA->fresh()->alamat_outlet)->toBe('Jl. Pusat Baru')
+        ->and($this->pointB->fresh()->alamat_outlet)->toBe('Jl. Titik');
 });
 
 test('the edit form shows 100 meter without a radius and keeps 0 as no limit', function (?int $stored, int $shown) {

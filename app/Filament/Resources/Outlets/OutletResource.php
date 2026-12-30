@@ -19,6 +19,7 @@ use App\Services\OutletRequests\OutletWriter;
 use App\Support\CustomAttributeEntries;
 use App\Support\FilamentTableEagerLoad;
 use App\Support\OrganizationalHierarchyOptions;
+use App\Support\OrganizationalName;
 use App\Support\StorageDisk;
 use Closure;
 use Filament\Actions\BulkActionGroup;
@@ -27,6 +28,7 @@ use Filament\Actions\EditAction;
 use Filament\Actions\ForceDeleteBulkAction;
 use Filament\Actions\RestoreBulkAction;
 use Filament\Actions\ViewAction;
+use Filament\Forms\Components\Field;
 use Filament\Forms\Components\FileUpload;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
@@ -44,6 +46,7 @@ use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Filters\TrashedFilter;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -65,6 +68,8 @@ class OutletResource extends Resource
 
     private const REQUEST_NOTE = 'Data fisik, profil, dan organisasi diubah melalui Pengajuan Outlet.';
 
+    private const DIVISION_NOTE = 'Badan usaha dan divisi tidak bisa diubah di sini karena outlet ini punya cabang. Region dan cluster di sini milik toko utama.';
+
     public static function form(Schema $schema): Schema
     {
         return $schema
@@ -73,7 +78,7 @@ class OutletResource extends Resource
                     ->schema([
                         Group::make([
                             Section::make('Informasi Outlet')
-                                ->description(fn (string $operation): ?string => $operation === 'edit' ? self::REQUEST_NOTE : null)
+                                ->description(fn (string $operation): ?string => self::isLocked($operation) ? self::REQUEST_NOTE : null)
                                 ->schema([
                                     TextInput::make('kode_outlet')
                                         ->required()
@@ -100,61 +105,59 @@ class OutletResource extends Resource
                                         ->label('Kode Outlet')
                                         ->placeholder('Masukkan kode outlet'),
                                     TextInput::make('nama_outlet')
-                                        ->disabledOn('edit')
-                                        ->dehydrated(fn (string $operation): bool => $operation === 'create')
+                                        ->disabled(self::isLocked(...))
                                         ->required()
                                         ->maxLength(255)
                                         ->label('Nama Outlet')
                                         ->placeholder('Masukkan nama outlet'),
                                     TextInput::make('distric')
-                                        ->disabledOn('edit')
-                                        ->dehydrated(fn (string $operation): bool => $operation === 'create')
-                                        ->required()
+                                        ->disabled(self::isLocked(...))
+                                        ->required(self::isRequired(...))
                                         ->maxLength(255)
                                         ->label('Distrik')
                                         ->placeholder('Masukkan distrik outlet'),
                                     TextInput::make('latlong')
-                                        ->disabledOn('edit')
-                                        ->dehydrated(fn (string $operation): bool => $operation === 'create')
+                                        ->disabled(self::isLocked(...))
                                         ->maxLength(255)
+                                        ->rule(fn (?Outlet $record): Closure => function (string $attribute, mixed $value, Closure $fail) use ($record): void {
+                                            if ($record && $value !== $record->latlong && OutletDetail::parseLatlong($value) === null) {
+                                                $fail('Tulis latitude dan longitude dipisah koma, contoh: -6.200000,106.800000');
+                                            }
+                                        })
                                         ->label('Latitude/Longitude')
                                         ->placeholder('Masukkan koordinat latitude dan longitude outlet'),
                                     Textarea::make('alamat_outlet')
-                                        ->disabledOn('edit')
-                                        ->dehydrated(fn (string $operation): bool => $operation === 'create')
-                                        ->required()
+                                        ->disabled(self::isLocked(...))
+                                        ->required(self::isRequired(...))
                                         ->columnSpanFull()
                                         ->label('Alamat Outlet')
                                         ->placeholder('Masukkan alamat lengkap outlet'),
                                 ])
                                 ->columns(2),
                             Section::make('Kontak & Pemilik Outlet')
-                                ->description(fn (string $operation): ?string => $operation === 'edit' ? self::REQUEST_NOTE : null)
+                                ->description(fn (string $operation): ?string => self::isLocked($operation) ? self::REQUEST_NOTE : null)
                                 ->schema([
                                     TextInput::make('nama_pemilik_outlet')
-                                        ->disabledOn('edit')
-                                        ->dehydrated(fn (string $operation): bool => $operation === 'create')
+                                        ->disabled(self::isLocked(...))
                                         ->maxLength(255)
                                         ->label('Nama Pemilik Outlet')
                                         ->placeholder('Masukkan nama pemilik outlet'),
                                     TextInput::make('nomer_tlp_outlet')
-                                        ->disabledOn('edit')
-                                        ->dehydrated(fn (string $operation): bool => $operation === 'create')
+                                        ->disabled(self::isLocked(...))
                                         ->maxLength(255)
                                         ->label('Nomor Telepon Outlet')
                                         ->placeholder('Masukkan nomor telepon outlet'),
                                 ])
                                 ->columns(2),
                             Section::make('Foto & Video')
-                                ->description(fn (string $operation): ?string => $operation === 'edit' ? self::REQUEST_NOTE : null)
+                                ->description(fn (string $operation): ?string => self::isLocked($operation) ? self::REQUEST_NOTE : null)
                                 ->schema([
                                     Grid::make([
                                         'default' => 1,
                                         'md' => 2,
                                     ])->schema([
                                         FileUpload::make('poto_shop_sign')
-                                            ->disabledOn('edit')
-                                            ->dehydrated(fn (string $operation): bool => $operation === 'create')
+                                            ->disabled(self::isLocked(...))
                                             ->image()
                                             ->disk(StorageDisk::default())
                                             ->fetchFileInformation(false)
@@ -167,8 +170,7 @@ class OutletResource extends Resource
                                                 // Output: op241204123-a1b2c3-550e8400-e29b-41d4-a716-446655440000.jpg
                                             }),
                                         FileUpload::make('poto_depan')
-                                            ->disabledOn('edit')
-                                            ->dehydrated(fn (string $operation): bool => $operation === 'create')
+                                            ->disabled(self::isLocked(...))
                                             ->image()
                                             ->disk(StorageDisk::default())
                                             ->fetchFileInformation(false)
@@ -180,8 +182,7 @@ class OutletResource extends Resource
                                                 return $filenameGenerator->generate($file, 'outlet-photo', $userId);
                                             }),
                                         FileUpload::make('poto_kiri')
-                                            ->disabledOn('edit')
-                                            ->dehydrated(fn (string $operation): bool => $operation === 'create')
+                                            ->disabled(self::isLocked(...))
                                             ->image()
                                             ->disk(StorageDisk::default())
                                             ->fetchFileInformation(false)
@@ -193,8 +194,7 @@ class OutletResource extends Resource
                                                 return $filenameGenerator->generate($file, 'outlet-photo', $userId);
                                             }),
                                         FileUpload::make('poto_kanan')
-                                            ->disabledOn('edit')
-                                            ->dehydrated(fn (string $operation): bool => $operation === 'create')
+                                            ->disabled(self::isLocked(...))
                                             ->image()
                                             ->disk(StorageDisk::default())
                                             ->fetchFileInformation(false)
@@ -206,8 +206,7 @@ class OutletResource extends Resource
                                                 return $filenameGenerator->generate($file, 'outlet-photo', $userId);
                                             }),
                                         FileUpload::make('poto_ktp')
-                                            ->disabledOn('edit')
-                                            ->dehydrated(fn (string $operation): bool => $operation === 'create')
+                                            ->disabled(self::isLocked(...))
                                             ->image()
                                             ->disk(StorageDisk::default())
                                             ->fetchFileInformation(false)
@@ -219,8 +218,7 @@ class OutletResource extends Resource
                                                 return $filenameGenerator->generate($file, 'outlet-ktp', $userId);
                                             }),
                                         FileUpload::make('video')
-                                            ->disabledOn('edit')
-                                            ->dehydrated(fn (string $operation): bool => $operation === 'create')
+                                            ->disabled(self::isLocked(...))
                                             ->disk(StorageDisk::default())
                                             ->fetchFileInformation(false)
                                             ->acceptedFileTypes(['video/mp4', 'video/avi', 'video/mkv'])
@@ -237,13 +235,16 @@ class OutletResource extends Resource
                             ->columnSpan(['default' => 1, 'xl' => 8]),
                         Group::make([
                             Section::make('Struktur Organisasi')
-                                ->description(fn (string $operation): ?string => $operation === 'edit' ? self::REQUEST_NOTE : null)
+                                ->description(fn (string $operation, ?Outlet $record): ?string => match (true) {
+                                    self::isLocked($operation) => self::REQUEST_NOTE,
+                                    self::isDivisionLocked($operation, $record) => self::DIVISION_NOTE,
+                                    default => null,
+                                })
                                 ->schema([
                                     Grid::make(['default' => 1])
                                         ->schema([
                                             Select::make('badanusaha_id')
-                                                ->disabledOn('edit')
-                                                ->dehydrated(fn (string $operation): bool => $operation === 'create')
+                                                ->disabled(self::isDivisionLocked(...))
                                                 ->label('Badan Usaha')
                                                 ->searchable()
                                                 ->required()
@@ -251,49 +252,46 @@ class OutletResource extends Resource
                                                 ->placeholder('Pilih badan usaha')
                                                 ->options(fn (): array => OrganizationalHierarchyOptions::badanUsaha())
                                                 ->getSearchResultsUsing(fn (string $search): array => OrganizationalHierarchyOptions::searchBadanUsaha($search))
-                                                ->getOptionLabelUsing(fn ($value): ?string => OrganizationalHierarchyOptions::badanUsahaLabel($value))
+                                                ->getOptionLabelUsing(fn ($value, ?Outlet $record): ?string => OrganizationalHierarchyOptions::badanUsahaLabel($value) ?? self::deletedUnitLabel($record?->badanusaha, $value))
                                                 ->afterStateUpdated(function ($state, callable $set) {
                                                     $set('divisi_id', null);
                                                     $set('region_id', null);
                                                     $set('cluster_id', null);
                                                 }),
                                             Select::make('divisi_id')
-                                                ->disabledOn('edit')
-                                                ->dehydrated(fn (string $operation): bool => $operation === 'create')
+                                                ->disabled(self::isDivisionLocked(...))
                                                 ->label('Divisi')
                                                 ->searchable()
                                                 ->required()
                                                 ->live()
                                                 ->options(fn (callable $get): array => OrganizationalHierarchyOptions::division($get('badanusaha_id')))
                                                 ->getSearchResultsUsing(fn (string $search, callable $get): array => OrganizationalHierarchyOptions::searchDivision($search, $get('badanusaha_id')))
-                                                ->getOptionLabelUsing(fn ($value): ?string => OrganizationalHierarchyOptions::divisionLabel($value))
+                                                ->getOptionLabelUsing(fn ($value, ?Outlet $record): ?string => OrganizationalHierarchyOptions::divisionLabel($value) ?? self::deletedUnitLabel($record?->divisi, $value))
                                                 ->afterStateUpdated(function ($state, callable $set) {
                                                     $set('region_id', null);
                                                     $set('cluster_id', null);
                                                 }),
                                             Select::make('region_id')
-                                                ->disabledOn('edit')
-                                                ->dehydrated(fn (string $operation): bool => $operation === 'create')
+                                                ->disabled(self::isLocked(...))
                                                 ->label('Region')
                                                 ->searchable()
                                                 ->required()
                                                 ->live()
                                                 ->options(fn (callable $get): array => OrganizationalHierarchyOptions::region($get('divisi_id')))
                                                 ->getSearchResultsUsing(fn (string $search, callable $get): array => OrganizationalHierarchyOptions::searchRegion($search, $get('divisi_id')))
-                                                ->getOptionLabelUsing(fn ($value): ?string => OrganizationalHierarchyOptions::regionLabel($value))
+                                                ->getOptionLabelUsing(fn ($value, ?Outlet $record): ?string => OrganizationalHierarchyOptions::regionLabel($value) ?? self::deletedUnitLabel($record?->region, $value))
                                                 ->afterStateUpdated(function ($state, callable $set) {
                                                     $set('cluster_id', null);
                                                 }),
                                             Select::make('cluster_id')
-                                                ->disabledOn('edit')
-                                                ->dehydrated(fn (string $operation): bool => $operation === 'create')
+                                                ->disabled(self::isLocked(...))
                                                 ->label('Cluster')
                                                 ->searchable()
                                                 ->required()
                                                 ->live()
                                                 ->options(fn (callable $get): array => OrganizationalHierarchyOptions::cluster($get('region_id')))
                                                 ->getSearchResultsUsing(fn (string $search, callable $get): array => OrganizationalHierarchyOptions::searchCluster($search, $get('region_id')))
-                                                ->getOptionLabelUsing(fn ($value): ?string => OrganizationalHierarchyOptions::clusterLabel($value)),
+                                                ->getOptionLabelUsing(fn ($value, ?Outlet $record): ?string => OrganizationalHierarchyOptions::clusterLabel($value) ?? self::deletedUnitLabel($record?->cluster, $value)),
                                         ]),
                                 ]),
                             Section::make('Status, Limit & Radius')
@@ -327,6 +325,30 @@ class OutletResource extends Resource
                     ])
                     ->columnSpanFull(),
             ]);
+    }
+
+    /** On edit only a super admin changes these fields directly. Everyone else sends a request. */
+    private static function isLocked(string $operation): bool
+    {
+        return $operation === 'edit' && Auth::user()?->role?->name !== config('filament-shield.super_admin.name');
+    }
+
+    /** A branch keeps its own region and cluster, which another divisi does not have. */
+    private static function isDivisionLocked(string $operation, ?Outlet $record): bool
+    {
+        return self::isLocked($operation) || ($operation === 'edit' && $record?->details()->count() > 1);
+    }
+
+    /** Old outlets that never had the value can still be saved. */
+    private static function isRequired(Field $component, ?Outlet $record): bool
+    {
+        return $record === null || filled($record->getAttribute($component->getName()));
+    }
+
+    /** An outlet can still belong to a unit that was deleted. */
+    private static function deletedUnitLabel(?Model $unit, mixed $value): ?string
+    {
+        return $unit && (int) $unit->getKey() === (int) $value ? OrganizationalName::label($unit).' (sudah dihapus)' : null;
     }
 
     public static function radiusInput(): TextInput

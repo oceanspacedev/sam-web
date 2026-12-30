@@ -59,6 +59,10 @@ class EditOutlet extends EditRecord
                 }
 
                 if (Arr::hasAny($changed, ['divisi_id', 'region_id', 'cluster_id'])) {
+                    if (! OutletResource::coversArea($outlet->primaryDetail()->firstOrFail())) {
+                        throw ValidationException::withMessages(['data.cluster_id' => 'Cluster ini di luar akses Anda.']);
+                    }
+
                     app(PlanFollowUp::class)->syncOutlet($outlet);
                 }
             });

@@ -22,6 +22,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 class DetailsRelationManager extends RelationManager
 {
@@ -146,6 +147,10 @@ class DetailsRelationManager extends RelationManager
         app(OutletWriter::class)->updateDetail($detail, $changed, Auth::user(), action: OutletChangeArchive::ACTION_UPDATE, meta: ['path' => 'admin']);
 
         if (Arr::hasAny($changed, ['region_id', 'cluster_id'])) {
+            if (! OutletResource::coversArea($detail)) {
+                throw ValidationException::withMessages(['mountedActions.0.data.cluster_id' => 'Cluster ini di luar akses Anda.']);
+            }
+
             app(PlanFollowUp::class)->syncOutlet($detail->outlet);
         }
 

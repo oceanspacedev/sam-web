@@ -15,6 +15,7 @@ use App\Models\Outlet;
 use App\Models\OutletDetail;
 use App\Models\User;
 use App\Services\FilenameGeneratorService;
+use App\Services\OutletRequests\OutletRequestAuthority;
 use App\Services\OutletRequests\OutletWriter;
 use App\Support\CustomAttributeEntries;
 use App\Support\FilamentTableEagerLoad;
@@ -321,10 +322,17 @@ class OutletResource extends Resource
         return $data;
     }
 
-    /** A super admin changes everything directly. Everyone else sends a request. */
+    /** Whoever may approve any request, such as AR, changes everything directly. Everyone else sends a request. */
     public static function editsEverything(): bool
     {
-        return Auth::user()?->role?->name === config('filament-shield.super_admin.name');
+        $user = Auth::user();
+
+        return $user?->role?->name === config('filament-shield.super_admin.name') || $user?->can('Approve:OutletRequest') === true;
+    }
+
+    public static function coversArea(OutletDetail $area): bool
+    {
+        return app(OutletRequestAuthority::class)->covers(Auth::user(), [OutletRequestAuthority::scopeOf($area)]);
     }
 
     private static function isLocked(string $operation): bool

@@ -5,11 +5,9 @@ namespace App\Filament\Resources\Outlets\Pages;
 use App\Exceptions\Api\OutletRequestRuleException;
 use App\Filament\Resources\Outlets\OutletResource;
 use App\Models\OutletDetail;
-use App\Services\OutletRequests\OutletRequestAuthority;
 use App\Services\OutletRequests\OutletWriter;
 use Filament\Resources\Pages\CreateRecord;
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Support\Facades\Auth;
 use Illuminate\Validation\ValidationException;
 
 class CreateOutlet extends CreateRecord
@@ -18,9 +16,7 @@ class CreateOutlet extends CreateRecord
 
     protected function handleRecordCreation(array $data): Model
     {
-        $scope = OutletRequestAuthority::scopeOf(new OutletDetail($data));
-
-        if (! app(OutletRequestAuthority::class)->covers(Auth::user(), [$scope])) {
+        if (! OutletResource::coversArea(new OutletDetail($data))) {
             throw ValidationException::withMessages(['data.cluster_id' => 'Cluster ini di luar akses Anda.']);
         }
 

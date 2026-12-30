@@ -259,7 +259,7 @@ test('the form of an outlet with branches changes only its main store', function
         ->and($this->pointB->fresh()->alamat_outlet)->toBe('Jl. Titik');
 });
 
-test('a super admin changes a branch directly, nobody else does', function () {
+test('a super admin changes a branch directly, an admin who approves nothing does not', function () {
     $this->pointB->update(['poto_depan' => 'kosong', 'poto_kiri' => 'outlet/kiri.jpg']);
     $points = fn () => Livewire::test(DetailsRelationManager::class, ['ownerRecord' => $this->outlet, 'pageClass' => EditOutlet::class])->loadTable();
 
@@ -292,6 +292,34 @@ test('a super admin changes a branch directly, nobody else does', function () {
         ->and($branch->poto_kanan)->not->toBeNull()
         ->and($archive->actor_user_id)->toBe($this->superAdmin->id)
         ->and($this->outlet->fresh()->alamat_outlet)->toBe($this->pointA->fresh()->alamat_outlet)->not->toBe('Jl. Cabang Betul');
+});
+
+test('AR edits an outlet and its branches directly, but not out of their own area', function () {
+    $ar = $this->scopedUser([$this->a, $this->b], [...OUTLET_ADMIN, 'Approve:OutletRequest']);
+    $outside = $this->orgUnit('ADM_C', $this->a['bu'], $this->a['div']);
+    $elsewhere = ['region_id' => $outside['reg']->id, 'cluster_id' => $outside['clus']->id];
+    $this->actingAs($ar);
+
+    Livewire::test(EditOutlet::class, ['record' => $this->outlet->id])
+        ->assertDontSee('diubah melalui Pengajuan Outlet')
+        ->fillForm(['alamat_outlet' => 'Jl. Dari AR', 'limit' => 0])
+        ->call('save')
+        ->assertHasNoFormErrors()
+        ->fillForm($elsewhere)
+        ->call('save')
+        ->assertHasFormErrors(['cluster_id']);
+
+    $points = fn () => Livewire::test(DetailsRelationManager::class, ['ownerRecord' => $this->outlet, 'pageClass' => EditOutlet::class])->loadTable();
+    $points()
+        ->callTableAction('change', $this->pointB, data: ['alamat_outlet' => 'Jl. Cabang AR'])
+        ->assertHasNoTableActionErrors();
+    $points()
+        ->callTableAction('change', $this->pointB, data: $elsewhere)
+        ->assertHasTableActionErrors(['cluster_id']);
+
+    expect($this->pointA->fresh()->only(['alamat_outlet', 'cluster_id']))->toBe(['alamat_outlet' => 'Jl. Dari AR', 'cluster_id' => $this->a['clus']->id])
+        ->and($this->outlet->fresh()->cluster_id)->toBe($this->a['clus']->id)
+        ->and($this->pointB->fresh()->only(['alamat_outlet', 'cluster_id']))->toBe(['alamat_outlet' => 'Jl. Cabang AR', 'cluster_id' => $this->b['clus']->id]);
 });
 
 test('a branch that changed while its form was open is not overwritten', function () {

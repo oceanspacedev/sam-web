@@ -68,7 +68,7 @@ class OutletResource extends Resource
 
     private const REQUEST_NOTE = 'Data fisik, profil, dan organisasi diubah melalui Pengajuan Outlet.';
 
-    private const DIVISION_NOTE = 'Badan usaha dan divisi tidak bisa diubah di sini karena outlet ini punya cabang. Region dan cluster di sini milik toko utama.';
+    private const BRANCH_NOTE = 'Region dan cluster di sini milik toko utama. Kalau divisinya diubah, sesuaikan juga region dan cluster tiap cabang di tab Toko & Cabang.';
 
     public static function form(Schema $schema): Schema
     {
@@ -110,28 +110,7 @@ class OutletResource extends Resource
                                         ->maxLength(255)
                                         ->label('Nama Outlet')
                                         ->placeholder('Masukkan nama outlet'),
-                                    TextInput::make('distric')
-                                        ->disabled(self::isLocked(...))
-                                        ->required(self::isRequired(...))
-                                        ->maxLength(255)
-                                        ->label('Distrik')
-                                        ->placeholder('Masukkan distrik outlet'),
-                                    TextInput::make('latlong')
-                                        ->disabled(self::isLocked(...))
-                                        ->maxLength(255)
-                                        ->rule(fn (?Outlet $record): Closure => function (string $attribute, mixed $value, Closure $fail) use ($record): void {
-                                            if ($record && $value !== $record->latlong && OutletDetail::parseLatlong($value) === null) {
-                                                $fail('Tulis latitude dan longitude dipisah koma, contoh: -6.200000,106.800000');
-                                            }
-                                        })
-                                        ->label('Latitude/Longitude')
-                                        ->placeholder('Masukkan koordinat latitude dan longitude outlet'),
-                                    Textarea::make('alamat_outlet')
-                                        ->disabled(self::isLocked(...))
-                                        ->required(self::isRequired(...))
-                                        ->columnSpanFull()
-                                        ->label('Alamat Outlet')
-                                        ->placeholder('Masukkan alamat lengkap outlet'),
+                                    ...self::placeInputs(),
                                 ])
                                 ->columns(2),
                             Section::make('Kontak & Pemilik Outlet')
@@ -156,79 +135,9 @@ class OutletResource extends Resource
                                         'default' => 1,
                                         'md' => 2,
                                     ])->schema([
-                                        FileUpload::make('poto_shop_sign')
-                                            ->disabled(self::isLocked(...))
-                                            ->image()
-                                            ->disk(StorageDisk::default())
-                                            ->fetchFileInformation(false)
-                                            ->label('Foto Tanda Toko')
-                                            ->getUploadedFileNameForStorageUsing(function (UploadedFile $file, $get) {
-                                                $userId = Auth::id();
-                                                $filenameGenerator = new FilenameGeneratorService;
-
-                                                return $filenameGenerator->generate($file, 'outlet-photo', $userId);
-                                                // Output: op241204123-a1b2c3-550e8400-e29b-41d4-a716-446655440000.jpg
-                                            }),
-                                        FileUpload::make('poto_depan')
-                                            ->disabled(self::isLocked(...))
-                                            ->image()
-                                            ->disk(StorageDisk::default())
-                                            ->fetchFileInformation(false)
-                                            ->label('Foto Depan')
-                                            ->getUploadedFileNameForStorageUsing(function (UploadedFile $file, $get) {
-                                                $userId = Auth::id();
-                                                $filenameGenerator = new FilenameGeneratorService;
-
-                                                return $filenameGenerator->generate($file, 'outlet-photo', $userId);
-                                            }),
-                                        FileUpload::make('poto_kiri')
-                                            ->disabled(self::isLocked(...))
-                                            ->image()
-                                            ->disk(StorageDisk::default())
-                                            ->fetchFileInformation(false)
-                                            ->label('Foto Kiri')
-                                            ->getUploadedFileNameForStorageUsing(function (UploadedFile $file, $get) {
-                                                $userId = Auth::id();
-                                                $filenameGenerator = new FilenameGeneratorService;
-
-                                                return $filenameGenerator->generate($file, 'outlet-photo', $userId);
-                                            }),
-                                        FileUpload::make('poto_kanan')
-                                            ->disabled(self::isLocked(...))
-                                            ->image()
-                                            ->disk(StorageDisk::default())
-                                            ->fetchFileInformation(false)
-                                            ->label('Foto Kanan')
-                                            ->getUploadedFileNameForStorageUsing(function (UploadedFile $file, $get) {
-                                                $userId = Auth::id();
-                                                $filenameGenerator = new FilenameGeneratorService;
-
-                                                return $filenameGenerator->generate($file, 'outlet-photo', $userId);
-                                            }),
-                                        FileUpload::make('poto_ktp')
-                                            ->disabled(self::isLocked(...))
-                                            ->image()
-                                            ->disk(StorageDisk::default())
-                                            ->fetchFileInformation(false)
-                                            ->label('Foto KTP Pemilik')
-                                            ->getUploadedFileNameForStorageUsing(function (UploadedFile $file, $get) {
-                                                $userId = Auth::id();
-                                                $filenameGenerator = new FilenameGeneratorService;
-
-                                                return $filenameGenerator->generate($file, 'outlet-ktp', $userId);
-                                            }),
-                                        FileUpload::make('video')
-                                            ->disabled(self::isLocked(...))
-                                            ->disk(StorageDisk::default())
-                                            ->fetchFileInformation(false)
-                                            ->acceptedFileTypes(['video/mp4', 'video/avi', 'video/mkv'])
-                                            ->label('Video Toko')
-                                            ->getUploadedFileNameForStorageUsing(function (UploadedFile $file, $get) {
-                                                $userId = Auth::id();
-                                                $filenameGenerator = new FilenameGeneratorService;
-
-                                                return $filenameGenerator->generate($file, 'outlet-video', $userId);
-                                            }),
+                                        ...self::storePhotoInputs(),
+                                        self::photoInput('poto_ktp', 'Foto KTP Pemilik', 'outlet-ktp'),
+                                        self::storeVideoInput(),
                                     ]),
                                 ]),
                         ])
@@ -237,14 +146,14 @@ class OutletResource extends Resource
                             Section::make('Struktur Organisasi')
                                 ->description(fn (string $operation, ?Outlet $record): ?string => match (true) {
                                     self::isLocked($operation) => self::REQUEST_NOTE,
-                                    self::isDivisionLocked($operation, $record) => self::DIVISION_NOTE,
+                                    $record?->details()->count() > 1 => self::BRANCH_NOTE,
                                     default => null,
                                 })
                                 ->schema([
                                     Grid::make(['default' => 1])
                                         ->schema([
                                             Select::make('badanusaha_id')
-                                                ->disabled(self::isDivisionLocked(...))
+                                                ->disabled(self::isLocked(...))
                                                 ->label('Badan Usaha')
                                                 ->searchable()
                                                 ->required()
@@ -259,7 +168,7 @@ class OutletResource extends Resource
                                                     $set('cluster_id', null);
                                                 }),
                                             Select::make('divisi_id')
-                                                ->disabled(self::isDivisionLocked(...))
+                                                ->disabled(self::isLocked(...))
                                                 ->label('Divisi')
                                                 ->searchable()
                                                 ->required()
@@ -271,27 +180,7 @@ class OutletResource extends Resource
                                                     $set('region_id', null);
                                                     $set('cluster_id', null);
                                                 }),
-                                            Select::make('region_id')
-                                                ->disabled(self::isLocked(...))
-                                                ->label('Region')
-                                                ->searchable()
-                                                ->required()
-                                                ->live()
-                                                ->options(fn (callable $get): array => OrganizationalHierarchyOptions::region($get('divisi_id')))
-                                                ->getSearchResultsUsing(fn (string $search, callable $get): array => OrganizationalHierarchyOptions::searchRegion($search, $get('divisi_id')))
-                                                ->getOptionLabelUsing(fn ($value, ?Outlet $record): ?string => OrganizationalHierarchyOptions::regionLabel($value) ?? self::deletedUnitLabel($record?->region, $value))
-                                                ->afterStateUpdated(function ($state, callable $set) {
-                                                    $set('cluster_id', null);
-                                                }),
-                                            Select::make('cluster_id')
-                                                ->disabled(self::isLocked(...))
-                                                ->label('Cluster')
-                                                ->searchable()
-                                                ->required()
-                                                ->live()
-                                                ->options(fn (callable $get): array => OrganizationalHierarchyOptions::cluster($get('region_id')))
-                                                ->getSearchResultsUsing(fn (string $search, callable $get): array => OrganizationalHierarchyOptions::searchCluster($search, $get('region_id')))
-                                                ->getOptionLabelUsing(fn ($value, ?Outlet $record): ?string => OrganizationalHierarchyOptions::clusterLabel($value) ?? self::deletedUnitLabel($record?->cluster, $value)),
+                                            ...self::areaInputs(),
                                         ]),
                                 ]),
                             Section::make('Status, Limit & Radius')
@@ -327,20 +216,124 @@ class OutletResource extends Resource
             ]);
     }
 
-    /** On edit only a super admin changes these fields directly. Everyone else sends a request. */
-    private static function isLocked(string $operation): bool
+    /** @return list<Field> where a store or branch is */
+    public static function placeInputs(): array
     {
-        return $operation === 'edit' && Auth::user()?->role?->name !== config('filament-shield.super_admin.name');
+        return [
+            TextInput::make('distric')
+                ->disabled(self::isLocked(...))
+                ->required(self::isRequired(...))
+                ->maxLength(255)
+                ->label('Distrik')
+                ->placeholder('Masukkan distrik outlet'),
+            TextInput::make('latlong')
+                ->disabled(self::isLocked(...))
+                ->maxLength(255)
+                ->rule(fn (?Model $record): Closure => function (string $attribute, mixed $value, Closure $fail) use ($record): void {
+                    if ($record && $value !== $record->latlong && OutletDetail::parseLatlong($value) === null) {
+                        $fail('Tulis latitude dan longitude dipisah koma, contoh: -6.200000,106.800000');
+                    }
+                })
+                ->label('Latitude/Longitude')
+                ->placeholder('Masukkan koordinat latitude dan longitude outlet'),
+            Textarea::make('alamat_outlet')
+                ->disabled(self::isLocked(...))
+                ->required(self::isRequired(...))
+                ->columnSpanFull()
+                ->label('Alamat Outlet')
+                ->placeholder('Masukkan alamat lengkap outlet'),
+        ];
     }
 
-    /** A branch keeps its own region and cluster, which another divisi does not have. */
-    private static function isDivisionLocked(string $operation, ?Outlet $record): bool
+    /** @return list<Field> the area of a store or branch, within the divisi of its outlet */
+    public static function areaInputs(): array
     {
-        return self::isLocked($operation) || ($operation === 'edit' && $record?->details()->count() > 1);
+        return [
+            Select::make('region_id')
+                ->disabled(self::isLocked(...))
+                ->label('Region')
+                ->searchable()
+                ->required()
+                ->live()
+                ->options(fn (callable $get): array => OrganizationalHierarchyOptions::region($get('divisi_id')))
+                ->getSearchResultsUsing(fn (string $search, callable $get): array => OrganizationalHierarchyOptions::searchRegion($search, $get('divisi_id')))
+                ->getOptionLabelUsing(fn ($value, ?Model $record): ?string => OrganizationalHierarchyOptions::regionLabel($value) ?? self::deletedUnitLabel($record?->region, $value))
+                ->afterStateUpdated(function ($state, callable $set) {
+                    $set('cluster_id', null);
+                }),
+            Select::make('cluster_id')
+                ->disabled(self::isLocked(...))
+                ->label('Cluster')
+                ->searchable()
+                ->required()
+                ->live()
+                ->options(fn (callable $get): array => OrganizationalHierarchyOptions::cluster($get('region_id')))
+                ->getSearchResultsUsing(fn (string $search, callable $get): array => OrganizationalHierarchyOptions::searchCluster($search, $get('region_id')))
+                ->getOptionLabelUsing(fn ($value, ?Model $record): ?string => OrganizationalHierarchyOptions::clusterLabel($value) ?? self::deletedUnitLabel($record?->cluster, $value)),
+        ];
+    }
+
+    /** @return list<FileUpload> */
+    public static function storePhotoInputs(): array
+    {
+        return [
+            self::photoInput('poto_shop_sign', 'Foto Tanda Toko'),
+            self::photoInput('poto_depan', 'Foto Depan'),
+            self::photoInput('poto_kiri', 'Foto Kiri'),
+            self::photoInput('poto_kanan', 'Foto Kanan'),
+        ];
+    }
+
+    public static function storeVideoInput(): FileUpload
+    {
+        return self::fileInput('video', 'Video Toko', 'outlet-video')->acceptedFileTypes(['video/mp4', 'video/avi', 'video/mkv']);
+    }
+
+    private static function photoInput(string $name, string $label, string $kind = 'outlet-photo'): FileUpload
+    {
+        return self::fileInput($name, $label, $kind)->image();
+    }
+
+    private static function fileInput(string $name, string $label, string $kind): FileUpload
+    {
+        return FileUpload::make($name)
+            ->disabled(self::isLocked(...))
+            ->disk(StorageDisk::default())
+            ->fetchFileInformation(false)
+            ->label($label)
+            ->getUploadedFileNameForStorageUsing(fn (UploadedFile $file): string => (new FilenameGeneratorService)->generate($file, $kind, Auth::id()));
+    }
+
+    /**
+     * Old rows hold a word such as "kosong" or "-" instead of a file, which would block the upload box.
+     *
+     * @param  array<string, mixed>  $data
+     * @return array<string, mixed>
+     */
+    public static function withoutPlaceholderFiles(array $data): array
+    {
+        foreach (['poto_ktp', ...OutletDetail::MEDIA_FIELDS] as $field) {
+            if (array_key_exists($field, $data) && ! str_contains((string) $data[$field], '.')) {
+                $data[$field] = null;
+            }
+        }
+
+        return $data;
+    }
+
+    /** A super admin changes everything directly. Everyone else sends a request. */
+    public static function editsEverything(): bool
+    {
+        return Auth::user()?->role?->name === config('filament-shield.super_admin.name');
+    }
+
+    private static function isLocked(string $operation): bool
+    {
+        return $operation === 'edit' && ! self::editsEverything();
     }
 
     /** Old outlets that never had the value can still be saved. */
-    private static function isRequired(Field $component, ?Outlet $record): bool
+    private static function isRequired(Field $component, ?Model $record): bool
     {
         return $record === null || filled($record->getAttribute($component->getName()));
     }

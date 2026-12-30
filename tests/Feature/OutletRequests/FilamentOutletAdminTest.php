@@ -245,19 +245,74 @@ test('an old outlet without an address or photos and with a deleted cluster can 
     expect($single->fresh()->only(['limit', 'cluster_id', 'poto_depan']))->toBe(['limit' => 700, 'cluster_id' => $this->a['clus']->id, 'poto_depan' => 'kosong']);
 })->with(['superAdmin', 'adminA']);
 
-test('a super admin keeps the divisi of an outlet with branches, and changes only its main store', function () {
+test('the form of an outlet with branches changes only its main store', function () {
     $this->actingAs($this->superAdmin);
 
     Livewire::test(EditOutlet::class, ['record' => $this->outlet->id])
-        ->assertFormFieldIsDisabled('badanusaha_id')
-        ->assertFormFieldIsDisabled('divisi_id')
-        ->assertSee('outlet ini punya cabang')
+        ->assertFormFieldIsEnabled('divisi_id')
+        ->assertSee('milik toko utama')
         ->fillForm(['alamat_outlet' => 'Jl. Pusat Baru', 'limit' => 0])
         ->call('save')
         ->assertHasNoFormErrors();
 
     expect($this->pointA->fresh()->alamat_outlet)->toBe('Jl. Pusat Baru')
         ->and($this->pointB->fresh()->alamat_outlet)->toBe('Jl. Titik');
+});
+
+test('a super admin changes a branch directly, nobody else does', function () {
+    $this->pointB->update(['poto_depan' => 'kosong', 'poto_kiri' => 'outlet/kiri.jpg']);
+    $points = fn () => Livewire::test(DetailsRelationManager::class, ['ownerRecord' => $this->outlet, 'pageClass' => EditOutlet::class])->loadTable();
+
+    $this->actingAs($this->adminAll);
+    $points()->assertTableActionHidden('change', $this->pointB);
+
+    $this->actingAs($this->superAdmin);
+    $points()
+        ->callTableAction('change', $this->pointB, data: ['latlong' => 'dekat pasar'])
+        ->assertHasTableActionErrors(['latlong']);
+    $points()
+        ->callTableAction('change', $this->pointB, data: [
+            'name' => 'Cabang Betul',
+            'alamat_outlet' => 'Jl. Cabang Betul',
+            'latlong' => '-6.4,106.4',
+            'region_id' => $this->a['reg']->id,
+            'cluster_id' => $this->a['clus']->id,
+            'poto_kanan' => UploadedFile::fake()->image('kanan.jpg'),
+        ])
+        ->assertHasNoTableActionErrors()
+        ->assertNotified('Perubahan disimpan');
+
+    $branch = $this->pointB->fresh();
+    $archive = OutletChangeArchive::query()->where('outlet_detail_id', $branch->id)->sole();
+
+    expect($branch->only(['name', 'alamat_outlet', 'latlong', 'cluster_id', 'poto_depan', 'poto_kiri']))->toBe([
+        'name' => 'Cabang Betul', 'alamat_outlet' => 'Jl. Cabang Betul', 'latlong' => '-6.4,106.4',
+        'cluster_id' => $this->a['clus']->id, 'poto_depan' => 'kosong', 'poto_kiri' => 'outlet/kiri.jpg',
+    ])
+        ->and($branch->poto_kanan)->not->toBeNull()
+        ->and($archive->actor_user_id)->toBe($this->superAdmin->id)
+        ->and($this->outlet->fresh()->alamat_outlet)->toBe($this->pointA->fresh()->alamat_outlet)->not->toBe('Jl. Cabang Betul');
+});
+
+test('a branch that changed while its form was open is not overwritten', function () {
+    $this->actingAs($this->superAdmin);
+    $form = Livewire::test(DetailsRelationManager::class, ['ownerRecord' => $this->outlet, 'pageClass' => EditOutlet::class])
+        ->loadTable()
+        ->mountTableAction('change', $this->pointB);
+    $this->pointB->update(['latlong' => '-6.8,106.8']);
+
+    $form->setTableActionData(['alamat_outlet' => 'Jl. Telat'])->callMountedTableAction();
+
+    expect($this->pointB->fresh()->only(['latlong', 'alamat_outlet']))->toBe(['latlong' => '-6.8,106.8', 'alamat_outlet' => 'Jl. Titik']);
+});
+
+test('a super admin does not need to change a single store in the points tab', function () {
+    $single = $this->customer($this->a, ['kode_outlet' => 'ADM-8']);
+    $this->actingAs($this->superAdmin);
+
+    Livewire::test(DetailsRelationManager::class, ['ownerRecord' => $single, 'pageClass' => EditOutlet::class])
+        ->loadTable()
+        ->assertTableActionHidden('change', $this->primaryPoint($single));
 });
 
 test('the edit form shows 100 meter without a radius and keeps 0 as no limit', function (?int $stored, int $shown) {

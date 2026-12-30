@@ -6,7 +6,6 @@ use App\Exceptions\Api\OutletRequestRuleException;
 use App\Filament\Resources\Outlets\OutletResource;
 use App\Models\Outlet;
 use App\Models\OutletChangeArchive;
-use App\Models\OutletDetail;
 use App\Services\OutletRequests\OutletWriter;
 use App\Services\OutletRequests\PlanFollowUp;
 use Filament\Actions\DeleteAction;
@@ -28,11 +27,7 @@ class EditOutlet extends EditRecord
 
     protected function mutateFormDataBeforeFill(array $data): array
     {
-        foreach (['poto_ktp', ...OutletDetail::MEDIA_FIELDS] as $field) {
-            // Old rows hold a word such as "kosong" or "-" instead of a file, which would block the upload box.
-            $data[$field] = str_contains((string) ($data[$field] ?? ''), '.') ? $data[$field] : null;
-        }
-
+        $data = OutletResource::withoutPlaceholderFiles($data);
         $this->shown = Arr::only($data, Outlet::CHANGE_ARCHIVE_FIELDS);
 
         return $data;

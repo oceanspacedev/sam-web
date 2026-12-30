@@ -5,14 +5,21 @@ namespace App\Filament\Resources\Outlets\RelationManagers;
 use App\Enums\OperationalStatus;
 use App\Enums\OutletRequestStatus;
 use App\Filament\Resources\Outlets\OutletResource;
+use App\Models\OutletChangeArchive;
 use App\Models\OutletDetail;
 use App\Services\OutletRequests\OutletWriter;
+use App\Services\OutletRequests\PlanFollowUp;
 use App\Support\StorageDisk;
 use Filament\Actions\Action;
+use Filament\Forms\Components\Hidden;
+use Filament\Forms\Components\TextInput;
+use Filament\Notifications\Notification;
 use Filament\Resources\RelationManagers\RelationManager;
+use Filament\Schemas\Components\Grid;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 
@@ -71,6 +78,35 @@ class DetailsRelationManager extends RelationManager
                     ->color('primary'), array_keys(self::MEDIA), self::MEDIA),
             ])
             ->recordActions([
+                Action::make('change')
+                    ->label('Ubah')
+                    ->icon('heroicon-o-pencil-square')
+                    // An outlet without branches is changed in the form above.
+                    ->visible(fn (): bool => OutletResource::editsEverything() && $this->getOwnerRecord()->details()->count() > 1)
+                    ->authorize(fn (): bool => Auth::user()->can('update', $this->getOwnerRecord()))
+                    ->modalHeading(fn (OutletDetail $record): string => 'Ubah '.$record->name)
+                    ->modalSubmitActionLabel('Simpan')
+                    ->fillForm(fn (OutletDetail $record): array => OutletResource::withoutPlaceholderFiles($record->attributesToArray()))
+                    ->schema([
+                        Hidden::make('version'),
+                        Hidden::make('divisi_id')->dehydrated(false),
+                        Grid::make(['default' => 1, 'md' => 2])->schema([
+                            TextInput::make('name')->label('Nama')->required()->maxLength(255),
+                            ...OutletResource::placeInputs(),
+                            ...OutletResource::areaInputs(),
+                            ...OutletResource::storePhotoInputs(),
+                            OutletResource::storeVideoInput(),
+                        ]),
+                    ])
+                    ->action(function (OutletDetail $record, array $data, Action $action): void {
+                        $saved = DB::transaction(fn (): bool => $this->change($record->id, $data));
+
+                        if (! $saved) {
+                            Notification::make()->danger()->title('Data ini baru saja diubah orang lain. Buka lagi, lalu ulangi.')->send();
+                            $action->cancel();
+                        }
+                    })
+                    ->successNotificationTitle('Perubahan disimpan'),
                 Action::make('radius')
                     ->label('Ubah Radius')
                     ->icon('heroicon-o-map-pin')
@@ -89,5 +125,30 @@ class DetailsRelationManager extends RelationManager
                     ->successNotificationTitle('Radius disimpan'),
             ])
             ->defaultSort('id');
+    }
+
+    /** @param  array<string, mixed>  $data */
+    private function change(int $detailId, array $data): bool
+    {
+        $detail = OutletDetail::query()->lockForUpdate()->findOrFail($detailId);
+
+        if ((int) $data['version'] !== $detail->version) {
+            return false;
+        }
+
+        $shown = OutletResource::withoutPlaceholderFiles($detail->attributesToArray());
+        $changed = array_filter(
+            Arr::except($data, 'version'),
+            fn (mixed $value, string $field): bool => (string) $value !== (string) ($shown[$field] ?? ''),
+            ARRAY_FILTER_USE_BOTH,
+        );
+
+        app(OutletWriter::class)->updateDetail($detail, $changed, Auth::user(), action: OutletChangeArchive::ACTION_UPDATE, meta: ['path' => 'admin']);
+
+        if (Arr::hasAny($changed, ['region_id', 'cluster_id'])) {
+            app(PlanFollowUp::class)->syncOutlet($detail->outlet);
+        }
+
+        return true;
     }
 }
